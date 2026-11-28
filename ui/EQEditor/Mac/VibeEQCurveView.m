@@ -11,22 +11,21 @@
 #import "VibeEQEditorFormat.h"
 #import "VibeEQEditorMath.h"
 #import "VibeListeningBiquad.h"
+#import "NSView+DarkMode.h"
 
-static const NSEdgeInsets kPlotInsets = {10, 38, 20, 12};  // top, left, bottom, right
+static const NSEdgeInsets kPlotInsets = {12, 38, 20, 12};  // top, left, bottom, right
 static const CGFloat kNodeRadius = 8;
 static const CGFloat kHitRadius = 12;
 
-static CGFloat VibeEQLinearComponent(CGFloat value) {
-    return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4);
-}
-
-static NSColor *VibeEQNumberColor(NSColor *accent) {
-    NSColor *rgb = [accent colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-    CGFloat luminance = 0.2126 * VibeEQLinearComponent(rgb.redComponent)
-                      + 0.7152 * VibeEQLinearComponent(rgb.greenComponent)
-                      + 0.0722 * VibeEQLinearComponent(rgb.blueComponent);
-    // Black and white have equal contrast at sqrt(0.05 * 1.05) - 0.05.
-    return luminance > 0.17913 ? NSColor.blackColor : NSColor.whiteColor;
+static NSColor *VibeEQBandColor(NSUInteger index, BOOL dark) {
+    // Adjacent band numbers stay far apart in hue, even on a flat preset.
+    static const unsigned short hues[] = {
+        28, 153, 195, 249, 337, 54, 176, 217, 285, 8,
+        99, 164, 233, 309, 42, 128, 185, 266, 324, 67,
+    };
+    return [NSColor colorWithHue:hues[index % (sizeof(hues) / sizeof(hues[0]))] / 360.0
+                      saturation:dark ? 0.46 : 0.74
+                      brightness:dark ? 0.94 : 0.64 alpha:1];
 }
 
 typedef NS_ENUM(NSInteger, VibeEQDragMode) {
@@ -55,8 +54,9 @@ typedef NS_ENUM(NSInteger, VibeEQDragMode) {
     NSPoint _grabOffset;
     BOOL _changedInGesture;
     NSArray<VibeEQAccessibilitySlider *> *_elements;
-    NSBezierPath *_selectedPath;
-    double _selectedPathRange;
+    NSMapTable<NSData *, NSBezierPath *> *_bandPaths;
+    NSRect _pathPlot;
+    double _pathRange;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -107,7 +107,6 @@ typedef NS_ENUM(NSInteger, VibeEQDragMode) {
 
 - (void)setSelectedIndex:(NSUInteger)selectedIndex {
     _selectedIndex = selectedIndex < _bands.count ? selectedIndex : NSNotFound;
-    _selectedPath = nil;
     self.needsDisplay = YES;
     [self noteFocusRingMaskChanged];
 }
@@ -133,7 +132,6 @@ typedef NS_ENUM(NSInteger, VibeEQDragMode) {
 
 - (void)invalidateCurve {
     _curveValid = NO;
-    _selectedPath = nil;
     self.needsDisplay = YES;
 }
 
@@ -336,46 +334,60 @@ static NSString *VibeEQNodeAccessibilityValue(VibeEQBand *band, NSLocale *locale
 
     [NSGraphicsContext saveGraphicsState];
     NSRectClip(plot);
-    NSColor *accent = self.owner.accentColor ?: NSColor.controlAccentColor;
-
-    // The selected band alone, faintly, so its share of the curve shows. Kept
-    // until the bands, the selection, or the axis change.
-    if (_selectedIndex != NSNotFound && _bands[_selectedIndex].enabled) {
-        if (!_selectedPath || _selectedPathRange != range) {
-            _selectedPath = [self pathForResponse:_bandResponses[_selectedIndex] range:range step:2];
-            _selectedPathRange = range;
-        }
-        NSBezierPath *own = _selectedPath;
-        [[accent colorWithAlphaComponent:0.5] setStroke];
-        own.lineWidth = 1;
-        CGFloat dash[] = {3, 3};
-        [own setLineDash:dash count:2 phase:0];
-        [own stroke];
+    BOOL dark = self.isDark;
+    if (!_bandPaths || !NSEqualRects(_pathPlot, plot) || _pathRange != range) {
+        // A response is immutable and reused until its band or frequency grid changes.
+        _bandPaths = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality
+                                           valueOptions:NSPointerFunctionsStrongMemory];
+        _pathPlot = plot;
+        _pathRange = range;
     }
-
+    for (NSUInteger i = 0; i < _bands.count; i++) {
+        if (i != _selectedIndex) [self drawResponseAtIndex:i dark:dark];
+    }
+    if (_selectedIndex != NSNotFound) [self drawResponseAtIndex:_selectedIndex dark:dark];
     NSBezierPath *curve = [self pathForResponse:_samples range:range step:1];
-    CGFloat zeroY = VibeEQYForGain(0, NSMinY(plot), NSHeight(plot), range);
-    NSBezierPath *fill = [curve copy];
-    [fill lineToPoint:NSMakePoint(NSMaxX(plot), zeroY)];
-    [fill lineToPoint:NSMakePoint(NSMinX(plot), zeroY)];
-    [fill closePath];
-    [[accent colorWithAlphaComponent:0.15] setFill];
-    [fill fill];
-    [accent setStroke];
+    NSColor *total = dark ? [NSColor colorWithSRGBRed:0.96 green:0.95 blue:0.92 alpha:1]
+                          : [NSColor colorWithWhite:0.19 alpha:1];
+    [total setStroke];
     curve.lineWidth = 2;
     curve.lineJoinStyle = NSLineJoinStyleRound;
     [curve stroke];
     [NSGraphicsContext restoreGraphicsState];
 
-    NSColor *numberColor = VibeEQNumberColor(accent);
     for (NSUInteger i = 0; i < _bands.count; i++) {
         if (i != _selectedIndex) {
-            [self drawNodeAtIndex:i accent:accent numberColor:numberColor];
+            [self drawNodeAtIndex:i dark:dark];
         }
     }
     if (_selectedIndex != NSNotFound) {
-        [self drawNodeAtIndex:_selectedIndex accent:accent numberColor:numberColor];
+        [self drawNodeAtIndex:_selectedIndex dark:dark];
     }
+}
+
+- (void)drawResponseAtIndex:(NSUInteger)index dark:(BOOL)dark {
+    if (!_bands[index].enabled) return;
+    NSData *response = _bandResponses[index];
+    if (!response.length) return;
+    NSBezierPath *path = [_bandPaths objectForKey:response];
+    if (!path) {
+        path = [self pathForResponse:response range:_pathRange step:2];
+        [_bandPaths setObject:path forKey:response];
+    }
+    NSColor *color = VibeEQBandColor(index, dark);
+    BOOL selected = index == _selectedIndex;
+    if (selected) {
+        NSBezierPath *fill = [path copy];
+        CGFloat zero = NSMidY(_pathPlot);
+        [fill lineToPoint:NSMakePoint(path.currentPoint.x, zero)];
+        [fill lineToPoint:NSMakePoint(NSMinX(_pathPlot), zero)];
+        [fill closePath];
+        [[color colorWithAlphaComponent:0.12] setFill];
+        [fill fill];
+    }
+    [[color colorWithAlphaComponent:selected ? 0.95 : 0.52] setStroke];
+    path.lineWidth = selected ? 1.6 : 1;
+    [path stroke];
 }
 
 - (NSBezierPath *)pathForResponse:(NSData *)response range:(double)range step:(NSUInteger)step {
@@ -393,26 +405,24 @@ static NSString *VibeEQNodeAccessibilityValue(VibeEQBand *band, NSLocale *locale
     return path;
 }
 
-- (void)drawNodeAtIndex:(NSUInteger)index accent:(NSColor *)accent numberColor:(NSColor *)numberColor {
+- (void)drawNodeAtIndex:(NSUInteger)index dark:(BOOL)dark {
     VibeEQBand *band = _bands[index];
     NSRect rect = [self nodeRectForBandAtIndex:index];
-    BOOL selected = index == _selectedIndex;
-    if (selected) {
-        [[accent colorWithAlphaComponent:0.3] setFill];
-        [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(rect, -4, -4)] fill];
+    NSColor *rim = band.enabled ? VibeEQBandColor(index, dark) : NSColor.systemGrayColor;
+    [rim setStroke];
+    if (index == _selectedIndex) {
+        [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(rect, -3.5, -3.5)] stroke];
     }
     NSBezierPath *circle = [NSBezierPath bezierPathWithOvalInRect:rect];
-    NSColor *fill = band.enabled ? accent : NSColor.controlBackgroundColor;
-    [fill setFill];
+    [[NSColor colorWithSRGBRed:0.15 green:0.16 blue:0.19 alpha:1] setFill];
     [circle fill];
-    [(band.enabled ? NSColor.controlBackgroundColor : NSColor.secondaryLabelColor) setStroke];
-    circle.lineWidth = 1.5;
+    circle.lineWidth = 2;
     [circle stroke];
 
     NSString *number = [NSString stringWithFormat:@"%lu", (unsigned long)index + 1];
     NSDictionary *attributes = @{
         NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:9 weight:NSFontWeightBold],
-        NSForegroundColorAttributeName: band.enabled ? numberColor : NSColor.secondaryLabelColor,
+        NSForegroundColorAttributeName: NSColor.whiteColor,
     };
     NSSize size = [number sizeWithAttributes:attributes];
     [number drawAtPoint:NSMakePoint(NSMidX(rect) - size.width / 2, NSMidY(rect) - size.height / 2)

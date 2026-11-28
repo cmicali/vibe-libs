@@ -182,7 +182,6 @@ static const CGFloat kGap = 10;
 
 - (void)setAccentColor:(NSColor *)accentColor {
     _accentColor = accentColor;
-    _curveView.needsDisplay = YES;
     _graphicView.needsDisplay = YES;
 }
 

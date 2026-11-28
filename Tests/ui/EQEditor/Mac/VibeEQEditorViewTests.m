@@ -752,26 +752,62 @@
     return color;
 }
 
-- (void)testBandNumberContrastsWithItsFill {
+- (void)testBandNumbersAreWhiteOnCharcoalWithDifferentColoredRims {
     [self showParametric:[self parametricSettings]];
     VibeEQCurveView *curve = _editor.curveView;
-    NSPoint node = [curve nodeCenterForBandAtIndex:1];
     for (NSAppearanceName name in @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]) {
         _window.appearance = [NSAppearance appearanceNamed:name];
-        for (NSColor *accent in @[NSColor.whiteColor, NSColor.yellowColor, NSColor.blueColor]) {
-            _editor.accentColor = accent;
-            NSBitmapImageRep *rep = VibeRenderView(curve);
-            NSColor *ink = [accent isEqual:NSColor.blueColor] ? NSColor.whiteColor : NSColor.blackColor;
-            XCTAssertTrue(VibeColorsClose(VibePixel(rep, NO, node.x - 4, node.y), accent, 0.08));
-            // Only the numeral can draw the contrasting color this far inside the circle.
+        NSBitmapImageRep *rep = VibeRenderView(curve);
+        NSColor *firstRim = nil;
+        for (NSUInteger i = 0; i < 2; i++) {
+            NSPoint node = [curve nodeCenterForBandAtIndex:i];
+            NSColor *center = VibePixel(rep, NO, node.x - 4, node.y);
+            XCTAssertLessThan(MAX(center.redComponent, MAX(center.greenComponent, center.blueComponent)), 0.32);
+            NSColor *rim = VibePixel(rep, NO, node.x + 8, node.y);
+            XCTAssertFalse(VibeColorsClose(rim, center, 0.15));
+            if (firstRim) XCTAssertFalse(VibeColorsClose(rim, firstRim, 0.15));
+            firstRim = rim;
             NSUInteger inkPixels = 0;
             for (NSInteger dy = -3; dy <= 3; dy++) {
                 for (NSInteger dx = -2; dx <= 2; dx++) {
-                    if (VibeColorsClose(VibePixel(rep, NO, node.x + dx, node.y + dy), ink, 0.35)) inkPixels++;
+                    if (VibeColorsClose(VibePixel(rep, NO, node.x + dx, node.y + dy), NSColor.whiteColor, 0.3)) inkPixels++;
                 }
             }
-            XCTAssertGreaterThan(inkPixels, 2u, @"%@, %@", name, accent);
+            XCTAssertGreaterThan(inkPixels, 2u, @"%@ band %lu", name, (unsigned long)i + 1);
         }
+    }
+}
+
+- (void)testOppositeShelvesDrawBothResponsesAndShadeOnlyTheSelection {
+    NSArray *shelves = @[
+        [VibeEQBand bandWithType:VibeEQBandTypeLowShelf frequency:1000 gainDB:6 q:0.7],
+        [VibeEQBand bandWithType:VibeEQBandTypeLowShelf frequency:1000 gainDB:-6 q:0.7],
+    ];
+    VibeEQCurveView *curve = _editor.curveView;
+    for (NSAppearanceName name in @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]) {
+        _window.appearance = [NSAppearance appearanceNamed:name];
+        [self showParametric:[self settingsWithBands:@[]]];
+        NSBitmapImageRep *flat = VibeRenderView(curve);
+        [self showParametric:[self settingsWithBands:shelves]];
+        curve.selectedIndex = NSNotFound;
+        NSBitmapImageRep *both = VibeRenderView(curve);
+        NSRect plot = curve.plotRect;
+        CGFloat x = VibeEQXForFrequency(26, NSMinX(plot), NSWidth(plot));
+        // These shelves cancel. Far below their cutoff the separate responses are at ±6 dB.
+        for (int db = -6; db <= 6; db += 12) {
+            CGFloat y = VibeEQYForGain(db, NSMinY(plot), NSHeight(plot), curve.rangeDB);
+            BOOL found = NO;
+            for (NSInteger dy = -1; dy <= 1; dy++) {
+                if (!VibeColorsClose(VibePixel(both, NO, x, y + dy), VibePixel(flat, NO, x, y + dy), 0.09)) found = YES;
+            }
+            XCTAssertTrue(found, @"%@ shelf at %d dB", name, db);
+        }
+        curve.selectedIndex = 0;
+        NSBitmapImageRep *selected = VibeRenderView(curve);
+        CGFloat boost = VibeEQYForGain(3, NSMinY(plot), NSHeight(plot), curve.rangeDB);
+        CGFloat cut = VibeEQYForGain(-3, NSMinY(plot), NSHeight(plot), curve.rangeDB);
+        XCTAssertFalse(VibeColorsClose(VibePixel(selected, NO, x, boost), VibePixel(both, NO, x, boost), 0.04));
+        XCTAssertTrue(VibeColorsClose(VibePixel(selected, NO, x, cut), VibePixel(both, NO, x, cut), 0.01));
     }
 }
 
@@ -800,11 +836,7 @@
         [self showParametric:[self parametricSettings]];
         VibeEQCurveView *curve = _editor.curveView;
         rep = VibeRenderView(curve);
-        NSPoint node = [curve nodeCenterForBandAtIndex:1];
-        XCTAssertTrue(VibeColorsClose(VibePixel(rep, NO, node.x - 4, node.y), custom, 0.08));
         _editor.accentColor = nil;
-        rep = VibeRenderView(curve);
-        XCTAssertTrue(VibeColorsClose(VibePixel(rep, NO, node.x - 4, node.y), [self accentIn:appearance], 0.08));
         plotBackgrounds[index++] = VibePixel(rep, NO, NSMinX(curve.plotRect) + 3, NSMaxY(curve.plotRect) - 3);
         XCTAssertFalse(VibeBitmapIsBlank(VibeRenderView(_editor.bandList)));
     }
