@@ -17,15 +17,24 @@ static const NSEdgeInsets kPlotInsets = {12, 38, 20, 12};  // top, left, bottom,
 static const CGFloat kNodeRadius = 8;
 static const CGFloat kHitRadius = 12;
 
-static NSColor *VibeEQBandColor(NSUInteger index, BOOL dark) {
+NSColor *VibeEQBandColor(NSUInteger index) {
     // Adjacent band numbers stay far apart in hue, even on a flat preset.
     static const unsigned short hues[] = {
         28, 153, 195, 249, 337, 54, 176, 217, 285, 8,
         99, 164, 233, 309, 42, 128, 185, 266, 324, 67,
     };
-    return [NSColor colorWithHue:hues[index % (sizeof(hues) / sizeof(hues[0]))] / 360.0
-                      saturation:dark ? 0.46 : 0.74
-                      brightness:dark ? 0.94 : 0.64 alpha:1];
+    static NSColor *palette[sizeof(hues) / sizeof(hues[0])];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        for (NSUInteger i = 0; i < sizeof(hues) / sizeof(hues[0]); i++) {
+            CGFloat hue = hues[i] / 360.0;
+            palette[i] = [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
+                BOOL dark = appearance.isDark;
+                return [NSColor colorWithHue:hue saturation:dark ? 0.46 : 0.74 brightness:dark ? 0.94 : 0.64 alpha:1];
+            }];
+        }
+    });
+    return palette[index % (sizeof(hues) / sizeof(hues[0]))];
 }
 
 typedef NS_ENUM(NSInteger, VibeEQDragMode) {
@@ -343,9 +352,9 @@ static NSString *VibeEQNodeAccessibilityValue(VibeEQBand *band, NSLocale *locale
         _pathRange = range;
     }
     for (NSUInteger i = 0; i < _bands.count; i++) {
-        if (i != _selectedIndex) [self drawResponseAtIndex:i dark:dark];
+        if (i != _selectedIndex) [self drawResponseAtIndex:i];
     }
-    if (_selectedIndex != NSNotFound) [self drawResponseAtIndex:_selectedIndex dark:dark];
+    if (_selectedIndex != NSNotFound) [self drawResponseAtIndex:_selectedIndex];
     NSBezierPath *curve = [self pathForResponse:_samples range:range step:1];
     NSColor *total = dark ? [NSColor colorWithSRGBRed:0.96 green:0.95 blue:0.92 alpha:1]
                           : [NSColor colorWithWhite:0.19 alpha:1];
@@ -357,15 +366,15 @@ static NSString *VibeEQNodeAccessibilityValue(VibeEQBand *band, NSLocale *locale
 
     for (NSUInteger i = 0; i < _bands.count; i++) {
         if (i != _selectedIndex) {
-            [self drawNodeAtIndex:i dark:dark];
+            [self drawNodeAtIndex:i];
         }
     }
     if (_selectedIndex != NSNotFound) {
-        [self drawNodeAtIndex:_selectedIndex dark:dark];
+        [self drawNodeAtIndex:_selectedIndex];
     }
 }
 
-- (void)drawResponseAtIndex:(NSUInteger)index dark:(BOOL)dark {
+- (void)drawResponseAtIndex:(NSUInteger)index {
     if (!_bands[index].enabled) return;
     NSData *response = _bandResponses[index];
     if (!response.length) return;
@@ -374,7 +383,7 @@ static NSString *VibeEQNodeAccessibilityValue(VibeEQBand *band, NSLocale *locale
         path = [self pathForResponse:response range:_pathRange step:2];
         [_bandPaths setObject:path forKey:response];
     }
-    NSColor *color = VibeEQBandColor(index, dark);
+    NSColor *color = VibeEQBandColor(index);
     BOOL selected = index == _selectedIndex;
     if (selected) {
         NSBezierPath *fill = [path copy];
@@ -405,10 +414,10 @@ static NSString *VibeEQNodeAccessibilityValue(VibeEQBand *band, NSLocale *locale
     return path;
 }
 
-- (void)drawNodeAtIndex:(NSUInteger)index dark:(BOOL)dark {
+- (void)drawNodeAtIndex:(NSUInteger)index {
     VibeEQBand *band = _bands[index];
     NSRect rect = [self nodeRectForBandAtIndex:index];
-    NSColor *rim = band.enabled ? VibeEQBandColor(index, dark) : NSColor.systemGrayColor;
+    NSColor *rim = band.enabled ? VibeEQBandColor(index) : NSColor.systemGrayColor;
     [rim setStroke];
     if (index == _selectedIndex) {
         [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(rect, -3.5, -3.5)] stroke];

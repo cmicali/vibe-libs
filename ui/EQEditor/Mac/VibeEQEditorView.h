@@ -16,6 +16,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class VibeEQEditorView;
 
+// The graph color for a zero-based band index, in the current appearance.
+FOUNDATION_EXPORT NSColor *VibeEQBandColor(NSUInteger index);
+
 typedef NS_ENUM(NSInteger, VibeEQEditorFace) {
     VibeEQEditorFaceGraphic,
     VibeEQEditorFaceParametric,
