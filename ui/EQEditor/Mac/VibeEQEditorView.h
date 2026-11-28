@@ -16,6 +16,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class VibeEQEditorView;
 
+// The graph color for a zero-based band index, in the current appearance.
+FOUNDATION_EXPORT NSColor *VibeEQBandColor(NSUInteger index);
+
 typedef NS_ENUM(NSInteger, VibeEQEditorFace) {
     VibeEQEditorFaceGraphic,
     VibeEQEditorFaceParametric,
@@ -68,7 +71,7 @@ typedef NS_ENUM(NSInteger, VibeEQEditorFace) {
 @property (nonatomic, weak, nullable) id<VibeEQEditorViewDelegate> delegate;
 // The host's playback rate. Defaults to 48 kHz for an offline preview.
 @property (nonatomic) double sampleRate;
-// The graph and graphic sliders use the system accent when this is nil.
+// The graphic sliders use the system accent when this is nil.
 @property (nonatomic, strong, nullable) NSColor *accentColor;
 
 // Neutral by default. Setting it calls no delegate method.
