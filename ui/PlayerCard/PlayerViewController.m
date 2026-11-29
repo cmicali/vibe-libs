@@ -222,7 +222,11 @@ NSString *VibeRightTimeText(NSTimeInterval position, NSTimeInterval duration) {
     _pagesView.backgroundView = backdrop;
     // Pages must be exactly screen-sized for the paging math.
     _pagesView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
-    _pagesView.dataSource = self;
+    // A restored queue can lay out hidden pages, including their AirPlay
+    // pickers, before the user first opens the card.
+    if (self.isPresented) {
+        _pagesView.dataSource = self;
+    }
     _pagesView.delegate = self;
     [_pagesView registerClass:TrackPageCell.class
         forCellWithReuseIdentifier:TrackPageCell.reuseIdentifier];
@@ -386,6 +390,10 @@ NSString *VibeRightTimeText(NSTimeInterval position, NSTimeInterval duration) {
     _presented = presented;
     [self updateScrollLinkState];
     if (presented) {
+        if (!_pagesView.dataSource) {
+            _pagesView.dataSource = self;
+            [_pagesView reloadData];
+        }
         // Minimized, the card took no ticks.
         [self updateOutputRoute];
         [self updatePlaybackUI];
@@ -626,6 +634,9 @@ NSString *VibeRightTimeText(NSTimeInterval position, NSTimeInterval duration) {
 // visible pages keep their configure, so their Next is re-read here: the last
 // page's was dimmed.
 - (void)playback:(id<VibePlayerCardPlayback>)playback didAppendTracksAtIndexes:(NSIndexSet *)indexes {
+    if (!_pagesView.dataSource) {
+        return;
+    }
     if ((NSUInteger)[_pagesView numberOfItemsInSection:0] + indexes.count != _playlist.count) {
         [_pagesView reloadData];
         return;

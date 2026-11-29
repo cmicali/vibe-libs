@@ -396,7 +396,7 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
     CGFloat width = _windowResizeInFlight
             ? _pagesLayout.itemSize.width
             : _pagesView.bounds.size.width;
-    if (width <= 0 || _playlist.count == 0) {
+    if (!_pagesView.dataSource || width <= 0 || _playlist.count == 0) {
         [self holdForProgrammaticPagerScrolling:NO];
         return;
     }
