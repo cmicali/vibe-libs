@@ -7,15 +7,13 @@
 
 #import "AudioTrackMetadata.h"
 #import "CueWindowMath.h"
-#import "NSURL+FilenameTitle.h"
 
 NSString *_Nullable VibeTrackTitle(AudioTrackMetadata *_Nullable metadata, NSURL *url,
                                    NSString *_Nullable windowTitle) {
     if (windowTitle.length > 0) {
         return windowTitle;
     }
-    NSString *title = metadata.title;
-    return title.length > 0 && ![title isEqualToString:url.filenameTitle] ? title : nil;
+    return metadata.hasTitleTag ? metadata.title : nil;
 }
 
 NSString *_Nullable VibeTrackArtist(AudioTrackMetadata *_Nullable metadata, NSString *_Nullable windowPerformer) {

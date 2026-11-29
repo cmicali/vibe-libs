@@ -39,7 +39,7 @@ static NSDictionary<NSNumber *, NSURL *> *sFixtures;
 static NSData *sArt;
 
 // An entry archived before kindByCodec, as an older store holds one. Only
-// its kind is archived.
+// its kind and display title are archived.
 @interface OldKindEntry : NSObject <NSCoding>
 @property (copy) NSString *fileType;
 @end
@@ -47,6 +47,7 @@ static NSData *sArt;
 @implementation OldKindEntry
 - (void)encodeWithCoder:(NSCoder *)coder {
     [coder encodeObject:self.fileType forKey:@"fileType"];
+    [coder encodeObject:@"Shared" forKey:@"title"];
 }
 - (instancetype)initWithCoder:(NSCoder *)coder {
     return [super init];
@@ -239,10 +240,12 @@ static NSInteger FixtureBitDepth(VibeTagFixture fixture) {
     XCTAssertEqualObjects(metadata.sampleRate, @(rate), @"%@", name);
     XCTAssertEqualWithAccuracy(metadata.duration, duration, 0.06, @"%@", name);
     if (fixture == VibeTagFixtureW64) {
+        XCTAssertFalse(metadata.hasTitleTag, @"%@", name);
         XCTAssertEqualObjects(metadata.title, @"plain", @"%@: the filename stands in", name);
         XCTAssertNil(metadata.artist, @"%@", name);
     }
     else {
+        XCTAssertTrue(metadata.hasTitleTag, @"%@", name);
         XCTAssertEqualObjects(metadata.title, kVibeTagTitle, @"%@", name);
         XCTAssertEqualObjects(metadata.artist, kVibeTagArtist, @"%@", name);
     }
@@ -362,6 +365,8 @@ static const NSTimeInterval kMP3Duration = 38 * 1152 / 44100.0;
             XCTAssertNil(decoded);
         } else {
             XCTAssertEqualObjects(decoded.fileType, kind);
+            XCTAssertEqualObjects(decoded.title, @"Shared");
+            XCTAssertFalse(decoded.hasTitleTag);
         }
     }
 }

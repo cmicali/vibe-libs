@@ -289,6 +289,7 @@ static NSNumber *_Nullable SoundCheckGain(NSString *_Nullable text) {
 - (id)copyWithZone:(NSZone *)zone {
     AudioTrackMetadata *copy = [[[self class] allocWithZone:zone] initForCopy];
     copy.title = self.title;
+    copy->_hasTitleTag = _hasTitleTag;
     copy.artist = self.artist;
     copy.fileType = self.fileType;
     copy.bitrate = self.bitrate;
@@ -343,6 +344,7 @@ static void EncodePresentCount(NSCoder *coder, NSInteger value, NSString *key) {
 // whether the file carries art is archived here.
 - (void)encodeWithCoder:(NSCoder *)coder {
     [coder encodeObject:self.title forKey:@"title"];
+    [coder encodeBool:_hasTitleTag forKey:@"hasTitleTag"];
     [coder encodeObject:self.artist forKey:@"artist"];
     [coder encodeBool:self.artwork.hasEmbeddedArt forKey:@"hasEmbeddedArt"];
     [coder encodeObject:self.artwork.sourceFilePath forKey:@"sourceFilePath"];
@@ -452,6 +454,7 @@ static NSDictionary<VibeTagField, NSString *> *_Nullable DecodedTexts(NSCoder *c
         // outlives a move of the home (CH32). It is still written, for
         // builds before this one.
         self.title = DecodedObject(coder, @"title", NSString.class, &wrong);
+        _hasTitleTag = [coder containsValueForKey:@"hasTitleTag"] && [coder decodeBoolForKey:@"hasTitleTag"];
         self.artist = DecodedObject(coder, @"artist", NSString.class, &wrong);
         self.fileType = DecodedObject(coder, @"fileType", NSString.class, &wrong);
         self.bitrate = DecodedObject(coder, @"bitrate", NSNumber.class, &wrong);
@@ -634,7 +637,10 @@ static NSDictionary<VibeTagField, NSString *> *_Nullable DecodedTexts(NSCoder *c
             NSString *tagArtist = [[NSString stringWithStdString:tag->artist().to8Bit(true)] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
             NSString *tagTitle = [[NSString stringWithStdString:tag->title().to8Bit(true)] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
             if (tagArtist.length > 0) self.artist = tagArtist;
-            if (tagTitle.length > 0) self.title = tagTitle;
+            if (tagTitle.length > 0) {
+                self.title = tagTitle;
+                _hasTitleTag = YES;
+            }
         }
 
         if (auto props = file->audioProperties()) {
@@ -826,7 +832,10 @@ static NSInteger CoreAudioBitDepth(const AudioStreamBasicDescription &format) {
         NSString *artist = trimmedTagText(tags[@kAFInfoDictionary_Artist]);
         NSString *title = trimmedTagText(tags[@kAFInfoDictionary_Title]);
         if (artist) self.artist = artist;
-        if (title) self.title = title;
+        if (title) {
+            self.title = title;
+            _hasTitleTag = YES;
+        }
     }
     // PCM is never named WAV or AIFF here. A caller that copies tags by
     // format would then open a container its tag copy cannot read.
