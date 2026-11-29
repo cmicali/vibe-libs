@@ -296,6 +296,7 @@ static VibeOutputRouteKind VibeOutputRouteKindForRoute(
 
 - (void)userRequestedSilence {
     _wasPlayingAtInterruption = NO;
+    if (!_interruptionResumePending) return;
     _interruptionResumePending = NO;
     [self deactivateWhenIdle];
 }
