@@ -15,7 +15,7 @@ List `VibeLibsRows` in an iOS target.
 
 **The app turns its model into a `VibeTrackRow`**, and formats the number and the duration itself. The cell keeps a copy of the row it drew and skips a render whose row is unchanged.
 
-**The cell's gutter has three states, in this order: loading, playing, number.** Loading is pushed on its own, through `loading` and `loadingProgress`, since a transfer changes without the row. The app also pushes the equalizer's level source, whether audio is output, and whether the row is materially visible. A loading row should be told that audio is not output and that it is not visible, so its hidden marker holds no poller (`ui/Controls/AGENTS.md`).
+**The gutter shows loading, a supplied accessory, the playing marker, or the number, in that order.** The host can set `gutterAccessoryView` to a status view with an intrinsic size. The cell centers it over the playing marker and clears it on reuse. The app pushes loading through `loading` and `loadingProgress`. It also pushes the equalizer's level source, whether audio is output, and whether the row is materially visible. Turn off the equalizer's presentation when another view covers it so the hidden marker holds no poller (`ui/Controls/AGENTS.md`).
 
 **A track row keeps its title and subtitle to one line unless the app asks it to wrap.** With `wrapsTextAtAccessibilitySizes`, at an accessibility text size the title takes as many lines as it needs and the subtitle two, so the largest sizes cut nothing. It is off by default, because a table that gives every row one height, as an Up Next list over thousands of rows does, would clip a wrapped title. Turn it on in a table whose rows size themselves.
 
