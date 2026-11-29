@@ -396,7 +396,7 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
     CGFloat width = _windowResizeInFlight
             ? _pagesLayout.itemSize.width
             : _pagesView.bounds.size.width;
-    if (width <= 0 || _playlist.count == 0) {
+    if (!_pagesView.dataSource || width <= 0 || _playlist.count == 0) {
         [self holdForProgrammaticPagerScrolling:NO];
         return;
     }
@@ -449,7 +449,9 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
 }
 
 - (NSRange)artWindow {
-    return [self pageWindowWithRadius:kArtPrefetchRadius];
+    // The current cover also feeds Now Playing. Its neighbors are needed
+    // when the card opens and the user can swipe.
+    return [self pageWindowWithRadius:self.isPresented ? kArtPrefetchRadius : 0];
 }
 
 // A commit or a replacement can land mid-decode: the page must still be in the
