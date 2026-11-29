@@ -45,6 +45,9 @@ FOUNDATION_EXPORT NSArray<VibeTagField> *VibeMetadataExtraTagNames(void);
 // Any field can be absent from the file or the cache entry. A failed parse
 // keeps the filename title and any facts read before the failure.
 @property (copy, nullable, readonly) NSString *title;
+// YES when the reader found a nonblank title in the file. Older archives
+// cannot establish its source and answer NO.
+@property (readonly) BOOL hasTitleTag;
 @property (copy, nullable, readonly) NSString *artist;
 // The kind: the codec's name, whatever the container (AudioFileFormat.h).
 @property (copy, nullable, readonly) VibeAudioFileFormat fileType;

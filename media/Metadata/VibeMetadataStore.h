@@ -24,6 +24,7 @@ NS_ASSUME_NONNULL_BEGIN
 // that may open its file, and answers, marked older, for one that may not.
 // 11 is the PINCache store's last version, "Audio Track Metadata v11". 12
 // added ratings. 13 reads split AIFF tags and additional field spellings.
+// 14 records whether the file supplied its title.
 FOUNDATION_EXPORT const NSInteger VibeMetadataTagsFormat;
 // The picture's parts' format.
 FOUNDATION_EXPORT const NSInteger VibeMetadataArtFormat;

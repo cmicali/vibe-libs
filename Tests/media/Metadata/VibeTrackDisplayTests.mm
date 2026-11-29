@@ -51,11 +51,26 @@
     XCTAssertGreaterThan(metadata.duration, 0);
 }
 
+- (void)testAnEmbeddedTitleEqualToTheFilenameSurvivesACopyAndTheCache {
+    NSURL *url = nil;
+    AudioTrackMetadata *metadata = [self parse:@"Shared.flac" tags:@{@"TITLE": @"Shared"} url:&url];
+    NSData *archive = [NSKeyedArchiver archivedDataWithRootObject:metadata requiringSecureCoding:YES error:NULL];
+    AudioTrackMetadata *cached = [NSKeyedUnarchiver unarchivedObjectOfClass:AudioTrackMetadata.class
+                                                                  fromData:archive error:NULL];
+    XCTAssertNotNil(cached);
+    for (AudioTrackMetadata *answer in @[metadata, metadata.copy, cached]) {
+        XCTAssertTrue(answer.hasTitleTag);
+        XCTAssertEqualObjects(VibeTrackTitle(answer, url, nil), @"Shared");
+    }
+}
+
 // A tagless file's parse keeps its name as its title, which is no title.
 - (void)testATaglessFileHasNoTitleOrArtist {
     NSURL *url = nil;
     AudioTrackMetadata *metadata = [self parse:@"Untitled Take.flac" tags:@{} url:&url];
     XCTAssertEqualObjects(metadata.title, @"Untitled Take");
+    XCTAssertFalse(metadata.hasTitleTag);
+    XCTAssertNil(VibeTrackTitle(metadata, [_dir URLByAppendingPathComponent:@"Renamed.flac"], nil));
     XCTAssertNil(VibeTrackTitle(metadata, url, nil));
     XCTAssertNil(VibeTrackArtist(metadata, nil));
     XCTAssertNil(VibeTrackTitle(nil, url, nil), @"none while it loads");
