@@ -93,6 +93,10 @@ NS_ASSUME_NONNULL_BEGIN
 // can forfeit the interruption-ended notification the resume depends on.
 - (void)deactivateWhenIdle;
 
+// An explicit Pause or Stop also withdraws an interruption's permission to
+// resume, even when its pause has already reached the engine.
+- (void)userRequestedSilence;
+
 // Re-asks a release still wanted. Call when the player's output becomes idle.
 - (void)deactivateIfIdle;
 

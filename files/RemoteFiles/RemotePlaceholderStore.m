@@ -260,13 +260,15 @@ static NSError *VibePOSIXError(void) {
     NSURL *part = [PlaceholderFiles remotePlaceholderPartURL:url];
     return [_client downloadTarget:target toURL:part progress:progress completion:^(NSDictionary *metadata,
                                                                                     NSError *error) {
-        NSError *installError = nil;
-        if (!error && ![RemotePlaceholderStore installPart:part atURL:url
-                                                  modified:[self modificationTimeOfMetadata:metadata forURL:url]
-                                                     error:&installError]) {
-            error = installError;
-        }
-        completion(error);
+        dispatch_async(self->_diskQueue, ^{
+            NSError *failure = error;
+            if (!failure) {
+                [RemotePlaceholderStore installPart:part atURL:url
+                                           modified:[self modificationTimeOfMetadata:metadata forURL:url]
+                                              error:&failure];
+            }
+            completion(failure);
+        });
     }];
 }
 
@@ -625,6 +627,11 @@ static NSError *VibePOSIXError(void) {
         [self->_streamsCondition broadcast];
         [self->_streamsCondition unlock];
         dispatch_semaphore_signal(done);
+        // The reader can open the file now. Finish this budget pass before
+        // the next install, so an older pass never protects the wrong song.
+        if (!downloadError) {
+            [self downloadsDidChangeWithTotal:[self enforceDownloadBudgetKeeping:url]];
+        }
     }]);
     // The client always completes: its request timeout bounds a stall.
     dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
@@ -633,9 +640,6 @@ static NSError *VibePOSIXError(void) {
         return NO;
     }
     LogInfo(@"%@: downloaded %@ in %.1fs", self.logName, name, CFAbsoluteTimeGetCurrent() - start);
-    dispatch_async(_diskQueue, ^{
-        [self downloadsDidChangeWithTotal:[self enforceDownloadBudgetKeeping:url]];
-    });
     return YES;
 }
 

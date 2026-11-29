@@ -309,6 +309,11 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
     NSString *errorText = _playback.errorText;
     BOOL showError = current && errorText != nil;
     // Full-size art or the placeholder, never the soft 128px thumbnail.
+    UIImage *art = [self artworkForPageAtIndex:index];
+    if (current) {
+        [art vibePrepareColor:NSOperationQueuePriorityHigh completion:nil];
+        [art vibePrepareBackdrop:NSOperationQueuePriorityHigh completion:nil];
+    }
     [cell configureWithTitle:track.displayTitle
                   titleColor:[UIColor labelColor]
                       artist:(showError ? errorText : (track.displayArtist ?: @""))
@@ -317,7 +322,7 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
                     fileInfo:[host playerCardFileInfoForItem:track]
                    tempoInfo:[host playerCardTempoForItem:track]
                    buffering:(current && !showError && _playback.bufferingNoticeShown)
-                         art:[self artworkForPageAtIndex:index]];
+                         art:art];
     [self applyPlayOrderToCell:cell atIndex:index];
     [cell setOutputRouteKind:_playback.outputRouteKind
                   deviceName:_playback.outputRouteName];
@@ -471,7 +476,6 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
     }
     [_playback loadMetadataNowForTrack:track];
     AudioTrackMetadata *metadata = track.metadata;
-    [metadata.cachedArt vibePrepareBackdropAndColor:nil];
     __weak PlayerViewController *weakSelf = self;
     [metadata loadArtIfNeededStillWanted:^BOOL{
         // A dead controller answers "not wanted", which demotes the decode.
@@ -482,7 +486,6 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
         if (!self || !loaded) {
             return;
         }
-        [loaded vibePrepareBackdropAndColor:nil];
         [self->_artHeldPages addIndex:index];
         [self refreshPageAtIndex:index];
         [self->_playback noteLoadedArtForTrack:track];
@@ -491,8 +494,10 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
 
 - (void)refreshArtWindow {
     NSRange window = [self artWindow];
+    NSUInteger current = _playlist.currentIndex;
+    if (NSLocationInRange(current, window)) [self prefetchPageAtIndex:current];
     for (NSUInteger index = window.location; index < NSMaxRange(window); index++) {
-        [self prefetchPageAtIndex:index];
+        if (index != current) [self prefetchPageAtIndex:index];
     }
     [self releaseArtBeyondBudget];
 }

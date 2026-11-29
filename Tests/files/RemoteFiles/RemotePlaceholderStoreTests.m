@@ -559,6 +559,20 @@ typedef struct {
     XCTAssertEqualObjects(_store.reportedTotals.lastObject, @3);
 }
 
+- (void)testLegacyDownloadWithoutAnEntryStampUsesItsLocalChangeDate {
+    NSData *bytes = [NSData dataWithBytes:"12345" length:5];
+    NSURL *legacy = [self placeholder:@"legacy.flac" bytes:bytes];
+    NSURL *recent = [self placeholder:@"recent.flac" bytes:bytes];
+    XCTAssertTrue([RemotePlaceholderStore writePlaceholderAtURL:recent size:5 modified:kStamp - 86400]);
+    XCTAssertTrue([self fetch:legacy]);
+    XCTAssertEqual(removexattr(legacy.fileSystemRepresentation, "com.commonwealthrecordings.Vibe.cacheEntryTime", 0), 0);
+    XCTAssertTrue([self fetch:recent]);
+    _store.downloadBudget = 5;
+    XCTAssertEqual([self measuredDownloads], 5);
+    XCTAssertTrue(IsPlaceholder(legacy));
+    XCTAssertFalse(IsPlaceholder(recent));
+}
+
 - (void)testRemovingDownloadsLeavesPlaceholdersAndWhatTheSubclassKeeps {
     NSURL *one = [self placeholder:@"one.flac" bytes:[NSData dataWithBytes:"11111" length:5]];
     XCTAssertTrue([self fetch:one]);

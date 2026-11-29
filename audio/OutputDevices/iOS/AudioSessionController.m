@@ -125,6 +125,7 @@ static VibeOutputRouteKind VibeOutputRouteKindForRoute(
     BOOL _wasPlayingAtInterruption;
     // An interruption is in progress; the deactivation holds off while set.
     BOOL _interruptionActive;
+    BOOL _interruptionResumePending;
     // A pause or end asked for the release; activate reclaims it.
     BOOL _deactivationWanted;
 
@@ -184,6 +185,7 @@ static VibeOutputRouteKind VibeOutputRouteKindForRoute(
 }
 
 - (VibeAudioSessionRecoveryBlocker)beginExplicitClaim {
+    _interruptionResumePending = NO;
     uint64_t claim = ++_sessionIntent;
     _deactivationWanted = NO;
     // Clear the old blockers before entering AVAudioSession. A notification
@@ -267,6 +269,7 @@ static VibeOutputRouteKind VibeOutputRouteKindForRoute(
 }
 
 - (void)requestInterruptionResume {
+    _interruptionResumePending = YES;
     _deactivationWanted = NO;
     uint64_t intent = ++_sessionIntent;
     [self performSessionChange:^{
@@ -274,6 +277,7 @@ static VibeOutputRouteKind VibeOutputRouteKindForRoute(
                 && [self activateSession];
         [self onMain:^{
             if (intent != self->_sessionIntent) return;
+            self->_interruptionResumePending = NO;
             if (!activated || ![self deliverAutomaticResumeIfAllowed]) {
                 [self deactivateWhenIdle];
             }
@@ -282,9 +286,18 @@ static VibeOutputRouteKind VibeOutputRouteKindForRoute(
 }
 
 - (void)deactivateWhenIdle {
+    // The pause requested at Began can report back after Ended. Its engine
+    // callback says nothing about whether the listener still wants a resume.
+    if (_interruptionResumePending) return;
     if (!_deactivationWanted) ++_sessionIntent;
     _deactivationWanted = YES;
     [self deactivateIfIdle];
+}
+
+- (void)userRequestedSilence {
+    _wasPlayingAtInterruption = NO;
+    _interruptionResumePending = NO;
+    [self deactivateWhenIdle];
 }
 
 // The output's answer is read now, never remembered, so an idle edge a newer
@@ -486,6 +499,7 @@ static VibeOutputRouteKind VibeOutputRouteKindForRoute(
                 VibeAudioSessionRecoveryBlockerInterruption];
         [self onMain:^{
             BOOL firstEdge = !self->_interruptionActive;
+            self->_interruptionResumePending = NO;
             ++self->_sessionIntent;
             self->_interruptionActive = YES;
             BOOL wasPlaying = [self.delegate audioSessionShouldPause:self];
@@ -583,6 +597,7 @@ static VibeOutputRouteKind VibeOutputRouteKindForRoute(
     [self.delegate audioSessionDidReceiveMediaServicesReset:self];
     [self onMain:^{
         ++self->_sessionIntent;
+        self->_interruptionResumePending = NO;
         self->_deactivationWanted = NO; // the session died with the server
         self->_interruptionActive = NO; // whatever was in progress died with the server
         self->_wasPlayingAtInterruption = NO;

@@ -340,12 +340,12 @@ static const CGFloat kWidgetWaveformScale = 3;
     // Always dark: the widget's background is. The artwork color is memoized
     // on the image; nil (not decoded, or too gray) resolves album_art to Mono.
     UIImage *art = _publishedTrack.cachedArt;
-    if (art && !art.vibeBackdropPrepared) {
+    if (art && !art.vibeColorPrepared) {
         if (_preparingArtwork != art) {
             _preparingArtwork = art;
             __weak WidgetPublisher *weakSelf = self;
             __weak UIImage *expected = art;
-            [art vibePrepareBackdropAndColor:^(UIImage *backdrop, UIColor *color) {
+            [art vibePrepareColor:NSOperationQueuePriorityNormal completion:^(UIColor *color) {
                 WidgetPublisher *publisher = weakSelf;
                 if (publisher && publisher->_preparingArtwork == expected) {
                     publisher->_preparingArtwork = nil;

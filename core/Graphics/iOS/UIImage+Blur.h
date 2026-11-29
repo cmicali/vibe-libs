@@ -9,9 +9,11 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface UIImage (VibeBlur)
 
-// Main thread. Requests for the same cover share one background draw.
-// A prepared image delivers immediately. A nil completion warms the cache.
-- (void)vibePrepareBackdropAndColor:(nullable void (^)(UIImage *_Nullable backdrop, UIColor *_Nullable color))completion;
+// Call on main. Each result is shared by callers that need it. A visible
+// page can raise the priority of work first requested for a neighbor.
+- (void)vibePrepareColor:(NSOperationQueuePriority)priority completion:(nullable void (^)(UIColor *_Nullable))completion;
+- (void)vibePrepareBackdrop:(NSOperationQueuePriority)priority completion:(nullable void (^)(UIImage *_Nullable))completion;
+@property (nonatomic, readonly) BOOL vibeColorPrepared;
 @property (nonatomic, readonly) BOOL vibeBackdropPrepared;
 
 // A blurred, darkened copy for a STATIC backdrop. Baked because a

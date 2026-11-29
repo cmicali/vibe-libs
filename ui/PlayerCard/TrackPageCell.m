@@ -1346,10 +1346,15 @@ static UIImage *TransportGradientImage(void) {
     _backdropView.opaque = NO;
     __weak TrackPageCell *weakCell = self;
     __weak UIImage *expected = art;
-    [art vibePrepareBackdropAndColor:^(UIImage *backdrop, UIColor *color) {
+    [art vibePrepareColor:NSOperationQueuePriorityNormal completion:^(UIColor *color) {
         TrackPageCell *cell = weakCell;
         if (cell && expected && cell->_artCardView.image == expected) {
             cell->_waveformView.artworkThemeColor = color;
+        }
+    }];
+    [art vibePrepareBackdrop:NSOperationQueuePriorityNormal completion:^(UIImage *backdrop) {
+        TrackPageCell *cell = weakCell;
+        if (cell && expected && cell->_artCardView.image == expected) {
             cell->_backdropView.image = backdrop;
             cell->_backdropView.opaque = backdrop != nil;
         }
