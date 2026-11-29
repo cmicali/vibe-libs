@@ -260,12 +260,12 @@ static NSError *VibePOSIXError(void) {
     NSURL *part = [PlaceholderFiles remotePlaceholderPartURL:url];
     return [_client downloadTarget:target toURL:part progress:progress completion:^(NSDictionary *metadata,
                                                                                     NSError *error) {
+        // A subclass can synchronously consult its disk queue for the date.
+        time_t modified = error ? -1 : [self modificationTimeOfMetadata:metadata forURL:url];
         dispatch_async(self->_diskQueue, ^{
             NSError *failure = error;
             if (!failure) {
-                [RemotePlaceholderStore installPart:part atURL:url
-                                           modified:[self modificationTimeOfMetadata:metadata forURL:url]
-                                              error:&failure];
+                [RemotePlaceholderStore installPart:part atURL:url modified:modified error:&failure];
             }
             completion(failure);
         });
