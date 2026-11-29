@@ -12,6 +12,8 @@
 #import "AudioPlayer.h"
 
 @class AVAudioFormat;
+@class AudioSessionController;
+@protocol AudioSessionControllerDelegate;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -20,6 +22,9 @@ typedef void (^VibeMediaServicesResetCompletion)(
         NSTimeInterval position);
 
 @interface AudioPlayer (Recovery)
+
+// Session changes run on the serial transport queue, ahead of any later play.
+- (AudioSessionController *)makeAudioSessionWithDelegate:(id<AudioSessionControllerDelegate>)delegate;
 
 // The route moved without output being lost, or an interruption ended.
 // While playing: follows the route's sample rate, rebuilding the pipeline

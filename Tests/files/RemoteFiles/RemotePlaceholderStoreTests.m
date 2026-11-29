@@ -527,6 +527,24 @@ typedef struct {
     XCTAssertEqual(StatOf(two).st_size, 5);
 }
 
+- (void)testBudgetKeepsARecentDownloadOfAnOlderRecording {
+    _store = [self storeWithBudget:10];
+    NSData *bytes = [NSData dataWithBytes:"12345" length:5];
+    NSURL *one = [self placeholder:@"one.flac" bytes:bytes];
+    NSURL *two = [self placeholder:@"two.flac" bytes:bytes];
+    NSURL *three = [self placeholder:@"three.flac" bytes:bytes];
+    XCTAssertTrue([RemotePlaceholderStore writePlaceholderAtURL:two size:5 modified:kStamp - 86400]);
+    XCTAssertTrue([self fetch:one]);
+    XCTAssertTrue([self fetch:two]);
+    // A metadata change after installation must not make the first download newer.
+    XCTAssertEqual(chmod(one.fileSystemRepresentation, 0600), 0);
+    XCTAssertTrue([self fetch:three]);
+    XCTAssertEqual([self measuredDownloads], 10);
+    XCTAssertTrue(IsPlaceholder(one));
+    XCTAssertFalse(IsPlaceholder(two));
+    XCTAssertEqual(StatOf(two).st_mtimespec.tv_sec, kStamp - 86400);
+}
+
 - (void)testASmallerBudgetAppliesAtOnceAndReportsTheTotal {
     NSURL *one = [self placeholder:@"one.flac" bytes:[NSData dataWithBytes:"111" length:3]];
     NSURL *two = [self placeholder:@"two.flac" bytes:[NSData dataWithBytes:"222" length:3]];

@@ -4,6 +4,7 @@
 //
 
 #import "UIImage+Blur.h"
+#import "UIImage+DominantColor.h"
 
 #import <Accelerate/Accelerate.h>
 #import <objc/runtime.h>
@@ -18,7 +19,64 @@ static const CGFloat kBackdropBlurFraction = 0.14;
 // Black over the blur, so the pager's light text reads over any artwork.
 static const CGFloat kBackdropDarkening = 0.45;
 
+typedef void (^VibeBackdropDelivery)(UIImage *, UIColor *);
+
+@interface VibeBackdropPreparation : NSObject
+@property (nonatomic) NSMutableArray<VibeBackdropDelivery> *waiting;
+@property (nonatomic) UIImage *backdrop;
+@property (nonatomic) UIColor *color;
+@end
+@implementation VibeBackdropPreparation
+@end
+
 @implementation UIImage (VibeBlur)
+
+- (BOOL)vibeBackdropPrepared {
+    VibeBackdropPreparation *work = objc_getAssociatedObject(self, @selector(vibePrepareBackdropAndColor:));
+    return work && !work.waiting;
+}
+
+- (void)vibePrepareBackdropAndColor:(VibeBackdropDelivery)completion {
+    NSAssert(NSThread.isMainThread, @"Artwork is requested on main");
+    VibeBackdropPreparation *work = objc_getAssociatedObject(self, _cmd);
+    if (work) {
+        if (completion) {
+            if (work.waiting) {
+                [work.waiting addObject:[completion copy]];
+            } else {
+                completion(work.backdrop, work.color);
+            }
+        }
+        return;
+    }
+    work = [VibeBackdropPreparation new];
+    work.waiting = [NSMutableArray array];
+    if (completion) {
+        [work.waiting addObject:[completion copy]];
+    }
+    objc_setAssociatedObject(self, _cmd, work, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("vibe.artwork.backdrop",
+            dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    });
+    __weak UIImage *weakImage = self;
+    dispatch_async(queue, ^{
+        UIImage *image = weakImage;
+        UIColor *color = image.vibeDominantColor;
+        UIImage *backdrop = [image vibeBlurredBackdrop];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            work.color = color;
+            work.backdrop = backdrop;
+            NSArray<VibeBackdropDelivery> *waiting = work.waiting;
+            work.waiting = nil;
+            for (VibeBackdropDelivery deliver in waiting) {
+                deliver(backdrop, color);
+            }
+        });
+    });
+}
 
 - (UIImage *)vibeBlurredBackdrop {
     UIImage *memoized = objc_getAssociatedObject(self, _cmd);
@@ -27,7 +85,7 @@ static const CGFloat kBackdropDarkening = 0.45;
     }
     UIImage *backdrop = [self vibeRenderBlurredBackdrop];
     if (backdrop) {
-        objc_setAssociatedObject(self, _cmd, backdrop, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(self, _cmd, backdrop, OBJC_ASSOCIATION_RETAIN);
     }
     return backdrop;
 }

@@ -4,6 +4,7 @@
 //
 
 #import "AudioPlayer+Recovery.h"
+#import "AudioSessionController.h"
 #import "AudioPlayerInternal.h"
 #import "PlaybackDeliveryRules.h"
 #import "HelperMacros.h"
@@ -73,6 +74,10 @@
 @end
 
 @implementation AudioPlayer (Recovery)
+
+- (AudioSessionController *)makeAudioSessionWithDelegate:(id<AudioSessionControllerDelegate>)delegate {
+    return [[AudioSessionController alloc] initWithDelegate:delegate playbackQueue:_queue];
+}
 
 // Only a playing voice has anything to recover: every start follows the
 // route itself. The voice's ring and gain survive a system stop, so a

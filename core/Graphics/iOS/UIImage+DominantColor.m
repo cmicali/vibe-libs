@@ -17,7 +17,7 @@
         return memoized == NSNull.null ? nil : memoized;
     }
     UIColor *color = VibeDominantColorOfImage(self);
-    objc_setAssociatedObject(self, _cmd, color ?: NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, _cmd, color ?: NSNull.null, OBJC_ASSOCIATION_RETAIN);
     return color;
 }
 

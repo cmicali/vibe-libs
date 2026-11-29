@@ -7,10 +7,8 @@
 //  verdict. It never touches the player's output itself — the delegate maps
 //  the verdicts onto the player's public transport and recovery API.
 //
-//  Main thread only: activate, both deactivations and every delegate verdict
-//  run there. The media-reset receipt edge is the sole exception, documented
-//  on that delegate method: it must establish the player's queue barrier
-//  before a later main-thread play can pass it.
+//  The app submits transport intent on main. System session changes run on
+//  the supplied playback queue. UI-facing delegate events return to main.
 //
 
 #import <Foundation/Foundation.h>
@@ -58,7 +56,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)audioSessionOutputRouteDidChange:(AudioSessionController *)controller;
 
 // Whether the player's output has stopped and nothing has started it since.
-// Asked at the moment of every deactivation.
+// Asked on the playback queue at the moment of every deactivation.
 - (BOOL)audioSessionOutputIsIdle:(AudioSessionController *)controller;
 
 @end
@@ -69,16 +67,23 @@ NS_ASSUME_NONNULL_BEGIN
 
 // Registration begins during initialization, so the delegate must already be
 // present when the first notification can arrive.
+- (instancetype)initWithDelegate:(id<AudioSessionControllerDelegate>)delegate;
 - (instancetype)initWithDelegate:(id<AudioSessionControllerDelegate>)delegate
+                   playbackQueue:(nullable dispatch_queue_t)playbackQueue
         NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 + (instancetype)new NS_UNAVAILABLE;
 
-// Category Playback + setActive:YES, and cancels any pending idle
+// Synchronous API for clients using initWithDelegate:. Sets category
+// Playback and activates the session. Cancels any pending idle
 // deactivation. Call before every user play/resume, never at launch. The app
 // then never claims audio it is not using. Clears route-loss and media-reset
 // ownership, which the interruption-ended resume never does.
 - (BOOL)activate;
+
+// Submits the same claim before a play or resume. Use the player's session
+// factory so the hardware call and the subsequent output start run in order.
+- (void)requestActivation;
 
 // Releases the session, with NotifyOthersOnDeactivation so the app this one
 // interrupted gets its resume hint, once the player's output is idle: at

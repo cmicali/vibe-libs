@@ -80,7 +80,7 @@ The report these reasons fold into, and when a saved device may bind, are the pl
 
 ### AudioSessionController
 
-**Main thread only**, except the media-services reset, which is delivered on the notification's thread. The delegate maps each verdict onto its player. The controller never touches an output itself.
+**Submit playback intent on main.** A session made by the player runs category changes, activation, and idle release on its serial transport queue. An output start waits behind its activation. The idle check reads the player's output state on that queue. Route display and transport verdicts reach the delegate on main. A media-services reset reaches it on the notification's thread.
 
 **The playback category is activated before every play, never at launch.** It is released with `NotifyOthersOnDeactivation`, so an interrupted podcast gets its resume hint. **It is released once the player's output has stopped, never on a timer of its own.** The release is one rule, `VibeAudioSessionMayDeactivate`, over three facts read when it is asked. A pause or end asked for it, and no `activate` has reclaimed the session since. No interruption is in progress. The delegate says the output is idle (`audioSessionOutputIsIdle:`). It is asked at each edge that can complete it: the request itself, `deactivateIfIdle` at the player's idle edge, and an interruption's Ended with no resume. **TRAP: `setActive:NO` answering NO is not a refusal.** With audio objects running, the session goes inactive anyway and stops them.
 

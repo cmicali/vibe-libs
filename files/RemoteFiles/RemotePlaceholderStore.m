@@ -6,6 +6,7 @@
 #import "RemotePlaceholderStoreInternal.h"
 
 #include <fcntl.h>
+#include <math.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/xattr.h>
@@ -32,6 +33,7 @@ static const uint64_t kStreamReadableBytes = 256 * 1024;
 // Dropbox).
 static const NSTimeInterval kStreamedTagWaitSeconds = 3;
 static const uint64_t kStreamedTagHeadBytes = 1024 * 1024;
+static const char *const kCacheEntryTime = "com.commonwealthrecordings.Vibe.cacheEntryTime";
 
 static NSError *VibePOSIXError(void) {
     return [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
@@ -145,6 +147,10 @@ static NSError *VibePOSIXError(void) {
         struct timeval times[2] = {{modified, 0}, {modified, 0}};
         utimes(part.fileSystemRepresentation, times);
     }
+    // APFS can move the creation date back to the remote modification date.
+    // Stamp the part so the rename publishes the bytes and their age together.
+    NSTimeInterval installed = NSDate.date.timeIntervalSince1970;
+    setxattr(part.fileSystemRepresentation, kCacheEntryTime, &installed, sizeof(installed), 0, XATTR_NOFOLLOW);
     if (rename(part.fileSystemRepresentation, url.fileSystemRepresentation) != 0) {
         if (error) *error = VibePOSIXError();
         unlink(part.fileSystemRepresentation);
@@ -277,8 +283,14 @@ static NSError *VibePOSIXError(void) {
                 || VibeFileModeIsRemotePlaceholder(st.st_mode)) {
             continue;
         }
+        NSTimeInterval installed = 0;
+        if (getxattr(url.fileSystemRepresentation, kCacheEntryTime, &installed, sizeof(installed), 0,
+                     XATTR_NOFOLLOW) != sizeof(installed) || !isfinite(installed) || installed <= 0) {
+            // Older downloads have no stamp. Installing the file changed its inode locally.
+            installed = st.st_ctimespec.tv_sec + st.st_ctimespec.tv_nsec / 1e9;
+        }
         [downloads addObject:@{@"url": url, @"size": @(st.st_size), @"modified": @(st.st_mtimespec.tv_sec),
-                               @"downloaded": @(st.st_birthtimespec.tv_sec + st.st_birthtimespec.tv_nsec / 1e9)}];
+                               @"downloaded": @(installed)}];
     }
     [downloads sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
         return [a[@"downloaded"] compare:b[@"downloaded"]];

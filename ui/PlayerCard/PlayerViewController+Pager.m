@@ -14,6 +14,7 @@
 #import "FXPadView.h"
 #import "PageWaveformCoordinator.h"
 #import "TrackPageCell.h"
+#import "UIImage+Blur.h"
 #import "VibeMacros.h"
 #import "WaveformScrubberView.h"
 #import "PlaceholderFiles.h"
@@ -470,6 +471,7 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
     }
     [_playback loadMetadataNowForTrack:track];
     AudioTrackMetadata *metadata = track.metadata;
+    [metadata.cachedArt vibePrepareBackdropAndColor:nil];
     __weak PlayerViewController *weakSelf = self;
     [metadata loadArtIfNeededStillWanted:^BOOL{
         // A dead controller answers "not wanted", which demotes the decode.
@@ -480,6 +482,7 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
         if (!self || !loaded) {
             return;
         }
+        [loaded vibePrepareBackdropAndColor:nil];
         [self->_artHeldPages addIndex:index];
         [self refreshPageAtIndex:index];
         [self->_playback noteLoadedArtForTrack:track];
