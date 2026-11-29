@@ -7,7 +7,6 @@
 #import "FXPadView.h"
 #import "OutputRouteView.h"
 #import "UIImage+Blur.h"
-#import "UIImage+DominantColor.h"
 #import "VibeMacros.h"
 #import "VibePlayerCardHost.h"
 #import "WaveformScrubberView.h"
@@ -1334,16 +1333,32 @@ static UIImage *TransportGradientImage(void) {
     [self applyArtistText];
     [self applyFileInfoText];
     [self applyBufferingSpinner];
+    [self installArt:art];
+}
+
+- (void)installArt:(UIImage *)art {
+    if (_artCardView.image == art) {
+        return;
+    }
     _artCardView.image = art;
-    // album_art's color rides the art install, so it cannot belong to another
-    // track however the delivery raced.
-    _waveformView.artworkThemeColor = art.vibeDominantColor;
-    UIImage *backdrop = [art vibeBlurredBackdrop];
-    _backdropView.image = backdrop;
-    // Opaque, so the render server skips everything behind the page; the bake
-    // has no alpha and aspect-fill covers the bounds. Only with an image: an
-    // opaque view with no contents draws undefined pixels.
-    _backdropView.opaque = (backdrop != nil);
+    _waveformView.artworkThemeColor = nil;
+    _backdropView.image = nil;
+    _backdropView.opaque = NO;
+    __weak TrackPageCell *weakCell = self;
+    __weak UIImage *expected = art;
+    [art vibePrepareColor:NSOperationQueuePriorityNormal completion:^(UIColor *color) {
+        TrackPageCell *cell = weakCell;
+        if (cell && expected && cell->_artCardView.image == expected) {
+            cell->_waveformView.artworkThemeColor = color;
+        }
+    }];
+    [art vibePrepareBackdrop:NSOperationQueuePriorityNormal completion:^(UIImage *backdrop) {
+        TrackPageCell *cell = weakCell;
+        if (cell && expected && cell->_artCardView.image == expected) {
+            cell->_backdropView.image = backdrop;
+            cell->_backdropView.opaque = backdrop != nil;
+        }
+    }];
 }
 
 @end

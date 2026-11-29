@@ -8,6 +8,7 @@
 #import "VibeMacros.h"
 #import <AVFAudio/AVFAudio.h>
 #import <os/lock.h>
+#include <stdatomic.h>
 
 typedef NS_OPTIONS(NSUInteger, VibeAudioSessionRecoveryBlocker) {
     VibeAudioSessionRecoveryBlockerInterruption = 1 << 0,
@@ -93,7 +94,6 @@ static VibeOutputRouteKind VibeOutputRouteKindForRoute(
 
 @interface AudioSessionController ()
 - (BOOL)activateSession;
-- (BOOL)activateForInterruptionResume;
 - (VibeAudioSessionConfigurationAction)beginConfigurationActionForOutputRoute:
         (VibeAudioSessionOutputRouteKind)currentRoute
         outputLost:(BOOL)outputLost
@@ -102,8 +102,6 @@ static VibeOutputRouteKind VibeOutputRouteKindForRoute(
 - (void)publishOutputRouteChange;
 - (void)addConfigurationRecoveryBlocker:(VibeAudioSessionRecoveryBlocker)blocker;
 - (void)removeConfigurationRecoveryBlocker:(VibeAudioSessionRecoveryBlocker)blocker;
-- (VibeAudioSessionRecoveryBlocker)clearConfigurationRecoveryBlockersForActivation;
-- (void)restoreConfigurationRecoveryBlockers:(VibeAudioSessionRecoveryBlocker)blockers;
 - (BOOL)hasConfigurationRecoveryBlocker:(VibeAudioSessionRecoveryBlocker)blocker;
 - (BOOL)mayAutomaticallyResume;
 - (BOOL)deliverAutomaticResumeIfAllowed;
@@ -111,6 +109,13 @@ static VibeOutputRouteKind VibeOutputRouteKindForRoute(
 @end
 
 @implementation AudioSessionController {
+    dispatch_queue_t _playbackQueue;
+    // Main publishes each new owner. A queued idle release or automatic
+    // resume must still belong to that owner when it reaches the hardware.
+    atomic_uint_fast64_t _sessionIntent;
+    uint64_t _lastReleasedIntent; // playback queue
+    uint64_t _latestExplicitClaim; // protected by _configurationRecoveryLock
+    VibeAudioSessionRecoveryBlocker _failedClaimBlockers;
     // Main-confined transport state. Reset receipt below is not main-confined.
     //
     // Whether playback was running when the current interruption began,
@@ -120,6 +125,7 @@ static VibeOutputRouteKind VibeOutputRouteKindForRoute(
     BOOL _wasPlayingAtInterruption;
     // An interruption is in progress; the deactivation holds off while set.
     BOOL _interruptionActive;
+    BOOL _interruptionResumePending;
     // A pause or end asked for the release; activate reclaims it.
     BOOL _deactivationWanted;
 
@@ -137,9 +143,16 @@ static VibeOutputRouteKind VibeOutputRouteKindForRoute(
 }
 
 - (instancetype)initWithDelegate:(id<AudioSessionControllerDelegate>)delegate {
+    return [self initWithDelegate:delegate playbackQueue:nil];
+}
+
+- (instancetype)initWithDelegate:(id<AudioSessionControllerDelegate>)delegate
+                   playbackQueue:(dispatch_queue_t)playbackQueue {
     self = [super init];
     if (self) {
         _delegate = delegate;
+        _playbackQueue = playbackQueue;
+        atomic_init(&_sessionIntent, 0);
         _configurationRecoveryLock = OS_UNFAIR_LOCK_INIT;
         NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
         AVAudioSession *session = [AVAudioSession sharedInstance];
@@ -163,13 +176,27 @@ static VibeOutputRouteKind VibeOutputRouteKindForRoute(
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
-- (BOOL)activate {
+- (void)performSessionChange:(dispatch_block_t)change {
+    if (_playbackQueue) {
+        dispatch_async(_playbackQueue, change);
+    } else {
+        change(); // clients using the synchronous initializer
+    }
+}
+
+- (VibeAudioSessionRecoveryBlocker)beginExplicitClaim {
+    _interruptionResumePending = NO;
+    uint64_t claim = ++_sessionIntent;
     _deactivationWanted = NO;
     // Clear the old blockers before entering AVAudioSession. A notification
     // racing the synchronous calls then adds a fresh blocker that success
     // cannot erase; failure restores only the blockers this attempt inherited.
-    VibeAudioSessionRecoveryBlocker blockersToRestoreOnFailure =
-            [self clearConfigurationRecoveryBlockersForActivation];
+    os_unfair_lock_lock(&_configurationRecoveryLock);
+    _latestExplicitClaim = claim;
+    _configurationRecoveryGeneration++;
+    VibeAudioSessionRecoveryBlocker blockersToRestoreOnFailure = _configurationRecoveryBlockers;
+    _configurationRecoveryBlockers = 0;
+    os_unfair_lock_unlock(&_configurationRecoveryLock);
     // Apple does not guarantee every Began a matching Ended (the app can be
     // suspended, or the session deactivated mid-interruption). A play is the
     // user declaring the interruption over; without this reset one orphaned
@@ -178,18 +205,50 @@ static VibeOutputRouteKind VibeOutputRouteKindForRoute(
     _wasPlayingAtInterruption = NO;
     // Only this explicit path clears route-loss and reset ownership; the
     // interruption-ended resume enters activateSession without it.
-    if ([self activateSession]) {
+    return blockersToRestoreOnFailure;
+}
+
+- (BOOL)activateForClaim:(uint64_t)claim restoringOnFailure:(VibeAudioSessionRecoveryBlocker)blockers {
+    BOOL activated = [self activateSession];
+    if (activated) {
         LogInfo(@"AudioSession: activated");
-        return YES;
     }
-    [self restoreConfigurationRecoveryBlockers:blockersToRestoreOnFailure];
-    return NO;
+    // Results arrive in submission order. Carry an older failure's blockers
+    // through retries until one succeeds or the last one fails.
+    os_unfair_lock_lock(&_configurationRecoveryLock);
+    if (activated) {
+        _failedClaimBlockers = 0;
+    } else {
+        _failedClaimBlockers |= blockers;
+        if (claim == _latestExplicitClaim) {
+            _configurationRecoveryGeneration++;
+            _configurationRecoveryBlockers |= _failedClaimBlockers;
+            _failedClaimBlockers = 0;
+        }
+    }
+    os_unfair_lock_unlock(&_configurationRecoveryLock);
+    return activated;
+}
+
+- (BOOL)activate {
+    VibeAudioSessionRecoveryBlocker blockers = [self beginExplicitClaim];
+    return [self activateForClaim:_latestExplicitClaim restoringOnFailure:blockers];
+}
+
+- (void)requestActivation {
+    VibeAudioSessionRecoveryBlocker blockers = [self beginExplicitClaim];
+    uint64_t claim = _latestExplicitClaim;
+    [self performSessionChange:^{
+        [self activateForClaim:claim restoringOnFailure:blockers];
+    }];
 }
 
 - (BOOL)activateSession {
+    if (_playbackQueue) dispatch_assert_queue(_playbackQueue);
     AVAudioSession *session = [AVAudioSession sharedInstance];
     NSError *error = nil;
-    if (![session setCategory:AVAudioSessionCategoryPlayback error:&error]) {
+    if (![session.category isEqualToString:AVAudioSessionCategoryPlayback]
+            && ![session setCategory:AVAudioSessionCategoryPlayback error:&error]) {
         LogError(@"AudioSession: setCategory failed (%@)", error);
         return NO;
     }
@@ -209,30 +268,55 @@ static VibeOutputRouteKind VibeOutputRouteKindForRoute(
     return YES;
 }
 
-- (BOOL)activateForInterruptionResume {
+- (void)requestInterruptionResume {
+    _interruptionResumePending = YES;
     _deactivationWanted = NO;
-    // An Ended resume is a system suggestion, not explicit user intent. It
-    // must never release a route-loss or media-reset block as activate does.
-    return [self mayAutomaticallyResume] && [self activateSession];
+    uint64_t intent = ++_sessionIntent;
+    [self performSessionChange:^{
+        BOOL activated = intent == self->_sessionIntent && [self mayAutomaticallyResume]
+                && [self activateSession];
+        [self onMain:^{
+            if (intent != self->_sessionIntent) return;
+            self->_interruptionResumePending = NO;
+            if (!activated || ![self deliverAutomaticResumeIfAllowed]) {
+                [self deactivateWhenIdle];
+            }
+        }];
+    }];
 }
 
 - (void)deactivateWhenIdle {
+    // The pause requested at Began can report back after Ended. Its engine
+    // callback says nothing about whether the listener still wants a resume.
+    if (_interruptionResumePending) return;
+    if (!_deactivationWanted) ++_sessionIntent;
     _deactivationWanted = YES;
     [self deactivateIfIdle];
+}
+
+- (void)userRequestedSilence {
+    _wasPlayingAtInterruption = NO;
+    if (!_interruptionResumePending) return;
+    _interruptionResumePending = NO;
+    [self deactivateWhenIdle];
 }
 
 // The output's answer is read now, never remembered, so an idle edge a newer
 // start has overtaken releases nothing.
 - (void)deactivateIfIdle {
-    BOOL outputIdle = [self.delegate audioSessionOutputIsIdle:self];
-    if (!VibeAudioSessionMayDeactivate(_deactivationWanted, _interruptionActive, outputIdle)) {
-        if (_deactivationWanted) {
-            LogInfo(@"AudioSession: deactivation held (interruption %d, output idle %d)",
-                    _interruptionActive, outputIdle);
-        }
-        return;
-    }
-    _deactivationWanted = NO;
+    if (!_deactivationWanted || _interruptionActive) return;
+    uint64_t intent = _sessionIntent;
+    [self performSessionChange:^{
+        if (intent != self->_sessionIntent || intent == self->_lastReleasedIntent) return;
+        BOOL interrupted = [self hasConfigurationRecoveryBlocker:VibeAudioSessionRecoveryBlockerInterruption];
+        if (!VibeAudioSessionMayDeactivate(YES, interrupted, [self.delegate audioSessionOutputIsIdle:self])) return;
+        self->_lastReleasedIntent = intent;
+        [self deactivateSession];
+    }];
+}
+
+- (void)deactivateSession {
+    if (_playbackQueue) dispatch_assert_queue(_playbackQueue);
     NSError *error = nil;
     // TRAP: a NO here is not a refusal. With audio objects still running the
     // session goes inactive all the same and stops them, so the only thing
@@ -347,22 +431,6 @@ static VibeOutputRouteKind VibeOutputRouteKindForRoute(
     os_unfair_lock_unlock(&_configurationRecoveryLock);
 }
 
-- (VibeAudioSessionRecoveryBlocker)clearConfigurationRecoveryBlockersForActivation {
-    os_unfair_lock_lock(&_configurationRecoveryLock);
-    _configurationRecoveryGeneration++;
-    VibeAudioSessionRecoveryBlocker blockers = _configurationRecoveryBlockers;
-    _configurationRecoveryBlockers = 0;
-    os_unfair_lock_unlock(&_configurationRecoveryLock);
-    return blockers;
-}
-
-- (void)restoreConfigurationRecoveryBlockers:(VibeAudioSessionRecoveryBlocker)blockers {
-    os_unfair_lock_lock(&_configurationRecoveryLock);
-    _configurationRecoveryGeneration++;
-    _configurationRecoveryBlockers |= blockers;
-    os_unfair_lock_unlock(&_configurationRecoveryLock);
-}
-
 - (BOOL)hasConfigurationRecoveryBlocker:(VibeAudioSessionRecoveryBlocker)blocker {
     os_unfair_lock_lock(&_configurationRecoveryLock);
     BOOL blocked = (_configurationRecoveryBlockers & blocker) != 0;
@@ -432,6 +500,8 @@ static VibeOutputRouteKind VibeOutputRouteKindForRoute(
                 VibeAudioSessionRecoveryBlockerInterruption];
         [self onMain:^{
             BOOL firstEdge = !self->_interruptionActive;
+            self->_interruptionResumePending = NO;
+            ++self->_sessionIntent;
             self->_interruptionActive = YES;
             BOOL wasPlaying = [self.delegate audioSessionShouldPause:self];
             if (firstEdge) {
@@ -462,11 +532,9 @@ static VibeOutputRouteKind VibeOutputRouteKindForRoute(
                 // then owns neither a resume nor a deactivation.
                 return;
             }
-            BOOL resumed = (options & AVAudioSessionInterruptionOptionShouldResume)
-                    && wasPlaying && [self activateForInterruptionResume]
-                    && [self deliverAutomaticResumeIfAllowed];
-            LogInfo(@"AudioSession: interruption matched, was playing %d, resumed %d", wasPlaying, resumed);
-            if (!resumed) {
+            if (wasPlaying && (options & AVAudioSessionInterruptionOptionShouldResume)) {
+                [self requestInterruptionResume];
+            } else {
                 // Staying paused: release the session the interruption held.
                 [self deactivateWhenIdle];
             }
@@ -529,6 +597,8 @@ static VibeOutputRouteKind VibeOutputRouteKindForRoute(
     // than being destroyed by a reset queued later from main.
     [self.delegate audioSessionDidReceiveMediaServicesReset:self];
     [self onMain:^{
+        ++self->_sessionIntent;
+        self->_interruptionResumePending = NO;
         self->_deactivationWanted = NO; // the session died with the server
         self->_interruptionActive = NO; // whatever was in progress died with the server
         self->_wasPlayingAtInterruption = NO;

@@ -14,6 +14,7 @@
 #import "FXPadView.h"
 #import "PageWaveformCoordinator.h"
 #import "TrackPageCell.h"
+#import "UIImage+Blur.h"
 #import "VibeMacros.h"
 #import "WaveformScrubberView.h"
 #import "PlaceholderFiles.h"
@@ -297,10 +298,6 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
     }
 }
 
-- (UIImage *)artworkForPageAtIndex:(NSUInteger)index {
-    return [_playlist trackAtIndex:index].metadata.cachedArt ?: VibePlayerCardInstalledHost().playerCardPlaceholderArt;
-}
-
 - (void)configurePage:(TrackPageCell *)cell atIndex:(NSUInteger)index {
     id<VibePlayerCardHost> host = VibePlayerCardInstalledHost();
     id<VibePlayerCardItem> track = [_playlist trackAtIndex:index];
@@ -308,6 +305,10 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
     NSString *errorText = _playback.errorText;
     BOOL showError = current && errorText != nil;
     // Full-size art or the placeholder, never the soft 128px thumbnail.
+    UIImage *art = track.metadata.cachedArt ?: host.playerCardPlaceholderArt;
+    if (current) {
+        [art vibePrepareColorAndBackdrop:NSOperationQueuePriorityHigh];
+    }
     [cell configureWithTitle:track.displayTitle
                   titleColor:[UIColor labelColor]
                       artist:(showError ? errorText : (track.displayArtist ?: @""))
@@ -316,7 +317,7 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
                     fileInfo:[host playerCardFileInfoForItem:track]
                    tempoInfo:[host playerCardTempoForItem:track]
                    buffering:(current && !showError && _playback.bufferingNoticeShown)
-                         art:[self artworkForPageAtIndex:index]];
+                         art:art];
     [self applyPlayOrderToCell:cell atIndex:index];
     [cell setOutputRouteKind:_playback.outputRouteKind
                   deviceName:_playback.outputRouteName];
@@ -488,8 +489,10 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
 
 - (void)refreshArtWindow {
     NSRange window = [self artWindow];
+    NSUInteger current = _playlist.currentIndex;
+    if (NSLocationInRange(current, window)) [self prefetchPageAtIndex:current];
     for (NSUInteger index = window.location; index < NSMaxRange(window); index++) {
-        [self prefetchPageAtIndex:index];
+        if (index != current) [self prefetchPageAtIndex:index];
     }
     [self releaseArtBeyondBudget];
 }

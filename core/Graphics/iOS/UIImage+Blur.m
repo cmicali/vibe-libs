@@ -4,6 +4,7 @@
 //
 
 #import "UIImage+Blur.h"
+#import "UIImage+DominantColor.h"
 
 #import <Accelerate/Accelerate.h>
 #import <objc/runtime.h>
@@ -18,7 +19,89 @@ static const CGFloat kBackdropBlurFraction = 0.14;
 // Black over the blur, so the pager's light text reads over any artwork.
 static const CGFloat kBackdropDarkening = 0.45;
 
+typedef void (^VibeArtworkDelivery)(id);
+
+@interface VibeBackdropPreparation : NSObject
+@property (nonatomic) NSMutableArray<VibeArtworkDelivery> *waiting;
+@property (nonatomic, weak) NSBlockOperation *operation;
+@property (nonatomic) id result;
+@end
+@implementation VibeBackdropPreparation
+@end
+
 @implementation UIImage (VibeBlur)
+
+- (BOOL)vibeBackdropPrepared {
+    VibeBackdropPreparation *work = objc_getAssociatedObject(self, @selector(vibePrepareBackdrop:completion:));
+    return work && !work.waiting;
+}
+
+- (BOOL)vibeColorPrepared {
+    VibeBackdropPreparation *work = objc_getAssociatedObject(self, @selector(vibePrepareColor:completion:));
+    return work && !work.waiting;
+}
+
+- (void)vibePrepareColor:(NSOperationQueuePriority)priority completion:(void (^)(UIColor *))completion {
+    [self vibePrepare:_cmd priority:priority completion:completion];
+}
+
+- (void)vibePrepareBackdrop:(NSOperationQueuePriority)priority completion:(void (^)(UIImage *))completion {
+    [self vibePrepare:_cmd priority:priority completion:completion];
+}
+
+- (void)vibePrepareColorAndBackdrop:(NSOperationQueuePriority)priority {
+    [self vibePrepareColor:priority completion:nil];
+    [self vibePrepareBackdrop:priority completion:nil];
+}
+
+- (void)vibePrepare:(SEL)key priority:(NSOperationQueuePriority)priority completion:(VibeArtworkDelivery)completion {
+    NSAssert(NSThread.isMainThread, @"Artwork is requested on main");
+    VibeBackdropPreparation *work = objc_getAssociatedObject(self, key);
+    if (work) {
+        if (work.operation && priority > work.operation.queuePriority) {
+            work.operation.queuePriority = priority;
+            if (priority >= NSOperationQueuePriorityHigh) work.operation.qualityOfService = NSQualityOfServiceUserInitiated;
+        }
+        if (completion) {
+            if (work.waiting) {
+                [work.waiting addObject:[completion copy]];
+            } else {
+                completion(work.result);
+            }
+        }
+        return;
+    }
+    work = [VibeBackdropPreparation new];
+    work.waiting = [NSMutableArray array];
+    if (completion) {
+        [work.waiting addObject:[completion copy]];
+    }
+    objc_setAssociatedObject(self, key, work, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    static NSOperationQueue *queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = [NSOperationQueue new];
+        queue.name = @"vibe.artwork.preparation";
+        queue.maxConcurrentOperationCount = 2;
+    });
+    __weak UIImage *weakImage = self;
+    NSBlockOperation *operation = [NSBlockOperation blockOperationWithBlock:^{
+        UIImage *image = weakImage;
+        id result = key == @selector(vibePrepareColor:completion:) ? (id)image.vibeDominantColor : image.vibeBlurredBackdrop;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            work.result = result;
+            work.operation = nil;
+            NSArray<VibeArtworkDelivery> *waiting = work.waiting;
+            work.waiting = nil;
+            for (VibeArtworkDelivery deliver in waiting) deliver(result);
+        });
+    }];
+    operation.queuePriority = priority;
+    operation.qualityOfService = priority >= NSOperationQueuePriorityHigh
+            ? NSQualityOfServiceUserInitiated : NSQualityOfServiceUtility;
+    work.operation = operation;
+    [queue addOperation:operation];
+}
 
 - (UIImage *)vibeBlurredBackdrop {
     UIImage *memoized = objc_getAssociatedObject(self, _cmd);
@@ -27,7 +110,7 @@ static const CGFloat kBackdropDarkening = 0.45;
     }
     UIImage *backdrop = [self vibeRenderBlurredBackdrop];
     if (backdrop) {
-        objc_setAssociatedObject(self, _cmd, backdrop, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(self, _cmd, backdrop, OBJC_ASSOCIATION_RETAIN);
     }
     return backdrop;
 }

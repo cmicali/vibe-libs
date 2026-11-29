@@ -9,6 +9,7 @@
 #import <stdatomic.h>
 
 #import "UIImage+DominantColor.h"
+#import "UIImage+Blur.h"
 #import "VibeMacros.h"
 #import "VibeWidgetPublishRules.h"
 #import "VibeWidgetState.h"
@@ -49,6 +50,7 @@ static const CGFloat kWidgetWaveformScale = 3;
     BOOL                  _drawsPlayheadLine;
     // The last bake's; see bakeWaveformIfNeeded.
     NSString             *_bakedSignature;
+    __weak UIImage       *_preparingArtwork;
     // Bumped on main by each bake request. A queued bake whose generation is
     // no longer current skips; a started one completes first.
     _Atomic uint64_t      _bakeGeneration;
@@ -337,7 +339,23 @@ static const CGFloat kWidgetWaveformScale = 3;
 
     // Always dark: the widget's background is. The artwork color is memoized
     // on the image; nil (not decoded, or too gray) resolves album_art to Mono.
-    WaveformTheme *theme = _themeProvider(YES, _publishedTrack.cachedArt.vibeDominantColor);
+    UIImage *art = _publishedTrack.cachedArt;
+    if (art && !art.vibeColorPrepared) {
+        if (_preparingArtwork != art) {
+            _preparingArtwork = art;
+            __weak WidgetPublisher *weakSelf = self;
+            __weak UIImage *expected = art;
+            [art vibePrepareColor:NSOperationQueuePriorityNormal completion:^(UIColor *color) {
+                WidgetPublisher *publisher = weakSelf;
+                if (publisher && publisher->_preparingArtwork == expected) {
+                    publisher->_preparingArtwork = nil;
+                    [publisher bakeWaveformIfNeeded];
+                }
+            }];
+        }
+        return;
+    }
+    WaveformTheme *theme = _themeProvider(YES, art.vibeDominantColor);
     // The RESOLVED palette, not the inputs, so a cover arriving under a theme
     // that ignores it bakes nothing. The waveform, not its track: the
     // signature clears on a track change, and a new waveform for the same

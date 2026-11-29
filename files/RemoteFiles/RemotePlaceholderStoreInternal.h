@@ -25,8 +25,7 @@ NS_ASSUME_NONNULL_BEGIN
            modified:(time_t)modified
               error:(NSError *__autoreleasing _Nullable *_Nullable)error;
 
-// Serial directory reconciliation, index updates and download-budget work.
-// A download installs its completed part on the client's delivery queue.
+// Serial directory reconciliation, completed downloads, and budget checks.
 @property (nonatomic, readonly) dispatch_queue_t diskQueue;
 
 // The index on a directory, read from its xattr once and cached. Nil for
@@ -43,8 +42,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)prepareRoot;
 
 // The download of target into url's part file, then the install at url with
-// modificationTimeOfMetadata:forURL:'s mtime. Progress and completion on the
-// client's queue. Returns the cancel.
+// modificationTimeOfMetadata:forURL:'s mtime. Progress runs on the client's
+// queue. Completion runs on the disk queue after the install.
 - (dispatch_block_t)downloadTarget:(id)target
                    installingAtURL:(NSURL *)url
                           progress:(nullable void (^)(uint64_t bytesWritten, int64_t size,

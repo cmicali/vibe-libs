@@ -527,6 +527,24 @@ typedef struct {
     XCTAssertEqual(StatOf(two).st_size, 5);
 }
 
+- (void)testBudgetKeepsARecentDownloadOfAnOlderRecording {
+    _store = [self storeWithBudget:10];
+    NSData *bytes = [NSData dataWithBytes:"12345" length:5];
+    NSURL *one = [self placeholder:@"one.flac" bytes:bytes];
+    NSURL *two = [self placeholder:@"two.flac" bytes:bytes];
+    NSURL *three = [self placeholder:@"three.flac" bytes:bytes];
+    XCTAssertTrue([RemotePlaceholderStore writePlaceholderAtURL:two size:5 modified:kStamp - 86400]);
+    XCTAssertTrue([self fetch:one]);
+    XCTAssertTrue([self fetch:two]);
+    // A metadata change after installation must not make the first download newer.
+    XCTAssertEqual(chmod(one.fileSystemRepresentation, 0600), 0);
+    XCTAssertTrue([self fetch:three]);
+    XCTAssertEqual([self measuredDownloads], 10);
+    XCTAssertTrue(IsPlaceholder(one));
+    XCTAssertFalse(IsPlaceholder(two));
+    XCTAssertEqual(StatOf(two).st_mtimespec.tv_sec, kStamp - 86400);
+}
+
 - (void)testASmallerBudgetAppliesAtOnceAndReportsTheTotal {
     NSURL *one = [self placeholder:@"one.flac" bytes:[NSData dataWithBytes:"111" length:3]];
     NSURL *two = [self placeholder:@"two.flac" bytes:[NSData dataWithBytes:"222" length:3]];
@@ -539,6 +557,20 @@ typedef struct {
     XCTAssertEqual([self measuredDownloads], 3);
     XCTAssertTrue(IsPlaceholder(one), @"the oldest went back");
     XCTAssertEqualObjects(_store.reportedTotals.lastObject, @3);
+}
+
+- (void)testLegacyDownloadWithoutAnEntryStampUsesItsLocalChangeDate {
+    NSData *bytes = [NSData dataWithBytes:"12345" length:5];
+    NSURL *legacy = [self placeholder:@"legacy.flac" bytes:bytes];
+    NSURL *recent = [self placeholder:@"recent.flac" bytes:bytes];
+    XCTAssertTrue([RemotePlaceholderStore writePlaceholderAtURL:recent size:5 modified:kStamp - 86400]);
+    XCTAssertTrue([self fetch:legacy]);
+    XCTAssertEqual(removexattr(legacy.fileSystemRepresentation, "com.commonwealthrecordings.Vibe.cacheEntryTime", 0), 0);
+    XCTAssertTrue([self fetch:recent]);
+    _store.downloadBudget = 5;
+    XCTAssertEqual([self measuredDownloads], 5);
+    XCTAssertTrue(IsPlaceholder(legacy));
+    XCTAssertFalse(IsPlaceholder(recent));
 }
 
 - (void)testRemovingDownloadsLeavesPlaceholdersAndWhatTheSubclassKeeps {
