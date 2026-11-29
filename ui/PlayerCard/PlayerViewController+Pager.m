@@ -298,10 +298,6 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
     }
 }
 
-- (UIImage *)artworkForPageAtIndex:(NSUInteger)index {
-    return [_playlist trackAtIndex:index].metadata.cachedArt ?: VibePlayerCardInstalledHost().playerCardPlaceholderArt;
-}
-
 - (void)configurePage:(TrackPageCell *)cell atIndex:(NSUInteger)index {
     id<VibePlayerCardHost> host = VibePlayerCardInstalledHost();
     id<VibePlayerCardItem> track = [_playlist trackAtIndex:index];
@@ -309,10 +305,9 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
     NSString *errorText = _playback.errorText;
     BOOL showError = current && errorText != nil;
     // Full-size art or the placeholder, never the soft 128px thumbnail.
-    UIImage *art = [self artworkForPageAtIndex:index];
+    UIImage *art = track.metadata.cachedArt ?: host.playerCardPlaceholderArt;
     if (current) {
-        [art vibePrepareColor:NSOperationQueuePriorityHigh completion:nil];
-        [art vibePrepareBackdrop:NSOperationQueuePriorityHigh completion:nil];
+        [art vibePrepareColorAndBackdrop:NSOperationQueuePriorityHigh];
     }
     [cell configureWithTitle:track.displayTitle
                   titleColor:[UIColor labelColor]

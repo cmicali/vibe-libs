@@ -13,6 +13,7 @@ NS_ASSUME_NONNULL_BEGIN
 // page can raise the priority of work first requested for a neighbor.
 - (void)vibePrepareColor:(NSOperationQueuePriority)priority completion:(nullable void (^)(UIColor *_Nullable))completion;
 - (void)vibePrepareBackdrop:(NSOperationQueuePriority)priority completion:(nullable void (^)(UIImage *_Nullable))completion;
+- (void)vibePrepareColorAndBackdrop:(NSOperationQueuePriority)priority;
 @property (nonatomic, readonly) BOOL vibeColorPrepared;
 @property (nonatomic, readonly) BOOL vibeBackdropPrepared;
 

@@ -49,6 +49,11 @@ typedef void (^VibeArtworkDelivery)(id);
     [self vibePrepare:_cmd priority:priority completion:completion];
 }
 
+- (void)vibePrepareColorAndBackdrop:(NSOperationQueuePriority)priority {
+    [self vibePrepareColor:priority completion:nil];
+    [self vibePrepareBackdrop:priority completion:nil];
+}
+
 - (void)vibePrepare:(SEL)key priority:(NSOperationQueuePriority)priority completion:(VibeArtworkDelivery)completion {
     NSAssert(NSThread.isMainThread, @"Artwork is requested on main");
     VibeBackdropPreparation *work = objc_getAssociatedObject(self, key);
