@@ -51,6 +51,7 @@ static const CGFloat kArtTextGap = 14;
     _indicatorView.presentationVisible = NO;
     _indicatorView.audioOutputActive = NO;
     self.loading = NO;
+    self.gutterAccessoryView = nil;
 }
 
 - (void)build {
@@ -220,11 +221,28 @@ static const CGFloat kArtTextGap = 14;
     _loadingView.progress = loadingProgress;
 }
 
-// Precedence: loading bar, equalizer, number.
+- (void)setGutterAccessoryView:(UIView *)view {
+    if (view == _gutterAccessoryView) {
+        return;
+    }
+    [_gutterAccessoryView removeFromSuperview];
+    _gutterAccessoryView = view;
+    if (view) {
+        view.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.contentView addSubview:view];
+        [NSLayoutConstraint activateConstraints:@[
+            [view.centerXAnchor constraintEqualToAnchor:_numberLabel.centerXAnchor],
+            [view.centerYAnchor constraintEqualToAnchor:_numberLabel.centerYAnchor],
+        ]];
+    }
+    [self resolveGutter];
+}
+
 - (void)resolveGutter {
     _loadingView.active = _loading;
-    _numberLabel.hidden = _loading || _renderedRow.playing;
-    _indicatorView.hidden = _loading || !_renderedRow.playing;
+    _gutterAccessoryView.hidden = _loading;
+    _numberLabel.hidden = _loading || _gutterAccessoryView || _renderedRow.playing;
+    _indicatorView.hidden = _loading || _gutterAccessoryView || !_renderedRow.playing;
 }
 
 - (BOOL)renderRow:(VibeTrackRow *)row {

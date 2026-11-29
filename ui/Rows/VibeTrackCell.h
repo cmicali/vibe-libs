@@ -25,6 +25,9 @@ static const CGFloat kVibeTrackCellEstimatedHeight = 64;
 // A transfer outranks the playing marker, including during streamed playback.
 @property (nonatomic, getter=isLoading) BOOL loading;
 @property (nonatomic) float loadingProgress;
+// A host's status view takes the place of the number and playing marker.
+// Give it an intrinsic size. Loading still takes precedence.
+@property (nonatomic, nullable) UIView *gutterAccessoryView;
 // At an accessibility text size, the title wraps to as many lines as it
 // needs and the subtitle to two, so nothing is cut short. Off by default,
 // for a table that gives every row one height. Turn it on only in a table
