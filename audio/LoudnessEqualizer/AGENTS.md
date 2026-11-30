@@ -24,7 +24,7 @@ Loudness equalization: a slow automatic gain that plays quiet and loud passages 
 6. **Down at once, up slowly.** A lower target is taken at once. A higher one is approached by a weight per hop, `(N / 128) · (44100 / fs) · 0.1^min(r, 3) · 0.316^(min(r, 7) − min(r, 3))`, where r is the release, 2 to 7. At r = 4, the default, that is a time constant of about 4.6 s at any rate.
 7. **The gain crossfades linearly** across each half-frame, from the last hop's gain to this one's. The stage plays a half-frame once the frame after it is measured, so the leveler is late by N.
 
-A reset starts the gain at 10, as the original does. The stage resets only when it turns on, and plays the input as it is while it warms, so the first hop's cut is never heard.
+A reset starts at unity gain. When the stage turns on during a quiet passage, the boost rises at the selected release rate.
 
 ## The limiter
 

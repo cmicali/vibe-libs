@@ -273,7 +273,8 @@ static NSString *VibeEQNodeAccessibilityValue(VibeEQBand *band, NSLocale *locale
     }
     VibeEQBand *band = _bands[index];
     NSRect plot = self.plotRect;
-    double gain = VibeEQBandHasGain(band.type) ? band.gainDB : 0;
+    // A pass filter's response at its cutoff is Q in linear amplitude.
+    double gain = VibeEQBandHasGain(band.type) ? band.gainDB : 20 * log10(band.q);
     return NSMakePoint(VibeEQXForFrequency(band.frequency, NSMinX(plot), NSWidth(plot)),
                        VibeEQYForGain(gain, NSMinY(plot), NSHeight(plot), self.rangeDB));
 }
@@ -563,9 +564,14 @@ static NSString *VibeEQNodeAccessibilityValue(VibeEQBand *band, NSLocale *locale
         [self replaceBandAtIndex:_selectedIndex with:VibeEQBandMoved(band, band.frequency, band.gainDB, q)];
         return;
     }
-    double frequency = [self frequencyAtX:point.x + _grabOffset.x];
-    double gain = VibeEQBandHasGain(band.type) ? [self gainAtY:point.y + _grabOffset.y] : band.gainDB;
-    [self replaceBandAtIndex:_selectedIndex with:VibeEQBandMoved(band, frequency, gain, band.q)];
+    double frequency = point.x == _dragAnchor.x ? band.frequency : [self frequencyAtX:point.x + _grabOffset.x];
+    double gain = band.gainDB, q = band.q;
+    if (point.y != _dragAnchor.y) {
+        double db = [self gainAtY:point.y + _grabOffset.y];
+        if (VibeEQBandHasGain(band.type)) gain = db;
+        else q = VibeEQRoundQ(pow(10, db / 20));
+    }
+    [self replaceBandAtIndex:_selectedIndex with:VibeEQBandMoved(band, frequency, gain, q)];
     // A widened axis moves every node, so the grab is measured again.
     if (self.rangeDB > _heldRange) {
         _heldRange = self.rangeDB;
