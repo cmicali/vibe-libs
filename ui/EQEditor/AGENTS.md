@@ -28,9 +28,9 @@ List `VibeLibsEQEditor` in a macOS target. Make a `VibeEQEditorView`, set its `d
 
 **The graphic face's sliders run ±12 dB in 0.5 dB steps.** A click on a track jumps the knob there, and a grab on the knob keeps its offset. A double-click resets one to 0. A slider's value shows over its knob while it's dragged, and while it has the keys. Left and right choose a slider, up and down move it 0.5 dB, Page Up and Page Down 3 dB, and 0 resets it.
 
-**The parametric graph's frequency axis is log, 20 Hz to 20 kHz. Its dB axis is ±12, and widens to ±24 when a band's gain or the curve passes 12.** The host gives the editor its playback rate. The combined curve and each band's curve use that rate up to Nyquist, with a 48 kHz preview before playback has a format. A node sits at its band's frequency and gain. A pass filter has no gain, so its node sits on 0 dB.
+**The parametric graph's frequency axis is log, 20 Hz to 20 kHz. Its dB axis is ±12, and widens to ±24 when a band's gain or the curve passes 12.** The host gives the editor its playback rate. The combined curve and each band's curve use that rate up to Nyquist, with a 48 kHz preview before playback has a format. A node sits at its band's frequency and gain. A pass filter’s node sits at its cutoff and at the level its Q gives there.
 
-- **A drag moves a node's frequency and gain**, to three figures and 0.1 dB. Option-drag changes Q, doubling every 60 points up. A scroll over a node, or the selected one, changes Q too. A pass filter's drag moves only its frequency.
+- **A drag moves a node's frequency and gain**, to three figures and 0.1 dB. Option-drag changes Q, doubling every 60 points up. A scroll over a node, or the selected one, changes Q too. For a pass filter, dragging across changes its cutoff. Dragging up increases Q and dragging down decreases it.
 - **TRAP: a drag holds the dB axis.** It may widen when the drag passes 12 dB, and then measures the grab again, but it never narrows until the release. Otherwise every node would jump under the pointer.
 - **A trackpad's momentum is ignored**, since it would edit after the edit ended.
 - With the keys, Tab moves between the nodes and then out of the graph. Left and right move a node a twelfth of an octave (a third with Shift). Up and down move its gain 0.5 dB (0.1 with Shift). Option with up and down changes Q. Delete removes the band.

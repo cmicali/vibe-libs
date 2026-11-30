@@ -30,7 +30,7 @@ static const unsigned kMaxFrameSize = 4096;
 static const float kTargetLoudness = 1300.0f;
 static const double kLoudnessScale = 1.72;
 static const double kGainExponent = (double)1.6f;
-static const float kMaxGain = 10.0f;           // +20 dB, and the gain a reset starts from
+static const float kMaxGain = 10.0f;           // +20 dB
 static const float kLoudnessFloor = 1e-32f;
 static const float kReleaseStepFast = 0.1f;    // -20 dB per release step up to 3
 static const float kReleaseStepSlow = 0.316f;  // -10 dB per step from 4 to 7
@@ -312,7 +312,7 @@ VIBE_REALTIME_CHECKED_BEGIN
 static void VibeLoudnessReset(VibeLoudnessEqualizer *stage) CA_REALTIME_API {
     VibeLoudnessClear(stage->state, stage->stateCount);
     stage->position = 0;
-    stage->gain = kMaxGain;
+    stage->gain = 1.0f;
     stage->delayPosition = 0;
     stage->limitGain = 1.0f;
     stage->limitTarget = 1.0f;

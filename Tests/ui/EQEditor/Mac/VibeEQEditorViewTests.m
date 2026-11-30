@@ -357,11 +357,11 @@
     }
     XCTAssertEqual([curve nodeIndexAtPoint:NSMakePoint(NSMidX(curve.plotRect), NSMinY(curve.plotRect) + 2)],
                    (NSUInteger)NSNotFound);
-    // A pass filter's node sits on 0 dB at its frequency.
+    // A pass filter's node sits on its response at the cutoff.
     NSRect plot = curve.plotRect;
     NSPoint pass = [curve nodeCenterForBandAtIndex:0];
     XCTAssertEqualWithAccuracy(pass.x, VibeEQXForFrequency(30, NSMinX(plot), NSWidth(plot)), 1e-9);
-    XCTAssertEqualWithAccuracy(pass.y, NSMidY(plot), 1e-9);
+    XCTAssertEqualWithAccuracy(pass.y, VibeEQYForGain(20 * log10(0.71), NSMinY(plot), NSHeight(plot), curve.rangeDB), 1e-9);
 }
 
 - (void)testTheSelectedNodeWinsAnOverlap {
@@ -471,13 +471,15 @@
     [self assertKeptTheRestOf:_editor.settings];
 }
 
-- (void)testDraggingAPassFilterMovesOnlyItsFrequency {
+- (void)testDraggingAPassFilterMovesItsCutoffAndQ {
     [self showParametric:[self parametricSettings]];
     VibeEQCurveView *curve = _editor.curveView;
     NSPoint node = [curve nodeCenterForBandAtIndex:0];
     [self dragIn:curve from:node through:@[[NSValue valueWithPoint:NSMakePoint(node.x + 20, node.y + 60)]] flags:0];
     VibeEQBand *band = _editor.settings.bands[0];
     XCTAssertGreaterThan(band.frequency, 30);
+    XCTAssertGreaterThan(band.q, 0.71);
+    XCTAssertGreaterThan([curve nodeCenterForBandAtIndex:0].y, node.y);
     XCTAssertEqual(band.gainDB, 0);
 }
 

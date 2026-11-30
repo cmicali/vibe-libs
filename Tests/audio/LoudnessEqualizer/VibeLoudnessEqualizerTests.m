@@ -305,6 +305,24 @@ static VibeLoudnessEqualizer *LEQStage(BOOL enabled) {
 
 #pragma mark - The switch
 
+- (void)testEnablingDuringAQuietToneStartsNearItsPlayingLevel {
+    VibeLoudnessEqualizer *stage = LEQStage(NO);
+    LEQSignal *tone = [[LEQSignal alloc] initWithFrames:2400];
+    for (NSUInteger activation = 0; activation < 2; activation++) {
+        LEQFillSine(tone, 1000, 0.02f);
+        VibeLoudnessEqualizerSetEnabled(stage, NO);
+        LEQRender(stage, tone, 128);
+        VibeLoudnessEqualizerSetEnabled(stage, YES);
+        LEQFillSine(tone, 1000, 0.02f);
+        LEQRender(stage, tone, 128);
+        float peak = 0;
+        for (uint32_t i = 0; i < tone.frames; i++) peak = fmaxf(peak, fabsf(tone.left[i]));
+        XCTAssertLessThan(peak, 0.023f);
+        XCTAssertGreaterThan(VibeLoudnessEqualizerGain(stage), 1.0f);
+    }
+    VibeLoudnessEqualizerFree(stage);
+}
+
 - (void)testTurningOnPlaysTheInputUntilWarmThenCrossfades {
     VibeLoudnessEqualizer *stage = LEQStage(YES);
     LEQSignal *signal = [[LEQSignal alloc] initWithFrames:4800];
