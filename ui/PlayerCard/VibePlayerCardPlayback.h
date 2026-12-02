@@ -16,6 +16,7 @@
 #import "AudioTrackMetadataHolder.h"
 #import "MusicalKey.h"
 #import "OutputRouteRules.h"
+#import "PlatformTypes.h"
 #import "PlayerScreenRules.h"
 #import "RepeatMode.h"
 
@@ -34,6 +35,11 @@ NS_ASSUME_NONNULL_BEGIN
 // The tempo and key to show. 0 and VibeMusicalKeyNone mean none.
 - (float)bpm;
 - (VibeMusicalKey)key;
+@optional
+// Art the page shows while its metadata has no decoded art, such as a cover
+// the app keeps apart from the file. nil shows the host's placeholder. The
+// app sends playback:didLoadMetadataForTrack: when it changes.
+- (nullable VibeImage *)fallbackArt;
 @end
 
 // The rows the pager pages through.

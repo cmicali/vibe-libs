@@ -304,8 +304,10 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
     BOOL current = index == _playlist.currentIndex;
     NSString *errorText = _playback.errorText;
     BOOL showError = current && errorText != nil;
-    // Full-size art or the placeholder, never the soft 128px thumbnail.
-    UIImage *art = track.metadata.cachedArt ?: host.playerCardPlaceholderArt;
+    // Full-size art, the item's fallback, or the placeholder, never the soft
+    // 128px thumbnail.
+    UIImage *fallback = [track respondsToSelector:@selector(fallbackArt)] ? track.fallbackArt : nil;
+    UIImage *art = track.metadata.cachedArt ?: fallback ?: host.playerCardPlaceholderArt;
     if (current) {
         [art vibePrepareColorAndBackdrop:NSOperationQueuePriorityHigh];
     }
