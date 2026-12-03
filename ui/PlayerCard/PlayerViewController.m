@@ -628,49 +628,49 @@ NSString *VibeRightTimeText(NSTimeInterval position, NSTimeInterval duration) {
     [self scrollToCurrentPageAnimated:NO];
 }
 
-// What the card holds by a page's place, its waveform and its held art, moves
-// with the page, so a row joining or leaving beside the current page keeps
-// what every other page shows.
 - (void)playback:(id<VibePlayerCardPlayback>)playback didAppendTracksAtIndexes:(NSIndexSet *)indexes {
-    [_waveformCoordinator insertPagesAtIndexes:indexes];
-    _artHeldPages = VibePlayerPagesMoved(_artHeldPages, ^NSUInteger(NSUInteger page) {
-        return VibePlayerPageAfterInsert(page, indexes);
-    });
     [self changePagesAtIndexes:indexes inserted:YES];
 }
 
 - (void)playback:(id<VibePlayerCardPlayback>)playback didRemoveTracksAtIndexes:(NSIndexSet *)indexes {
-    [_waveformCoordinator removePagesAtIndexes:indexes];
-    _artHeldPages = VibePlayerPagesMoved(_artHeldPages, ^NSUInteger(NSUInteger page) {
-        return VibePlayerPageAfterRemoval(page, indexes);
-    });
     [self changePagesAtIndexes:indexes inserted:NO];
 }
 
+// What the card holds by a page's place, its waveform and its held art, moves
+// with the page, so a row joining or leaving beside the current page keeps
+// what every other page shows.
+//
 // Inserted or deleted, not reloaded: a reload re-dequeues the visible pages,
 // which blanks their waveforms and regrows them. Only when the view's count is
 // the one before the change; one not yet counted already reads the new count.
 // The visible pages keep their configure, so their Next is re-read here: the
 // last page's was dimmed.
 - (void)changePagesAtIndexes:(NSIndexSet *)indexes inserted:(BOOL)inserted {
+    if (inserted) {
+        [_waveformCoordinator insertPagesAtIndexes:indexes];
+    }
+    else {
+        [_waveformCoordinator removePagesAtIndexes:indexes];
+    }
+    _artHeldPages = VibePlayerPagesMoved(_artHeldPages, ^NSUInteger(NSUInteger page) {
+        return inserted ? VibePlayerPageAfterInsert(page, indexes) : VibePlayerPageAfterRemoval(page, indexes);
+    });
     if (!_pagesView.dataSource) {
         return;
     }
-    NSUInteger shown = (NSUInteger)[_pagesView numberOfItemsInSection:0];
-    if (shown + (inserted ? indexes.count : 0) != _playlist.count + (inserted ? 0 : indexes.count)) {
+    NSUInteger before = inserted ? _playlist.count - indexes.count : _playlist.count + indexes.count;
+    NSMutableArray<NSIndexPath *> *paths = [NSMutableArray arrayWithCapacity:indexes.count];
+    [indexes enumerateIndexesUsingBlock:^(NSUInteger index, BOOL *stop) {
+        [paths addObject:[NSIndexPath indexPathForItem:(NSInteger)index inSection:0]];
+    }];
+    if ((NSUInteger)[_pagesView numberOfItemsInSection:0] != before) {
         [_pagesView reloadData];
     }
+    else if (inserted) {
+        [_pagesView insertItemsAtIndexPaths:paths];
+    }
     else {
-        NSMutableArray<NSIndexPath *> *paths = [NSMutableArray arrayWithCapacity:indexes.count];
-        [indexes enumerateIndexesUsingBlock:^(NSUInteger index, BOOL *stop) {
-            [paths addObject:[NSIndexPath indexPathForItem:(NSInteger)index inSection:0]];
-        }];
-        if (inserted) {
-            [_pagesView insertItemsAtIndexPaths:paths];
-        }
-        else {
-            [_pagesView deleteItemsAtIndexPaths:paths];
-        }
+        [_pagesView deleteItemsAtIndexPaths:paths];
     }
     // Rows before the current page move it, and the offset stays put.
     if (indexes.firstIndex <= _playlist.currentIndex) {
