@@ -271,6 +271,68 @@
     XCTAssertTrue(_client.isLinked);
 }
 
+// A cancel stops a call in flight. Its completion answers cancelled at
+// once, and never again.
+- (void)testACancelStopsACallInFlightAndAnswersOnce {
+    [self installHandler:^DropboxStubResponse(NSURLRequest *request, NSDictionary *json) {
+        if ([request.URL.path isEqualToString:@"/2/files/list_folder"]) {
+            DropboxStubResponse hang = {0};
+            hang.hang = YES;
+            return hang;
+        }
+        return [self defaultResponseFor:request json:json];
+    }];
+    NSMutableArray<NSError *> *answers = [NSMutableArray array];
+    dispatch_block_t cancel = [_client callEndpoint:@"files/list_folder" arguments:@{@"path": @"/a"}
+                                         completion:^(NSDictionary *result, NSError *error) {
+        @synchronized (answers) {
+            [answers addObject:error ?: (id)NSNull.null];
+        }
+    }];
+    [self waitForRequests:1 toPath:@"/2/files/list_folder"];
+    cancel();
+    @synchronized (answers) {
+        XCTAssertEqual(answers.count, 1u, @"at once");
+        XCTAssertEqualObjects(answers.firstObject.domain, VibeDropboxErrorDomain);
+        XCTAssertEqual(answers.firstObject.code, VibeDropboxErrorCancelled);
+    }
+    cancel();
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+    @synchronized (answers) {
+        XCTAssertEqual(answers.count, 1u, @"never again");
+    }
+    XCTAssertEqual([self requestsToPath:@"/2/files/list_folder"].count, 1u);
+}
+
+// A cancel during a throttle's wait sends no resend.
+- (void)testACancelDuringAThrottlesWaitSendsNoResend {
+    _client.retryDelayScale = 30;
+    [self installHandler:^DropboxStubResponse(NSURLRequest *request, NSDictionary *json) {
+        if ([request.URL.path isEqualToString:@"/2/files/list_folder"]) {
+            DropboxStubResponse throttle = DropboxStubJSON(429, @{@"error_summary": @"too_many_requests/"});
+            throttle.headers = @{@"Content-Type": @"application/json", @"Retry-After": @"1"};
+            return throttle;
+        }
+        return [self defaultResponseFor:request json:json];
+    }];
+    NSMutableArray<NSError *> *answers = [NSMutableArray array];
+    dispatch_block_t cancel = [_client callEndpoint:@"files/list_folder" arguments:@{@"path": @"/a"}
+                                         completion:^(NSDictionary *result, NSError *error) {
+        @synchronized (answers) {
+            [answers addObject:error ?: (id)NSNull.null];
+        }
+    }];
+    [self waitForRequests:1 toPath:@"/2/files/list_folder"];
+    // A fixed wait: the throttle's answer reaches the client, which waits 30 s.
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.3]];
+    cancel();
+    @synchronized (answers) {
+        XCTAssertEqual(answers.count, 1u);
+        XCTAssertEqual(answers.firstObject.code, VibeDropboxErrorCancelled);
+    }
+    XCTAssertEqual([self requestsToPath:@"/2/files/list_folder"].count, 1u);
+}
+
 - (void)testTheWarmUpRunsOnceAndOnlyWithAnAccount {
     NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     configuration.protocolClasses = @[DropboxStubProtocol.class];

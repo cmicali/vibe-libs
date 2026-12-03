@@ -51,6 +51,77 @@ static NSDictionary *_Nullable VibeDropboxAPIResult(NSHTTPURLResponse *http) {
 typedef void (^VibeDropboxTokenWaiter)(NSString *_Nullable token, uint64_t accountGeneration,
                                        NSError *_Nullable error);
 
+#pragma mark - Call
+
+// One RPC call across its attempts: its completion, which runs once, and
+// the task in flight, which its cancel stops. Any thread.
+@interface VibeDropboxCall : NSObject
+@property (readonly, getter=isCancelled) BOOL cancelled;
+- (instancetype)initWithCompletion:(void (^)(NSDictionary *_Nullable, NSError *_Nullable))completion;
+// Resumes the task, unless the call was cancelled.
+- (void)startTask:(NSURLSessionTask *)task;
+- (void)finishWithResult:(nullable NSDictionary *)result error:(nullable NSError *)error;
+// The call answers the error now, and its task stops.
+- (void)cancelWithError:(NSError *)error;
+@end
+
+@implementation VibeDropboxCall {
+    os_unfair_lock _lock;
+    BOOL _cancelled;
+    NSURLSessionTask *_task;
+    void (^_completion)(NSDictionary *, NSError *);
+}
+
+- (instancetype)initWithCompletion:(void (^)(NSDictionary *, NSError *))completion {
+    self = [super init];
+    if (self) {
+        _lock = OS_UNFAIR_LOCK_INIT;
+        _completion = [completion copy];
+    }
+    return self;
+}
+
+- (BOOL)isCancelled {
+    os_unfair_lock_lock(&_lock);
+    BOOL cancelled = _cancelled;
+    os_unfair_lock_unlock(&_lock);
+    return cancelled;
+}
+
+- (void)startTask:(NSURLSessionTask *)task {
+    os_unfair_lock_lock(&_lock);
+    BOOL cancelled = _cancelled;
+    if (!cancelled) {
+        _task = task;
+    }
+    os_unfair_lock_unlock(&_lock);
+    if (!cancelled) {
+        [task resume];
+    }
+}
+
+- (void)finishWithResult:(NSDictionary *)result error:(NSError *)error {
+    os_unfair_lock_lock(&_lock);
+    void (^completion)(NSDictionary *, NSError *) = _completion;
+    _completion = nil;
+    _task = nil;
+    os_unfair_lock_unlock(&_lock);
+    if (completion) {
+        completion(result, error);
+    }
+}
+
+- (void)cancelWithError:(NSError *)error {
+    os_unfair_lock_lock(&_lock);
+    _cancelled = YES;
+    NSURLSessionTask *task = _task;
+    os_unfair_lock_unlock(&_lock);
+    [self finishWithResult:nil error:error];
+    [task cancel];
+}
+
+@end
+
 #pragma mark - Client
 
 @interface DropboxClient () <ASWebAuthenticationPresentationContextProviding>
@@ -600,21 +671,28 @@ typedef void (^VibeDropboxTokenWaiter)(NSString *_Nullable token, uint64_t accou
 
 #pragma mark - RPC
 
-- (void)callEndpoint:(NSString *)endpoint
-           arguments:(NSDictionary *)arguments
-          completion:(void (^)(NSDictionary *, NSError *))completion {
-    [self callEndpoint:endpoint arguments:arguments state:[NSMutableDictionary dictionary] attempt:1
-            completion:completion];
+- (dispatch_block_t)callEndpoint:(NSString *)endpoint
+                       arguments:(NSDictionary *)arguments
+                      completion:(void (^)(NSDictionary *, NSError *))completion {
+    VibeDropboxCall *call = [[VibeDropboxCall alloc] initWithCompletion:completion];
+    [self callEndpoint:endpoint arguments:arguments state:[NSMutableDictionary dictionary] attempt:1 call:call];
+    NSError *cancelled = [self errorWithCode:VibeHTTPErrorCancelled description:@"cancelled"];
+    return ^{
+        [call cancelWithError:cancelled];
+    };
 }
 
 - (void)callEndpoint:(NSString *)endpoint
            arguments:(NSDictionary *)arguments
                state:(NSMutableDictionary<NSString *, id> *)state
              attempt:(NSInteger)attempt
-          completion:(void (^)(NSDictionary *, NSError *))completion {
+                call:(VibeDropboxCall *)call {
+    if (call.cancelled) {
+        return;
+    }
     [self withAccessToken:^(NSString *token, uint64_t generation, NSError *tokenError) {
         if (tokenError) {
-            completion(nil, tokenError);
+            [call finishWithResult:nil error:tokenError];
             return;
         }
         state[kStateToken] = token;
@@ -626,27 +704,26 @@ typedef void (^VibeDropboxTokenWaiter)(NSString *_Nullable token, uint64_t accou
         request.HTTPBody = arguments
                 ? [NSJSONSerialization dataWithJSONObject:arguments options:0 error:NULL]
                 : [@"null" dataUsingEncoding:NSUTF8StringEncoding];
-        [[self.callSession dataTaskWithRequest:request
-                             completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        [call startTask:[self.callSession dataTaskWithRequest:request
+                                           completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
             if (error) {
-                completion(nil, error);
+                [call finishWithResult:nil error:error];
                 return;
             }
             NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
             if (http.statusCode == 200) {
-                completion(VibeJSONObject(data) ?: @{}, nil);
+                [call finishWithResult:VibeJSONObject(data) ?: @{} error:nil];
                 return;
             }
             [self handleFailureStatus:http.statusCode data:data
                            retryAfter:[http valueForHTTPHeaderField:@"Retry-After"]
                                 state:state attempt:attempt
                                resend:^(NSInteger nextAttempt) {
-                [self callEndpoint:endpoint arguments:arguments state:state attempt:nextAttempt
-                        completion:completion];
+                [self callEndpoint:endpoint arguments:arguments state:state attempt:nextAttempt call:call];
             } fail:^(NSError *failure) {
-                completion(nil, failure);
+                [call finishWithResult:nil error:failure];
             }];
-        }] resume];
+        }]];
     }];
 }
 
