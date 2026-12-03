@@ -159,6 +159,11 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
         [cell.waveformView showLoadingIndicator];
         return;
     }
+    // No waveform can come, so nothing would take an indicator down.
+    if ([track respondsToSelector:@selector(audioAvailable)] && !track.audioAvailable) {
+        [cell.waveformView hideLoadingIndicator];
+        return;
+    }
     __weak PlayerViewController *weakSelf = self;
     __weak TrackPageCell *weakCell = cell;
     WaveformWaitsForOpen(track.url, ^(BOOL waits) {
@@ -483,8 +488,13 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
         if (!self || !loaded) {
             return;
         }
-        [self->_artHeldPages addIndex:index];
-        [self refreshPageAtIndex:index];
+        // A row that joined or left meanwhile moved the page.
+        NSInteger row = [self->_playlist trackAtIndex:index] == track
+                ? (NSInteger)index : [self->_playlist getIndexForTrack:track];
+        if (row >= 0) {
+            [self->_artHeldPages addIndex:(NSUInteger)row];
+            [self refreshPageAtIndex:(NSUInteger)row];
+        }
         [self->_playback noteLoadedArtForTrack:track];
     }];
 }

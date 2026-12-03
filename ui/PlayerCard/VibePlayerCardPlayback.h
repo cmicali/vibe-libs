@@ -40,6 +40,10 @@ NS_ASSUME_NONNULL_BEGIN
 // the app keeps apart from the file. nil shows the host's placeholder. The
 // app sends playback:didLoadMetadataForTrack: when it changes.
 - (nullable VibeImage *)fallbackArt;
+// NO when the app has no audio for the item here, such as a song whose file is
+// on another device, so no waveform can come and its page shows no loading
+// indicator while it is not current. YES without it.
+- (BOOL)audioAvailable;
 @end
 
 // The rows the pager pages through.
@@ -67,7 +71,15 @@ NS_ASSUME_NONNULL_BEGIN
 
 // The whole row set changed and the cursor is final.
 - (void)playbackDidReplacePlaylist:(id<VibePlayerCardPlayback>)playback;
+// Rows joined, anywhere, at their indexes after the insert, and every other
+// row kept its track. The cursor is final. What the card holds for each page,
+// its waveform and its art, moves with the page, so an insert beside the
+// current page keeps its waveform and a decode under way.
 - (void)playback:(id<VibePlayerCardPlayback>)playback didAppendTracksAtIndexes:(NSIndexSet *)indexes;
+// Rows left, at their indexes before the removal, and every other row kept
+// its track. The cursor is final, and the current row is not among them.
+// What the card holds moves as for an insert.
+- (void)playback:(id<VibePlayerCardPlayback>)playback didRemoveTracksAtIndexes:(NSIndexSet *)indexes;
 - (void)playback:(id<VibePlayerCardPlayback>)playback
         didChangeCurrentIndexFromIndex:(NSUInteger)previousIndex;
 

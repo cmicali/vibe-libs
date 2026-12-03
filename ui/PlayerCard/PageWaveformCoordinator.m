@@ -6,9 +6,24 @@
 #import "PageWaveformCoordinator.h"
 #import "AudioWaveformCache.h"
 #import "AudioWorkScheduler.h"
+#import "PlayerScreenRules.h"
 
 @interface PageWaveformCoordinator () <AudioWaveformCacheDelegate>
 @end
+
+// What each page held, at the page's new index. A page that move answers
+// NSNotFound for is dropped.
+static NSMutableDictionary *MovedPages(NSDictionary<NSNumber *, id> *pages,
+                                       NSUInteger (^move)(NSUInteger page)) {
+    NSMutableDictionary *moved = [NSMutableDictionary dictionaryWithCapacity:pages.count];
+    [pages enumerateKeysAndObjectsUsingBlock:^(NSNumber *page, id value, BOOL *stop) {
+        NSUInteger to = move(page.unsignedIntegerValue);
+        if (to != NSNotFound) {
+            moved[@(to)] = value;
+        }
+    }];
+    return moved;
+}
 
 @implementation PageWaveformCoordinator {
     AudioWaveformCache *_cache;
@@ -128,6 +143,43 @@
             [_snapshots removeObjectForKey:key];
             [_percentLoaded removeObjectForKey:key];
         }
+    }
+}
+
+- (void)insertPagesAtIndexes:(NSIndexSet *)indexes {
+    [self movePages:^NSUInteger(NSUInteger page) {
+        return VibePlayerPageAfterInsert(page, indexes);
+    }];
+}
+
+- (void)removePagesAtIndexes:(NSIndexSet *)indexes {
+    [self movePages:^NSUInteger(NSUInteger page) {
+        return VibePlayerPageAfterRemoval(page, indexes);
+    }];
+}
+
+// move gives each page's new index, or NSNotFound for a page that left.
+- (void)movePages:(NSUInteger (^)(NSUInteger page))move {
+    // TRAP: a pending read's reply matches the page it was asked for, so a
+    // moved one would land on the wrong page. Cancelled, it is asked again.
+    for (NSNumber *key in _prefetchTokens.allKeys) {
+        if (move(key.unsignedIntegerValue) != key.unsignedIntegerValue) {
+            [_prefetchTokens[key] cancelIfPending];
+            [_prefetchTokens removeObjectForKey:key];
+            [_prefetchTracks removeObjectForKey:key];
+        }
+    }
+    _snapshots = MovedPages(_snapshots, move);
+    _percentLoaded = MovedPages(_percentLoaded, move);
+    _heldUpdates = VibePlayerPagesMoved(_heldUpdates, move);
+    _heldFailures = VibePlayerPagesMoved(_heldFailures, move);
+    if (_targetIndex == NSNotFound) {
+        return;
+    }
+    _targetIndex = move(_targetIndex);
+    if (_targetIndex == NSNotFound) {
+        _targetKey = nil;
+        [_cache cancelLoad];
     }
 }
 
