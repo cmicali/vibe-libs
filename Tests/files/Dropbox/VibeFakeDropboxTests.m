@@ -184,6 +184,31 @@
     XCTAssertEqualObjects(VibeFakeDropbox.statistics[@"requests"][@"/2/files/list_folder/continue"], @2);
 }
 
+// A slow listing is still in flight when its caller cancels it, so the
+// cancel answers first, and the page's late answer finds no one.
+- (void)testASlowListingCanBeCancelledInFlight {
+    XCTAssertTrue([VibeFakeDropbox addFaultOfKind:@"slow-list" file:nil after:0 seconds:5 rate:0]);
+    NSMutableArray<NSError *> *answers = [NSMutableArray array];
+    dispatch_block_t cancel = [_client callEndpoint:@"files/list_folder" arguments:@{@"path": @"/album"}
+                                         completion:^(NSDictionary *result, NSError *error) {
+        @synchronized (answers) {
+            [answers addObject:error ?: (id)NSNull.null];
+        }
+    }];
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:VIBE_TEST_HANG_TIMEOUT];
+    while (!VibeFakeDropbox.statistics[@"requests"][@"/2/files/list_folder"] && deadline.timeIntervalSinceNow > 0) {
+        [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    }
+    @synchronized (answers) {
+        XCTAssertEqual(answers.count, 0u, @"the page is late");
+    }
+    cancel();
+    @synchronized (answers) {
+        XCTAssertEqual(answers.count, 1u);
+        XCTAssertEqual(answers.firstObject.code, VibeDropboxErrorCancelled);
+    }
+}
+
 // An account the fake adopted has no access token, so a sign-out would
 // refresh one, then revoke it on the real session.
 - (void)testUninstallSendsNothing {

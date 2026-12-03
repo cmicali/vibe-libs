@@ -82,6 +82,9 @@ NS_ASSUME_NONNULL_BEGIN
 //   offline     every request, JSON calls included, fails with
 //               NSURLErrorNotConnectedToInternet. It takes no file
 //               (persistent)
+//   slow-list   every page of a listing (files/list_folder and its
+//               continue) answers `seconds` late, so a caller can cancel one
+//               in flight. It takes no file (persistent)
 + (BOOL)addFaultOfKind:(NSString *)kind
                   file:(nullable NSString *)file
                  after:(uint64_t)after

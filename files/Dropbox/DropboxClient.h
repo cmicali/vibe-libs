@@ -74,10 +74,13 @@ extern NSNotificationName const VibeDropboxAccountDidChangeNotification;
 - (void)signOut;
 
 // An RPC endpoint ("files/list_folder") with a JSON body, nil for an endpoint
-// that takes none; the result is the decoded JSON object.
-- (void)callEndpoint:(NSString *)endpoint
-           arguments:(nullable NSDictionary *)arguments
-          completion:(void (^)(NSDictionary *_Nullable result, NSError *_Nullable error))completion;
+// that takes none; the result is the decoded JSON object. The completion
+// runs once. The returned block cancels the call from any thread: the
+// request in flight stops, no retry follows, and the completion gets
+// VibeDropboxErrorCancelled at once, unless it already ran.
+- (dispatch_block_t)callEndpoint:(NSString *)endpoint
+                       arguments:(nullable NSDictionary *)arguments
+                      completion:(void (^)(NSDictionary *_Nullable result, NSError *_Nullable error))completion;
 
 // The download and the ranged read are HTTPTransferClient's downloadTarget:…
 // and readTarget:…, with a Dropbox path as the target. Their metadata is the

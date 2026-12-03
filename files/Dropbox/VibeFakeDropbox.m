@@ -55,7 +55,7 @@ static NSUInteger sLogSequence;
 static NSUInteger sListPageSize;
 
 static NSArray<NSString *> *VibeFakeDropboxFaultKinds(void) {
-    return @[@"stall", @"drop", @"rev-change", @"throttle", @"expired-token", @"tail-fail", @"slow-tail", @"slow-tags", @"rate", @"latency", @"fail", @"offline"];
+    return @[@"stall", @"drop", @"rev-change", @"throttle", @"expired-token", @"tail-fail", @"slow-tail", @"slow-tags", @"rate", @"latency", @"fail", @"offline", @"slow-list"];
 }
 
 // Under sLock.
@@ -217,6 +217,8 @@ static void VibeFakeDropboxNote(NSMutableDictionary *entry, NSString *outcome, u
     NSDictionary<NSString *, VibeFakeDropboxItem *> *items = sItems;
     sStatistics[endpoint] = @(sStatistics[endpoint].unsignedIntegerValue + 1);
     BOOL offline = VibeFakeDropboxFault(@"offline", nil) != nil;
+    NSTimeInterval slowList = [endpoint hasPrefix:@"/2/files/list_folder"]
+            ? [VibeFakeDropboxFault(@"slow-list", nil)[@"seconds"] doubleValue] : 0;
     os_unfair_lock_unlock(&sLock);
 
     if (offline) {
@@ -232,7 +234,9 @@ static void VibeFakeDropboxNote(NSMutableDictionary *entry, NSString *outcome, u
     if (![json isKindOfClass:NSDictionary.class]) {
         json = nil;
     }
-    return VibeFakeDropboxAnswer(request, [self respondTo:endpoint json:json items:items]);
+    VibeFakeHTTPAnswer *answer = VibeFakeDropboxAnswer(request, [self respondTo:endpoint json:json items:items]);
+    answer.latency = slowList;
+    return answer;
 }
 
 - (VibeFakeDropboxResponse)respondTo:(NSString *)endpoint
