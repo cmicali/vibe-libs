@@ -145,4 +145,37 @@ static inline NSRange VibePlayerPageWindow(NSUInteger count, NSUInteger currentI
     return NSMakeRange(first, last - first + 1);
 }
 
+// Where a page lands after rows join at inserted, which are their indexes
+// after the insert, as UIKit takes them.
+static inline NSUInteger VibePlayerPageAfterInsert(NSUInteger page, NSIndexSet *inserted) {
+    NSUInteger moved = page;
+    for (NSUInteger index = inserted.firstIndex; index != NSNotFound && index <= moved;
+         index = [inserted indexGreaterThanIndex:index]) {
+        moved++;
+    }
+    return moved;
+}
+
+// Where a page lands after the rows at removed leave, which are their
+// indexes before the removal. NSNotFound for a page that left.
+static inline NSUInteger VibePlayerPageAfterRemoval(NSUInteger page, NSIndexSet *removed) {
+    if ([removed containsIndex:page]) {
+        return NSNotFound;
+    }
+    return page - [removed countOfIndexesInRange:NSMakeRange(0, page)];
+}
+
+// pages, each where move puts it. A page that move answers NSNotFound for is
+// dropped.
+static inline NSMutableIndexSet *VibePlayerPagesMoved(NSIndexSet *pages, NSUInteger (^move)(NSUInteger page)) {
+    NSMutableIndexSet *moved = [NSMutableIndexSet indexSet];
+    [pages enumerateIndexesUsingBlock:^(NSUInteger page, BOOL *stop) {
+        NSUInteger to = move(page);
+        if (to != NSNotFound) {
+            [moved addIndex:to];
+        }
+    }];
+    return moved;
+}
+
 NS_ASSUME_NONNULL_END

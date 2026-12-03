@@ -70,6 +70,15 @@ NS_ASSUME_NONNULL_BEGIN
 // Keep the target outside the retention window too.
 - (void)pruneAroundIndex:(NSUInteger)index;
 
+// Rows joined or left, at the indexes PlayerScreenRules.h's
+// VibePlayerPageAfterInsert and VibePlayerPageAfterRemoval take. What a page
+// holds moves with it: its snapshot, the target, and what the hold owes. A
+// page that left drops what it held, and as the target it cancels the load.
+// A read pending for a page that moved is cancelled, and the next prefetch
+// asks again.
+- (void)insertPagesAtIndexes:(NSIndexSet *)indexes;
+- (void)removePagesAtIndexes:(NSIndexSet *)indexes;
+
 // For a playlist replacement: a late delivery is dropped; the next request
 // cancels the load.
 - (void)reset;
