@@ -25,6 +25,8 @@ List `VibeLibsTabShell` in an iOS target.
 
 **TRAP: the card moves by transform, never by frame.** A card that draws waveforms redraws them on any bounds change.
 
+**TRAP: the card's spring starts in a `CATransaction` of its own, with actions on** (`animateCardAnimated:changes:completion:`). Code earlier in the same turn, the card's own update as it is presented included, may turn actions off on the implicit transaction. The animator then adds no animation, and the card appears at its end instead of sliding.
+
 **TRAP: `shouldAutomaticallyForwardAppearanceMethods` is per-parent.** Turning it off for the card turns it off for the tabs, so both are forwarded by hand. Each begin snapshots its exact children and the end consumes that snapshot, because `_expanded` can change between them.
 
 **Each trap is written twice, and the `TRAP:` beside the code is the authority.** Changing a trap means changing both copies.
