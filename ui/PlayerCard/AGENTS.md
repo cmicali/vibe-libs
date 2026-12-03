@@ -107,7 +107,7 @@ One full-screen page: blurred art (a baked image, `core/Graphics`' `UIImage+Blur
 
 **The time row is pulled up into the waveform view's bottom** (`kCellTimeWaveformOverlap`), since the scrubber reserves headroom around the envelope and the eye measures from the drawn waveform. It hangs off the waveform, so tightening it cannot push the waveform down.
 
-**A page shows full-size art or the vinyl placeholder, never the 128px thumbnail.** The art window in `+Pager` (`VibePlayerPageWindow`) decodes the current page and its neighbors ahead, and holds their art (`_artHeldPages`) to a byte budget. It never releases a page inside the window or with a live cell, whose image view pins the bitmap anyway. `renderHeaderForTrack:` moves the window, and a metadata delivery re-runs it, since before metadata lands the art request goes to nil. The commit path discards nothing, since the departing page is usually the arriving one's neighbor.
+**A page shows full-size art or the vinyl placeholder, never the 128px thumbnail.** An item may give `fallbackArt`, such as a cover the app keeps apart from the file, which shows in the placeholder's place while its metadata has no decoded art. The app sends `playback:didLoadMetadataForTrack:` when it changes. The art window in `+Pager` (`VibePlayerPageWindow`) decodes the current page and its neighbors ahead, and holds their art (`_artHeldPages`) to a byte budget. It never releases a page inside the window or with a live cell, whose image view pins the bitmap anyway. `renderHeaderForTrack:` moves the window, and a metadata delivery re-runs it, since before metadata lands the art request goes to nil. The commit path discards nothing, since the departing page is usually the arriving one's neighbor.
 
 ## PageWaveformCoordinator
 
