@@ -676,9 +676,8 @@ typedef void (^VibeDropboxTokenWaiter)(NSString *_Nullable token, uint64_t accou
                       completion:(void (^)(NSDictionary *, NSError *))completion {
     VibeDropboxCall *call = [[VibeDropboxCall alloc] initWithCompletion:completion];
     [self callEndpoint:endpoint arguments:arguments state:[NSMutableDictionary dictionary] attempt:1 call:call];
-    NSError *cancelled = [self errorWithCode:VibeHTTPErrorCancelled description:@"cancelled"];
     return ^{
-        [call cancelWithError:cancelled];
+        [call cancelWithError:[self cancelledError]];
     };
 }
 

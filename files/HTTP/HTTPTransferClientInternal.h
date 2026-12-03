@@ -73,6 +73,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)isSameFileUnderAnotherETag:(NSDictionary *)metadata asMetadata:(NSDictionary *)pinned;
 // The error a transfer fails with for the base's own reasons.
 - (NSError *)errorWithCode:(VibeHTTPError)code description:(NSString *)description;
+// Not a hook. The error a cancel answers, through errorWithCode:.
+- (NSError *)cancelledError;
 // Not a hook. Whether a download that ended with `error` keeps its file for
 // the next download to continue: a cancel (errorWithCode:'s) or a lost
 // connection, which the link ended. A transfer its own answer ended would
