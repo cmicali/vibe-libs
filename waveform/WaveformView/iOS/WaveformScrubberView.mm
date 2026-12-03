@@ -397,12 +397,19 @@ static NSString *const kWaveformScrubberIdentifier = @"waveform-scrubber";
 // TRAP: no explicit transaction here or in the window's redraw: see
 // setContentOffsetX:. Disabling actions on the implicit one nests the
 // renderers' own transactions inside it.
+//
+// TRAP: put the switch back after. The implicit transaction is the whole
+// turn's, so a switch left off took every later change of that turn's
+// actions too, and an animation begun in it, such as a card that rises as
+// its page shows, jumped to its end.
 - (void)applyPlayedClip {
     if (!self.hasWaveform || !_renderer) {
         return;
     }
+    BOOL actionsWereOff = CATransaction.disableActions;
     [CATransaction setDisableActions:YES];
     [_renderer updateProgress:[self playedProgress] waveform:self.waveform.waveform];
+    [CATransaction setDisableActions:actionsWereOff];
     VibeTallyCount(waveform_progress);
 }
 
@@ -435,12 +442,14 @@ static NSString *const kWaveformScrubberIdentifier = @"waveform-scrubber";
                                                   CGRectGetWidth(visible) + before + after, virtualBounds.size.height),
                                        virtualBounds);
     _renderWindow = CGRectIsNull(window) ? CGRectZero : window;
+    BOOL actionsWereOff = CATransaction.disableActions;
     [CATransaction setDisableActions:YES];
     // Wiggle keeps its loops through a zoom: it counts them at the resting
     // zoom while drawing across the zoomed width.
     _renderer.samplingWidth = width / kVibeWaveformDefaultZoomFraction;
     _renderer.renderRect = _renderWindow;
     [_renderer updateWaveform:virtualBounds progress:[self playedProgress] waveform:self.waveform.waveform];
+    [CATransaction setDisableActions:actionsWereOff];
     VibeTallyCount(waveform_window);
     [self requestDetailForWindow];
 }

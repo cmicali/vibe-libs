@@ -363,6 +363,13 @@ static const CGFloat kDismissFlickVelocity = 900;
     }
     // Before the changes: the tabs come back under it first.
     [self beginBackdropSnapshot];
+    // TRAP: the spring starts in a transaction of its own with actions on.
+    // Anything earlier in this turn may have turned them off on the implicit
+    // transaction, such as the card's own update as it is presented. With
+    // them off, the animator adds no animation, and the card jumps to its
+    // end.
+    [CATransaction begin];
+    [CATransaction setDisableActions:NO];
     UIViewPropertyAnimator *animator = [[UIViewPropertyAnimator alloc]
             initWithDuration:0.45 dampingRatio:0.86 animations:changes];
     _cardAnimator = animator;
@@ -377,6 +384,7 @@ static const CGFloat kDismissFlickVelocity = 900;
         completion();
     }];
     [animator startAnimation];
+    [CATransaction commit];
 }
 
 // A second intent during a spring: freeze at the presentation transform, drop
