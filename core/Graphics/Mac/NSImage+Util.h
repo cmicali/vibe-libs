@@ -12,11 +12,11 @@ NS_ASSUME_NONNULL_BEGIN
 
 // The palette is applied OVER the sized configuration: a second
 // imageWithSymbolConfiguration: would replace the first. A dynamic palette
-// color stays dynamic.
+// color stays dynamic. With no palette the symbol keeps its own colors.
 + (NSImage *)symbolNamed:(NSString *)name
                pointSize:(CGFloat)pointSize
                   weight:(NSFontWeight)weight
-                 palette:(NSArray<NSColor *> *)palette
+                 palette:(nullable NSArray<NSColor *> *)palette
 accessibilityDescription:(nullable NSString *)description;
 
 // Runs draw in a fresh sRGB RGBA8 bitmap of `size` pixels (one point per
