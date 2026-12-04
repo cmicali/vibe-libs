@@ -18,8 +18,7 @@ VibeImage *VibeSymbolImageNamed(NSString *name) {
     // an app's plain image, such as its icon.
     BOOL custom = [name hasPrefix:@"vibe."];
 #if TARGET_OS_OSX
-    // imageNamed: hands out one shared image, which a caller may resize.
-    return custom ? [[NSImage imageNamed:name] copy] : [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
+    return custom ? [NSImage imageNamed:name] : [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
 #else
     return custom ? [UIImage imageNamed:name] : [UIImage systemImageNamed:name];
 #endif

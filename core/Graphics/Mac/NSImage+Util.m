@@ -28,15 +28,18 @@
                   weight:(NSFontWeight)weight
                  palette:(NSArray<NSColor *> *)palette
 accessibilityDescription:(NSString *)description {
-    NSImageSymbolConfiguration *config =
-            [[NSImageSymbolConfiguration configurationWithPointSize:pointSize weight:weight]
-                    configurationByApplyingConfiguration:
-                            [NSImageSymbolConfiguration configurationWithPaletteColors:palette]];
-    NSImage *symbol = VibeSymbolImageNamed(name);
+    NSImageSymbolConfiguration *config = [NSImageSymbolConfiguration configurationWithPointSize:pointSize
+                                                                                         weight:weight];
+    if (palette.count) {
+        config = [config configurationByApplyingConfiguration:
+                                 [NSImageSymbolConfiguration configurationWithPaletteColors:palette]];
+    }
+    // A new image, so the description never lands on the loader's shared one.
+    NSImage *symbol = [VibeSymbolImageNamed(name) imageWithSymbolConfiguration:config];
     if (description) {
         symbol.accessibilityDescription = description;
     }
-    return [symbol imageWithSymbolConfiguration:config];
+    return symbol;
 }
 
 + (NSImage *)imageWithSize:(NSSize)size drawnBy:(void (NS_NOESCAPE ^)(void))draw {

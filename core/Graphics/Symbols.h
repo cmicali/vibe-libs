@@ -17,7 +17,8 @@ NS_ASSUME_NONNULL_BEGIN
 FOUNDATION_EXPORT NSString *const kVibeWaveformSymbolName;
 
 // A system symbol, or, for a name starting "vibe.", a custom symbol from the
-// app's asset catalogs. nil for a name neither has.
+// app's asset catalogs. nil for a name neither has. A custom symbol is the
+// catalog's shared image, so change a configured copy, never this one.
 FOUNDATION_EXPORT VibeImage *_Nullable VibeSymbolImageNamed(NSString *name);
 
 NS_ASSUME_NONNULL_END
