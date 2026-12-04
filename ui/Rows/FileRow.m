@@ -4,6 +4,7 @@
 //
 
 #import "FileRow.h"
+#import "Symbols.h"
 
 UIAction *VibeMenuAction(NSString *title, NSString *symbol, void (^handler)(void)) {
     return [UIAction actionWithTitle:title
@@ -32,12 +33,12 @@ static UIImage *VibeTileImage(NSUInteger kind) {
         UIImageSymbolConfiguration *configuration =
                 [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightMedium];
         UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:bounds.size];
-        NSArray<NSString *> *symbols = @[@"waveform", @"music.note.list", @"music.note"];
+        NSArray<NSString *> *symbols = @[@"waveform", @"music.note.list", kVibeWaveformSymbolName];
         for (NSUInteger kind = 0; kind < 3; kind++) {
             NSString *symbol = symbols[kind];
             UIImage *(^draw)(UIUserInterfaceStyle) = ^UIImage *(UIUserInterfaceStyle style) {
                 UITraitCollection *traits = [UITraitCollection traitCollectionWithUserInterfaceStyle:style];
-                UIImage *glyph = [[UIImage systemImageNamed:symbol withConfiguration:configuration]
+                UIImage *glyph = [[VibeSymbolImageNamed(symbol) imageByApplyingSymbolConfiguration:configuration]
                         imageWithTintColor:[UIColor.secondaryLabelColor resolvedColorWithTraitCollection:traits]
                              renderingMode:UIImageRenderingModeAlwaysOriginal];
                 return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {

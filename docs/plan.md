@@ -234,8 +234,8 @@ The table is the map after the planned cuts. **The template for a piece is writt
 | ui/Shortcuts | ui/SettingsWindow, macOS only |
 | ui/DropWells | core/Graphics, macOS only |
 | ui/EQEditor | audio/Listening, ui/Controls, core/Graphics, macOS only |
-| ui/Rows | ui/Controls, iOS only |
-| ui/FilesBrowser | ui/Rows, ui/Controls, media/Metadata, media/FolderScan, media/Playlists, files/FileLoading, iOS only |
+| ui/Rows | ui/Controls, core/Graphics, iOS only |
+| ui/FilesBrowser | ui/Rows, ui/Controls, media/Metadata, media/FolderScan, media/Playlists, files/FileLoading, core/Graphics, iOS only |
 | ui/PlayerCard | waveform/WaveformView, waveform/WaveformLoading, waveform/WaveformStyles, media/Metadata, media/PlayQueue, audio/AudioTypes, audio/FX, audio/OutputDevices, files/FileLoading, core/Graphics, iOS only |
 | ui/TabShell | ui/Rows, iOS only |
 | system/NowPlaying | core/Graphics, media/PlayQueue |
