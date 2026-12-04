@@ -8,10 +8,10 @@
 
 @implementation SymbolsTests
 
-// The template's catalog lands in the test bundle, which is not the main
-// bundle that VibeSymbolImageNamed reads in an app.
+// The catalog lands in the test bundle, not the runner's main bundle, so this
+// also checks that the loader looks in the bundle its code is linked into.
 - (NSImage *)waveform {
-    return [[NSBundle bundleForClass:self.class] imageForResource:kVibeWaveformSymbolName];
+    return VibeSymbolImageNamed(kVibeWaveformSymbolName);
 }
 
 - (void)testWaveformIsASymbolThatSizesLikeTheSystemOnes {
