@@ -42,15 +42,16 @@ static const float kMinConfidence = 1.3f;
 // A Gaussian tempo prior weights every phase-comb candidate. For equal comb
 // scores, T beats its half when T < 4/3 of the center. The crossover here is
 // 187 BPM. The spread sets how strongly the prior can override the comb.
-// Both constants were swept against GiantSteps; see this piece's AGENTS.md.
+// Both constants were swept against GiantSteps and GTZAN; see this piece's
+// AGENTS.md.
 static const double kTempoPriorCenterBPM = 140.0;
 static const double kTempoPriorSpreadBPM = 80.0;
 
 // Phase-comb score = sum / count^exponent. For nested grids with twice as
 // many beats, the faster grid wins before the prior when the in-between
-// beats average more than 2^exponent - 1 of the strong ones: 41% at 0.5,
-// 23% at 0.3. A lower exponent therefore favors the faster reading.
-static const double kGridNormExponent = 0.5;
+// beats average more than 2^exponent - 1 of the strong ones: 52% at 0.6,
+// 41% at 0.5. A lower exponent therefore favors the faster reading.
+static const double kGridNormExponent = 0.6;
 
 // The phase comb's inner sweep: the best-aligned grid of period L, scored over
 // `winLen` envelope samples. Both passes in finish share one reformulation. A
