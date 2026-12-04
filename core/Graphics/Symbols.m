@@ -13,13 +13,27 @@
 
 NSString *const kVibeWaveformSymbolName = @"vibe.waveform";
 
+// Names the bundle this code is linked into: the app, or a test bundle that
+// runs with no app, whose main bundle is the test runner.
+@interface VibeSymbolsHome : NSObject
+@end
+
+@implementation VibeSymbolsHome
+@end
+
 VibeImage *VibeSymbolImageNamed(NSString *name) {
     // Only the "vibe." names look in the catalogs, so a typed name never finds
     // an app's plain image, such as its icon.
     BOOL custom = [name hasPrefix:@"vibe."];
 #if TARGET_OS_OSX
-    return custom ? [NSImage imageNamed:name] : [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
+    if (!custom) {
+        return [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
+    }
+    return [NSImage imageNamed:name] ?: [[NSBundle bundleForClass:VibeSymbolsHome.class] imageForResource:name];
 #else
-    return custom ? [UIImage imageNamed:name] : [UIImage systemImageNamed:name];
+    if (!custom) {
+        return [UIImage systemImageNamed:name];
+    }
+    return [UIImage imageNamed:name inBundle:[NSBundle bundleForClass:VibeSymbolsHome.class] withConfiguration:nil];
 #endif
 }
