@@ -12,6 +12,7 @@
 #import "FileRow.h"
 #import "FilePaths.h"
 #import "FolderWalk.h"
+#import "Symbols.h"
 #import "VibeBrowserSubfolderWalk.h"
 #import "VibeLocationStore.h"
 #import "PlaceholderFiles.h"
@@ -378,7 +379,7 @@ static const NSUInteger kFilterThreshold = 12;
             break;
         case VibeBrowserFolderEmptyStateEmpty:
             empty = [UIContentUnavailableConfiguration emptyConfiguration];
-            empty.image = [UIImage systemImageNamed:@"music.note"];
+            empty.image = VibeSymbolImageNamed(kVibeWaveformSymbolName);
             empty.text = [_host label:VibeBrowserLabelEmptyFolder];
             break;
     }

@@ -80,6 +80,8 @@ targets:
     sources:
       - path: Tests/core/Graphics
         excludes: ["**/*.md"]
+      # The custom symbols, as an app lists them (core/Graphics/AGENTS.md).
+      - path: core/Graphics/Symbols.xcassets
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES

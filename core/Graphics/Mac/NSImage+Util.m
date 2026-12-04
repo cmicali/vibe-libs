@@ -5,6 +5,7 @@
 
 #import "NSImage+Util.h"
 #import "PlatformImage.h"
+#import "Symbols.h"
 
 
 @implementation NSImage (Util)
@@ -16,7 +17,7 @@
     }
     NSNumber *has = known[name];
     if (has == nil) {
-        has = @([NSImage imageWithSystemSymbolName:name accessibilityDescription:nil] != nil);
+        has = @(VibeSymbolImageNamed(name) != nil);
         known[name] = has;
     }
     return has.boolValue ? name : factory;
@@ -31,8 +32,11 @@ accessibilityDescription:(NSString *)description {
             [[NSImageSymbolConfiguration configurationWithPointSize:pointSize weight:weight]
                     configurationByApplyingConfiguration:
                             [NSImageSymbolConfiguration configurationWithPaletteColors:palette]];
-    return [[NSImage imageWithSystemSymbolName:name accessibilityDescription:description]
-            imageWithSymbolConfiguration:config];
+    NSImage *symbol = VibeSymbolImageNamed(name);
+    if (description) {
+        symbol.accessibilityDescription = description;
+    }
+    return [symbol imageWithSymbolConfiguration:config];
 }
 
 + (NSImage *)imageWithSize:(NSSize)size drawnBy:(void (NS_NOESCAPE ^)(void))draw {

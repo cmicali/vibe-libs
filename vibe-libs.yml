@@ -34,10 +34,13 @@ targetTemplates:
 
   # Each half's headers are searched on both platforms. The excluded half's
   # sources do not compile, so only a stray import could reach its headers.
+  # TRAP: Symbols.xcassets stays out. Each library target that took it would
+  # write its own Assets.car to the same products folder, so the app's target
+  # lists it instead (core/Graphics/AGENTS.md).
   VibeLibsGraphics:
     sources:
       - path: core/Graphics
-        excludes: ["**/*.md", "${excludedPlatform}/**"]
+        excludes: ["**/*.md", "${excludedPlatform}/**", "Symbols.xcassets"]
     settings:
       base:
         HEADER_SEARCH_PATHS:
@@ -670,9 +673,10 @@ targetTemplates:
         HEADER_SEARCH_PATHS: ["$(inherited)", "$(VIBE_LIBS_ROOT)/system/AppOpening/Mac"]
 
   # iOS only, so no macOS target may list it. It lists Controls for the
-  # equalizer bars and the loading indicator in a track row's gutter.
+  # equalizer bars and the loading indicator in a track row's gutter, and
+  # Graphics for the song tile's symbol.
   VibeLibsRows:
-    templates: [VibeLibsControls]
+    templates: [VibeLibsControls, VibeLibsGraphics]
     sources:
       - path: ui/Rows
         excludes: ["**/*.md", "${excludedPlatform}/**"]
@@ -682,10 +686,11 @@ targetTemplates:
 
   # iOS only, so no macOS target may list it. Rows draws its rows, Metadata
   # their art, FolderScan lists a folder, Playlists names a playlist file, and
-  # FileLoading tells a placeholder from a local file.
+  # FileLoading tells a placeholder from a local file. Graphics has the symbol
+  # over an empty folder.
   VibeLibsFilesBrowser:
     templates: [VibeLibsCommon, VibeLibsRows, VibeLibsControls, VibeLibsMetadata, VibeLibsFolderScan,
-                VibeLibsPlaylists, VibeLibsFileLoading]
+                VibeLibsPlaylists, VibeLibsFileLoading, VibeLibsGraphics]
     sources:
       - path: ui/FilesBrowser
         excludes: ["**/*.md", "${excludedPlatform}/**"]

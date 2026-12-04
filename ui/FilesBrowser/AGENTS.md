@@ -1,6 +1,6 @@
 # ui/FilesBrowser
 
-A browser of the folders a user granted an iOS app and the app's own sources, such as its Documents or a cloud mirror. **It is iOS only.** It depends on `ui/Rows` for its rows, `ui/Controls` for the playing row's equalizer, `media/Metadata` for album art, `media/FolderScan` for a folder's listing, `media/Playlists` for a playlist file's tile, and `files/FileLoading` to tell a placeholder from a local file. None of it reads an app's settings, strings, or model. The app hands in a host, an object that adopts `VibeBrowserHost`, and configures the Locations store at launch.
+A browser of the folders a user granted an iOS app and the app's own sources, such as its Documents or a cloud mirror. **It is iOS only.** It depends on `ui/Rows` for its rows, `ui/Controls` for the playing row's equalizer, `media/Metadata` for album art, `media/FolderScan` for a folder's listing, `media/Playlists` for a playlist file's tile, `files/FileLoading` to tell a placeholder from a local file, and `core/Graphics` for the waveform symbol over an empty folder. None of it reads an app's settings, strings, or model. The app hands in a host, an object that adopts `VibeBrowserHost`, and configures the Locations store at launch.
 
 | File | Owns |
 | --- | --- |
