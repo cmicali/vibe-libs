@@ -22,7 +22,7 @@ While streaming it builds a power-spectrum spectral-flux onset envelope over 102
 
 **The picker is a weighted sum, `kPickerWeights`.** It scores each candidate's grid on its envelope sum and beat count, its tempo, its comb score, and what falls between its beats. Those are the envelope a quarter, a half, and three quarters of a beat on, and the strongest offbeat and where it falls. It also scores how the beats vary and correlate at 1, 2, and 4 beats, and the onsets per second. Four of these features are also weighted by tempo. The offbeat terms tell a slow tempo's strong in-between beats from a fast tempo's own beats. The beat correlations tell a bar's pattern from a half-bar's.
 
-The weights were fitted as a softmax over each track's candidates, on all seven corpora under Measuring. A candidate within 4% of the annotation is a right answer. Each feature is centered within its track and scaled by its spread across candidates. The fit is L2-regularized at 0.01. Each corpus counts by its size. Weighting them equally cost GiantSteps 7 points held out. A term that is the same for every candidate of a track drops out, so the table keeps only the raw weights. Vibe's `scripts/analysis/fit-tempo-picker.py` refits them, and its `docs/future/tempo-accuracy.md` says where the corpora come from.
+The weights were fitted as a softmax over each track's candidates, on all seven corpora under Measuring. A candidate within 4% of the annotation is a right answer. Each feature is centered within its track and scaled by its spread across candidates. The fit is L2-regularized at 0.01. Each corpus counts by its size. Weighting them equally cost GiantSteps 7 points held out. **Hip-hop counts six times**: GTZAN's hip-hop tracks and Groove's hip-hop drum tracks. Most music an app's users mix is dance music or hip-hop. Counted once, boom-bap near 90 BPM read at double. On a private folder of 226 '90s hip-hop and R&B tracks the fit never saw, that weighting took Accuracy1 from 78.8% to 86.3%. Held out, it cost GiantSteps 0.7 points and Ballroom 1.2. A term that is the same for every candidate of a track drops out, so the table keeps only the raw weights. Vibe's `scripts/analysis/fit-tempo-picker.py --group-weight hiphop=6` refits them, and its `docs/future/tempo-accuracy.md` says where the corpora come from.
 
 **Held out, the picker beat the old pick on five corpora of seven.** Each corpus was scored by a picker trained on the other six. GiantSteps lost one track, and Candombe lost 2 of 35. It replaced a Gaussian tempo prior and a grid normalization exponent, which were tuned on GiantSteps and read most music below 100 BPM at double.
 
@@ -77,15 +77,15 @@ Tempo scores the MIREX metrics: Accuracy1 within 4%, and Accuracy2, which forgiv
 
 | Corpus | Files | Accuracy1 | Accuracy2 |
 | --- | --- | --- | --- |
-| GiantSteps | 652 | 86.7% | 95.1% |
-| GTZAN | 998 | 69.7% | 88.4% |
-| Groove | 375 | 79.7% | 94.7% |
-| Ballroom | 698 | 64.9% | 81.9% |
-| BRID | 93 | 87.1% | 96.8% |
-| GuitarSet | 360 | 69.2% | 83.6% |
-| Candombe | 35 | 97.1% | 97.1% |
+| GiantSteps | 652 | 85.6% | 94.6% |
+| GTZAN | 998 | 70.9% | 88.7% |
+| Groove | 375 | 82.4% | 95.2% |
+| Ballroom | 698 | 64.0% | 81.4% |
+| BRID | 93 | 91.4% | 97.8% |
+| GuitarSet | 360 | 70.3% | 83.3% |
+| Candombe | 35 | 97.1% | 100.0% |
 
-These are scored on the corpora the picker was fitted on. Held out, the same fit scored 85.1% on GiantSteps, 68.3% on GTZAN, 77.6% on Groove, 63.8% on Ballroom, 83.9% on BRID, 66.1% on GuitarSet, and 97.1% on Candombe. The key baseline is **61.3% weighted and 54.7% exact** over 602 files.
+These are scored on the corpora the picker was fitted on. Held out, the same fit scored 84.4% on GiantSteps, 69.7% on GTZAN, 80.3% on Groove, 62.6% on Ballroom, 90.3% on BRID, 66.1% on GuitarSet, and 97.1% on Candombe. The key baseline is **61.3% weighted and 54.7% exact** over 602 files.
 
 ## Measured worse: do not retry blind
 

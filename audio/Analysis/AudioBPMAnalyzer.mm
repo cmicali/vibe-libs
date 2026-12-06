@@ -43,14 +43,15 @@ static const float kMinConfidence = 1.3f;
 // The picker's weights, one per feature of VibePickerFeatures, in its order.
 // Each phase-comb candidate scores the weighted sum of its grid's features,
 // and the highest score wins. The weights were fitted on seven public corpora
-// together, as a softmax over each track's candidates. A feature that is the
+// together, as a softmax over each track's candidates, with their hip-hop
+// counted six times. A feature that is the
 // same for every candidate of a track cannot change the pick, so none is
 // kept. This piece's AGENTS.md says how they were fitted and scored.
 static const size_t kPickerFeatureCount = 19;
 static const double kPickerWeights[kPickerFeatureCount] = {
-    4.098317, -0.931264, -0.721856, -2.746466, 1.060890, 1.898239, -0.623130,
-    0.882656, 0.092002, -0.383335, -1.828160, 0.112144, 0.393940, 3.361754,
-    0.858482, -0.975568, 0.940218, 0.818506, -0.261799,
+    4.004085, -1.279517, -0.907683, -2.986066, 0.867033, 2.142997, -0.032532,
+    0.554906, 0.003473, -0.147193, -1.911621, 0.417969, 0.820845, 3.829840,
+    1.175081, -1.058214, 0.633371, 1.114031, -0.148316,
 };
 
 // The phase comb's inner sweep: the best-aligned grid of period L, scored over
