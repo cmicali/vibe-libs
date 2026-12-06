@@ -10,13 +10,14 @@
 #include <cmath>
 #include <algorithm>
 
-// 1024-sample analysis frames with a 256 hop give about 172 envelope samples
+// 1024-sample analysis frames with a 512 hop give about 86 envelope samples
 // per second at 44.1kHz. The envelope's resolution sets the raw lag
-// granularity, roughly 1.4 BPM near 120, and parabolic interpolation of the
-// score peak recovers sub-BPM precision from it.
+// granularity, roughly 2.8 BPM near 120, and the interpolated fine pass
+// recovers sub-BPM precision from it. A 256 hop cost twice the FFTs and was
+// no more accurate over the seven corpora (AGENTS.md, Measuring).
 static const int kLog2FrameSize = 10;
 static const NSUInteger kFrameSize = 1 << kLog2FrameSize;
-static const NSUInteger kHopSize = 256;
+static const NSUInteger kHopSize = 512;
 
 // The frame and hop are in samples and the method was tuned at 44.1 kHz, so a
 // file at twice the 44.1/48 kHz family or more is decimated by a power of two
@@ -47,9 +48,9 @@ static const float kMinConfidence = 1.3f;
 // kept. This piece's AGENTS.md says how they were fitted and scored.
 static const size_t kPickerFeatureCount = 19;
 static const double kPickerWeights[kPickerFeatureCount] = {
-    3.291660, -0.823467, -0.650860, -2.836175, 1.525842, 2.129916, -0.627290,
-    1.134291, -0.501785, -0.897371, -1.073613, 0.427827, 0.772055, 3.510152,
-    0.444519, -0.571696, 1.370557, 0.744515, -0.352281,
+    4.098317, -0.931264, -0.721856, -2.746466, 1.060890, 1.898239, -0.623130,
+    0.882656, 0.092002, -0.383335, -1.828160, 0.112144, 0.393940, 3.361754,
+    0.858482, -0.975568, 0.940218, 0.818506, -0.261799,
 };
 
 // The phase comb's inner sweep: the best-aligned grid of period L, scored over
