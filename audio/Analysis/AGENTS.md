@@ -14,7 +14,7 @@ Tempo and musical key from mono PCM. It depends on `audio/AudioTypes` alone, for
 
 ## Tempo
 
-While streaming it builds a power-spectrum spectral-flux onset envelope over 1024-sample frames at a 256 hop. At the end it runs autocorrelation and a harmonic comb over 60–200 BPM. A time-domain phase comb finds the best-aligned grid of each top candidate and its metrical relatives, over a window of at most 40 seconds. A learned picker chooses among those grids. An interpolated fine pass then polishes the winner's period. Below `kMinConfidence` it returns 0. Noise, speech, and rubato land there.
+While streaming it builds a power-spectrum spectral-flux onset envelope over 1024-sample frames at a 512 hop. At the end it runs autocorrelation and a harmonic comb over 60–200 BPM. A time-domain phase comb finds the best-aligned grid of each top candidate and its metrical relatives, over a window of at most 40 seconds. A learned picker chooses among those grids. An interpolated fine pass then polishes the winner's period. Below `kMinConfidence` it returns 0. Noise, speech, and rubato land there.
 
 **The comb's peak is its strongest local maximum.** A score still rising at the edge of the range is usually a tempo past it, such as a quickstep above 200 BPM. The tempo's relatives inside the range are then still candidates. Refusing those tracks cost 1.4 points of Accuracy1 across the corpora below.
 
@@ -48,7 +48,7 @@ Frames are normalized to one vote and **never log-compressed**. Compressing raw 
 
 Both analyzers together run at roughly 6,000x realtime in Release, about a fifth of the decode Vibe feeds them from.
 
-At 44.1 kHz, the FFT rates are about 172 1024-point transforms per second for tempo and 2.7 32768-point transforms for key. Cheaper means fewer or smaller frames. **The tempo analyzer decimates a file at 88.2 kHz or more by a power of two first.** It runs a windowed-sinc FIR through `vDSP_desamp` and carries its history across appends, since its frame and hop are in samples. At 96 kHz that halves its cost with Accuracy1 unchanged. 44.1 and 48 kHz files take no filter and no copy.
+At 44.1 kHz, the FFT rates are about 86 1024-point transforms per second for tempo and 2.7 32768-point transforms for key. Cheaper means fewer or smaller frames. **The tempo analyzer decimates a file at 88.2 kHz or more by a power of two first.** It runs a windowed-sinc FIR through `vDSP_desamp` and carries its history across appends, since its frame and hop are in samples. At 96 kHz that halves its cost with Accuracy1 unchanged. 44.1 and 48 kHz files take no filter and no copy.
 
 Four measured rules hold the current floor:
 
@@ -75,19 +75,21 @@ Tempo scores the MIREX metrics: Accuracy1 within 4%, and Accuracy2, which forgiv
 
 | Corpus | Files | Accuracy1 | Accuracy2 |
 | --- | --- | --- | --- |
-| GiantSteps | 652 | 87.0% | 94.8% |
-| GTZAN | 998 | 68.9% | 88.1% |
-| Groove | 375 | 78.9% | 91.7% |
-| Ballroom | 698 | 63.2% | 81.7% |
-| BRID | 93 | 94.6% | 98.9% |
-| GuitarSet | 360 | 69.2% | 81.1% |
-| Candombe | 35 | 91.4% | 94.3% |
+| GiantSteps | 652 | 86.7% | 95.1% |
+| GTZAN | 998 | 69.7% | 88.4% |
+| Groove | 375 | 79.7% | 94.7% |
+| Ballroom | 698 | 64.9% | 81.9% |
+| BRID | 93 | 87.1% | 96.8% |
+| GuitarSet | 360 | 69.2% | 83.6% |
+| Candombe | 35 | 97.1% | 97.1% |
 
-These are scored on the corpora the picker was fitted on. Held out, the same fit scored 84.8% on GiantSteps, 68.1% on GTZAN, 77.1% on Groove, 63.0% on Ballroom, 93.5% on BRID, 66.9% on GuitarSet, and 91.4% on Candombe. The key baseline is **61.3% weighted and 54.7% exact** over 602 files.
+These are scored on the corpora the picker was fitted on. Held out, the same fit scored 85.1% on GiantSteps, 68.3% on GTZAN, 77.6% on Groove, 63.8% on Ballroom, 83.9% on BRID, 66.1% on GuitarSet, and 97.1% on Candombe. The key baseline is **61.3% weighted and 54.7% exact** over 602 files.
 
 ## Measured worse: do not retry blind
 
 For tempo: a phase comb weighted across per-band onset envelopes. Five bands were tried, with edges at 150, 500, 2500, and 6000 Hz. In every band, the in-between beats of a true slow tempo carried about as much energy as those of a true fast one. Hats are not what doubles a slow track. Tuned on half of each corpus and scored on the other half, the bands gained about two GTZAN points over retuning the constants alone. That does not pay for a second envelope and its constants. Given to the learned picker as ten more features, the bands gained nothing held out.
+
+For the envelope: a 512-sample frame lost 5 points on Ballroom and 10 on BRID. A 256 hop, the one before 512, cost twice the FFTs. Against the 512 hop it scored 7.5 points better on BRID, 1.7 worse on Ballroom, and about even elsewhere.
 
 For the picker: lowering `kMinConfidence` to 1.15 or to nothing gained 0.1 points. Weighting each corpus equally in the fit cost GiantSteps 7 points held out. Every feature times tempo gained less than the four kept. A picker with one hidden layer of 8 units scored 4 points worse held out, averaged over the corpora. A kick test gained too little. It took the power below 110 Hz per hop, and gave the picker the share of each grid's beats and half-beats where that power rises 7 dB and dips again. Held out, it gained 12 tracks of 3,212, most of them on Groove, and lost 3 on GTZAN. That does not pay for a second envelope and three thresholds.
 

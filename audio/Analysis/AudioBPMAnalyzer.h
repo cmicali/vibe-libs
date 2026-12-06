@@ -9,7 +9,7 @@
 //  of file.
 //
 //  The method: a spectral-flux onset-strength envelope, built with a vDSP FFT
-//  over 1024-sample frames at a 256 hop, accumulates during streaming. finish()
+//  over 1024-sample frames at a 512 hop, accumulates during streaming. finish()
 //  then detrends the envelope, autocorrelates it over the 60-200 BPM lag
 //  range, scores each candidate with a harmonic comb at the lag and twice and
 //  three times it, which suppresses half- and double-tempo errors, rescores
