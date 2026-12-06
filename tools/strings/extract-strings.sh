@@ -216,7 +216,8 @@ check_specifiers() {
         def specs: [scan("%(?:[0-9]+\\$)?(?:@|l{0,2}[dui]|[sf]|\\.[0-9]+f)") | sub("[0-9]+\\$"; "")] | sort;
         .strings | to_entries[]
         | .key as $k | (.value.localizations // {}) as $l
-        | (($l.en.stringUnit.value // "") | specs) as $en
+        # A stale plural key has lost its value, so its other form stands in.
+        | (($l.en.stringUnit.value // $l.en.variations.plural.other.stringUnit.value // "") | specs) as $en
         # The English singular keeps the value'"'"'s specifiers. A translated
         # singular may drop its number, as some languages write one.
         | [$l | to_entries[]
