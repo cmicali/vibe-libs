@@ -131,6 +131,30 @@ static float VibeTestAnalyze(const std::vector<float> &audio, const std::vector<
     XCTAssertTrue(offersDouble, @"%@", ranked);
 }
 
+// Each weighed candidate carries its tempo and every picker feature, and the
+// ranked tempos are drawn from them.
+- (void)testWeighedCandidatesCarryEachTempoAndItsFeatures {
+    std::vector<float> audio = VibeTestClickTrack(88.0, 30.0, kTestSampleRate, 0.3);
+    AudioBPMAnalyzer *analyzer = [[AudioBPMAnalyzer alloc] initWithSampleRate:kTestSampleRate];
+    XCTAssertEqual(analyzer.weighedCandidates.count, 0u);
+    [analyzer appendMonoSamples:audio.data() frameCount:audio.size()];
+    NSArray<NSNumber *> *ranked = [analyzer finishRanked];
+
+    NSArray<NSArray<NSNumber *> *> *weighed = analyzer.weighedCandidates;
+    XCTAssertGreaterThanOrEqual(weighed.count, ranked.count);
+    NSUInteger width = weighed.firstObject.count;
+    XCTAssertGreaterThan(width, 1u);
+    for (NSArray<NSNumber *> *candidate in weighed) {
+        XCTAssertEqual(candidate.count, width);
+    }
+    for (NSNumber *tempo in ranked) {
+        NSUInteger near = [weighed indexOfObjectPassingTest:^BOOL(NSArray<NSNumber *> *c, NSUInteger i, BOOL *stop) {
+            return std::fabs(c[0].floatValue / tempo.floatValue - 1.0f) < 0.04f;
+        }];
+        XCTAssertNotEqual(near, NSNotFound, @"%@", tempo);
+    }
+}
+
 - (void)testTooShortAudioReportsNoTempo {
     std::vector<float> audio = VibeTestClickTrack(128.0, 4.0);
     XCTAssertEqual(VibeTestAnalyze(audio, {4096}), 0.0f);
