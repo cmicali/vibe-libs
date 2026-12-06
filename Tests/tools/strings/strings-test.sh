@@ -149,6 +149,18 @@ set_json Localizable.xcstrings '.strings["songs.count"].localizations.de.variati
 expect "a translated plural that drops its number fails" 1 "songs.count: de" extract --check
 
 fresh
+add_macro '#define STR_SONGS NSLS(@"songs.count", @"%ld songs", @"A count of songs. [one: %ld song]")'
+extract >/dev/null
+sed -i '' '/STR_SONGS/d' "$COPY/Sources/FixtureStrings.h"
+expect "a deleted plural key stays as stale" 0 "4 keys in Localizable.xcstrings" extract
+expect "it keeps its forms and loses its value" 0 '"stale null %ld songs"' \
+    jq '.strings["songs.count"] | "\(.extractionState) \(.localizations.en.stringUnit.value) \(.localizations.en.variations.plural.other.stringUnit.value)"' \
+    "$COPY/Localizable.xcstrings"
+expect "a stale plural key passes the check" 0 "string catalogs are in sync" extract --check
+set_json Localizable.xcstrings '.strings["songs.count"].localizations.en.variations.plural.one.stringUnit.value = "%d song"'
+expect "a stale plural's forms are still checked" 1 "songs.count: en" extract --check
+
+fresh
 set_json Localizable.xcstrings '.strings["greeting.bye"].localizations.en.variations = {plural: {one: {stringUnit: {state: "translated", value: "Goodbye"}}, other: {stringUnit: {state: "translated", value: "Goodbye"}}}}'
 expect "a plural key with no declared singular fails the check" 1 "  greeting.bye" extract --check
 expect "and fails extraction" 1 "error: plural keys whose comment declares no singular" extract
