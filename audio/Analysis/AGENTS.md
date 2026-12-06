@@ -16,10 +16,12 @@ Tempo and musical key from mono PCM. It depends on `audio/AudioTypes` alone, for
 
 While streaming it builds a power-spectrum spectral-flux onset envelope over 1024-sample frames at a 256 hop. At the end it runs autocorrelation and a harmonic comb over 60–200 BPM. A time-domain phase comb rescores the top candidates over a window of at most 40 seconds, to resolve 2:1 and 3:2 metrical errors. An interpolated fine pass then polishes the winner's period. Below `kMinConfidence` it returns 0. Noise, speech, and rubato land there.
 
-Two constants settle octave errors. Both were swept on GiantSteps:
+Two constants settle octave errors. Both were swept on GiantSteps and GTZAN together:
 
-- **`kGridNormExponent`** (0.5) is the half-against-double test. The grid sum is normalized as `sum / count^exponent`. For nested grids with twice as many beats, the faster grid wins before the prior when the in-between beats average more than `2^exponent - 1` of the strong ones. That is 41% at 0.5.
-- **`kTempoPriorCenterBPM`** (140, spread 80) weights every phase-comb score. For equal comb scores, T beats its half when T < 4/3 of the center. The crossover sits at about 187 BPM. It is load-bearing. A center of 120 costs 9 points of Accuracy1, a spread of 160 costs 6, and no prior costs 11. The cost is that a hip-hop or downtempo track can read 174 instead of 87.
+- **`kGridNormExponent`** (0.6) is the half-against-double test. The grid sum is normalized as `sum / count^exponent`. For nested grids with twice as many beats, the faster grid wins before the prior when the in-between beats average more than `2^exponent - 1` of the strong ones. That is 52% at 0.6. Raising it from 0.5 cut GTZAN's hip-hop doubles from 37 in 100 to 24. It cost one GiantSteps track.
+- **`kTempoPriorCenterBPM`** (140, spread 80) weights every phase-comb score. For equal comb scores, T beats its half when T < 4/3 of the center. The crossover sits at about 187 BPM. It is load-bearing. A center of 120 costs 9 points of GiantSteps Accuracy1, a spread of 160 costs 6, and no prior costs 11. The cost is that a hip-hop or downtempo track can read 174 instead of 87. It is still the main source of doubles below 100 BPM.
+
+**The picker, not the candidates, loses the accuracy.** The true tempo is among the phase comb's candidates for 96.6% of GiantSteps and 85.6% of GTZAN. For GTZAN's hip-hop it is there 95% of the time. So more candidates will not help. A better choice among them will.
 
 The summation order and the double accumulators are **accuracy-bearing**. Changing them changes results.
 
@@ -64,11 +66,13 @@ Four measured rules hold the current floor:
 
 ## Measuring
 
-**A change meant to be exact must leave every answer identical.** Vibe's `vibe-perf` skill proves it: `VibeBenchComponents --analyze` prints each file's tempo and key through Vibe's real decode, at two commits, over the GiantSteps sets. A change meant to move the answers is scored on GiantSteps with Vibe's `scripts/analysis/validate-tempo.py` and `validate-key.py`. Neither dataset is vendored anywhere.
+**A change meant to be exact must leave every answer identical.** Vibe's `vibe-perf` skill proves it: `VibeBenchComponents --analyze` prints each file's tempo and key through Vibe's real decode, at two commits, over the GiantSteps sets. A change meant to move the answers is scored with Vibe's `scripts/analysis/validate-tempo.py` and `validate-key.py`. Key is scored on GiantSteps. Tempo is scored on GiantSteps and GTZAN. GiantSteps is electronic dance music alone. GTZAN spans ten genres, so it shows what a choice fitted to dance music costs slower music. No dataset is vendored anywhere.
 
-Tempo scores the MIREX metrics: Accuracy1 within 4%, and Accuracy2, which forgives 1/3, 1/2, 2, and 3x. Key scores the MIREX weighting: 1.0 exact, 0.5 a fifth, 0.3 relative, and 0.2 parallel. The baseline is **tempo Accuracy1 85.1% and Accuracy2 92.6%** over 652 files, and **key 61.3% weighted and 54.7% exact** over 602 files.
+Tempo scores the MIREX metrics: Accuracy1 within 4%, and Accuracy2, which forgives 1/3, 1/2, 2, and 3x. Key scores the MIREX weighting: 1.0 exact, 0.5 a fifth, 0.3 relative, and 0.2 parallel. The tempo baseline is **Accuracy1 85.0% and Accuracy2 92.3%** over 652 GiantSteps files. On GTZAN it is **Accuracy1 60.9% and Accuracy2 81.7%** over 998 files. The key baseline is **61.3% weighted and 54.7% exact** over 602 files.
 
 ## Measured worse: do not retry blind
+
+For tempo: a phase comb weighted across per-band onset envelopes. Five bands were tried, with edges at 150, 500, 2500, and 6000 Hz. In every band, the in-between beats of a true slow tempo carried about as much energy as those of a true fast one. Hats are not what doubles a slow track. Tuned on half of each corpus and scored on the other half, the bands gained about two GTZAN points over retuning the constants alone. That does not pay for a second envelope and its constants.
 
 For key: narrowing the chroma band; restricting to spectral peaks, since the run-at-a-time fold cannot express a per-bin test; log-compressing the chroma at any strength; and the Krumhansl-Kessler, Temperley, and flat-diatonic profile pairs.
 
