@@ -41,6 +41,12 @@ NS_ASSUME_NONNULL_BEGIN
 // Empty where finish answers 0. Call it instead of finish, never as well.
 - (NSArray<NSNumber *> *)finishRanked;
 
+// Every candidate the picker weighed in finish, in the order weighed: its
+// coarse tempo in BPM, then each picker feature, in kPickerWeights' order. An
+// app reports these with a tempo it trusts, so the picker can be refitted
+// without the audio. Empty before finish.
+@property (nonatomic, readonly, copy) NSArray<NSArray<NSNumber *> *> *weighedCandidates;
+
 @end
 
 NS_ASSUME_NONNULL_END

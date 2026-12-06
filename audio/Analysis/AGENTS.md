@@ -18,6 +18,8 @@ While streaming it builds a power-spectrum spectral-flux onset envelope over 102
 
 **`finishRanked` answers every tempo the picker weighed, likeliest first.** An app offers the rest when the first is wrong. Each one gets the fine pass, so an alternative is as precise as the winner. A tempo within 4% of a likelier one is left out, and at most five are kept. The first is what `finish` answers.
 
+**`weighedCandidates` is every candidate the picker weighed, with its features.** An app reports them with a tempo it trusts, such as a BPM tag or the user's pick. The picker can then be refitted on a user's music without its audio. Vibe's beta tempo report is the one reader.
+
 **The comb's peak is its strongest local maximum.** A score still rising at the edge of the range is usually a tempo past it, such as a quickstep above 200 BPM. The tempo's relatives inside the range are then still candidates. Refusing those tracks cost 1.4 points of Accuracy1 across the corpora below.
 
 **The picker is a weighted sum, `kPickerWeights`.** It scores each candidate's grid on its envelope sum and beat count, its tempo, its comb score, and what falls between its beats. Those are the envelope a quarter, a half, and three quarters of a beat on, and the strongest offbeat and where it falls. It also scores how the beats vary and correlate at 1, 2, and 4 beats, and the onsets per second. Four of these features are also weighted by tempo. The offbeat terms tell a slow tempo's strong in-between beats from a fast tempo's own beats. The beat correlations tell a bar's pattern from a half-bar's.

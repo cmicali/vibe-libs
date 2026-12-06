@@ -243,6 +243,7 @@ static const double kRankedTempoSpacing = 0.04;
 @end
 
 @implementation AudioBPMAnalyzer {
+    NSMutableArray<NSArray<NSNumber *> *> *_weighedCandidates;
     double _sampleRate;  // the analyzed rate, after any decimation
     FFTSetup _fftSetup;
 
@@ -395,7 +396,12 @@ static const double kRankedTempoSpacing = 0.04;
     return [self finishRanked].firstObject.floatValue;
 }
 
+- (NSArray<NSArray<NSNumber *> *> *)weighedCandidates {
+    return [_weighedCandidates copy] ?: @[];
+}
+
 - (NSArray<NSNumber *> *)finishRanked {
+    _weighedCandidates = [NSMutableArray array];
     const double fps = _sampleRate / (double)kHopSize; // envelope samples/sec
     const size_t n = _onsetEnvelope.size();
     if (_sampleRate <= 0 || n < (size_t)(kMinAnalysisSeconds * fps)) {
@@ -703,9 +709,12 @@ static const double kRankedTempoSpacing = 0.04;
                            score[cLag] / score[comb.bestLag], 60.0 * fps / bestLagF, onsetsPerSecond,
                            features);
         double picked = 0;
+        NSMutableArray<NSNumber *> *weighed = [NSMutableArray arrayWithObject:@(60.0 * fps / bestLagF)];
         for (size_t i = 0; i < kPickerFeatureCount; i++) {
             picked += kPickerWeights[i] * features[i];
+            [weighed addObject:@(features[i])];
         }
+        [_weighedCandidates addObject:weighed];
         scored.push_back({picked, bestLagF});
     }
     // Stable, so a tie goes to the earlier candidate, the stronger comb peak.
