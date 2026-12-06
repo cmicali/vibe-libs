@@ -35,6 +35,12 @@ NS_ASSUME_NONNULL_BEGIN
 // sample has been fed in.
 - (float)finish;
 
+// The tempos the analyzer weighed, in BPM, likeliest first, so an app can
+// offer the others when the first is wrong. The first is what finish answers.
+// Each is at least 4% from every likelier one, and there are at most five.
+// Empty where finish answers 0. Call it instead of finish, never as well.
+- (NSArray<NSNumber *> *)finishRanked;
+
 @end
 
 NS_ASSUME_NONNULL_END
