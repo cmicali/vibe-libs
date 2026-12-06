@@ -107,6 +107,30 @@ static float VibeTestAnalyze(const std::vector<float> &audio, const std::vector<
     XCTAssertEqualWithAccuracy(VibeTestAnalyze(audio, {65536}), 110.0f, 1.0f);
 }
 
+// The first is the tempo, and the octave above or below it is among the
+// rest, each as precise as the first.
+- (void)testRankedTemposLeadWithTheTempoAndOfferItsRelatives {
+    std::vector<float> audio = VibeTestClickTrack(88.0, 30.0, kTestSampleRate, 0.3);
+    AudioBPMAnalyzer *analyzer = [[AudioBPMAnalyzer alloc] initWithSampleRate:kTestSampleRate];
+    [analyzer appendMonoSamples:audio.data() frameCount:audio.size()];
+    NSArray<NSNumber *> *ranked = [analyzer finishRanked];
+
+    XCTAssertGreaterThan(ranked.count, 1u);
+    XCTAssertLessThanOrEqual(ranked.count, 5u);
+    XCTAssertEqualWithAccuracy(ranked[0].floatValue, 88.0f, 0.1f);
+    XCTAssertEqual(ranked[0].floatValue, VibeTestAnalyze(audio, {65536}));
+    BOOL offersDouble = NO;
+    for (NSNumber *tempo in ranked) {
+        offersDouble = offersDouble || std::fabs(tempo.floatValue - 176.0f) < 0.2f;
+        for (NSNumber *other in ranked) {
+            if (other != tempo) {
+                XCTAssertGreaterThan(std::fabs(other.floatValue / tempo.floatValue - 1.0f), 0.039f);
+            }
+        }
+    }
+    XCTAssertTrue(offersDouble, @"%@", ranked);
+}
+
 - (void)testTooShortAudioReportsNoTempo {
     std::vector<float> audio = VibeTestClickTrack(128.0, 4.0);
     XCTAssertEqual(VibeTestAnalyze(audio, {4096}), 0.0f);
@@ -117,6 +141,13 @@ static float VibeTestAnalyze(const std::vector<float> &audio, const std::vector<
     float silence[512] = {0};
     [analyzer appendMonoSamples:silence frameCount:0];
     XCTAssertEqual([analyzer finish], 0.0f);
+}
+
+- (void)testNoTempoRanksNothing {
+    std::vector<float> audio = VibeTestClickTrack(128.0, 4.0);
+    AudioBPMAnalyzer *analyzer = [[AudioBPMAnalyzer alloc] initWithSampleRate:kTestSampleRate];
+    [analyzer appendMonoSamples:audio.data() frameCount:audio.size()];
+    XCTAssertEqual([analyzer finishRanked].count, 0u);
 }
 
 @end

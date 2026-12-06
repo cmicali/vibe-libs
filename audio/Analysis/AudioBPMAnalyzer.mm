@@ -210,6 +210,16 @@ struct VibeBPMComb {
 
 // The passes, declared so finish: can read top-down. Every one of them is
 // pure: state in, numbers out, no ivar written.
+// A candidate's period after the phase comb, and the picker's score for it.
+struct VibeScoredLag {
+    double score;
+    double lag;
+};
+
+// How many tempos finishRanked answers, and how far apart they must be.
+static const size_t kMaxRankedTempos = 5;
+static const double kRankedTempoSpacing = 0.04;
+
 @interface AudioBPMAnalyzer ()
 - (std::vector<float>)detrendedEnvelopeWithFPS:(double)fps;
 - (BOOL)buildCombScore:(VibeBPMComb *)comb
@@ -220,12 +230,12 @@ struct VibeBPMComb {
                          length:(size_t)winLen
                            wide:(std::vector<double> &)envWide
                           exact:(std::vector<double> &)envExact;
-- (double)bestLagByPhaseCombForCandidates:(const std::vector<int> &)candidates
-                                     comb:(const VibeBPMComb &)comb
-                                  envWide:(const std::vector<double> &)envWide
-                                 envExact:(const std::vector<double> &)envExact
-                                winLength:(size_t)winLen
-                                      fps:(double)fps;
+- (std::vector<VibeScoredLag>)scoredLagsByPhaseCombForCandidates:(const std::vector<int> &)candidates
+                                                            comb:(const VibeBPMComb &)comb
+                                                         envWide:(const std::vector<double> &)envWide
+                                                        envExact:(const std::vector<double> &)envExact
+                                                       winLength:(size_t)winLen
+                                                             fps:(double)fps;
 - (double)refinedLag:(double)lag
    withExactEnvelope:(const std::vector<double> &)envExact
            winLength:(size_t)winLen;
@@ -381,17 +391,21 @@ struct VibeBPMComb {
 // Every early return is a refusal to guess. No tempo at all beats a wrong one,
 // because an app may act on the tempo, as with skips by the bar.
 - (float)finish {
+    return [self finishRanked].firstObject.floatValue;
+}
+
+- (NSArray<NSNumber *> *)finishRanked {
     const double fps = _sampleRate / (double)kHopSize; // envelope samples/sec
     const size_t n = _onsetEnvelope.size();
     if (_sampleRate <= 0 || n < (size_t)(kMinAnalysisSeconds * fps)) {
-        return 0;
+        return @[];
     }
 
     std::vector<float> detrended = [self detrendedEnvelopeWithFPS:fps];
 
     VibeBPMComb comb;
     if (![self buildCombScore:&comb fromDetrended:detrended fps:fps]) {
-        return 0;
+        return @[];
     }
 
     std::vector<int> candidates = [self candidateLagsFromComb:comb];
@@ -404,17 +418,33 @@ struct VibeBPMComb {
     std::vector<double> envWide, envExact;
     [self buildPhaseEnvelopesFrom:env length:winLen wide:envWide exact:envExact];
 
-    double lag = [self bestLagByPhaseCombForCandidates:candidates
-                                                  comb:comb
-                                               envWide:envWide
-                                              envExact:envExact
-                                             winLength:winLen
-                                                   fps:fps];
-    if (lag <= 0) {
-        return 0;
+    std::vector<VibeScoredLag> scored = [self scoredLagsByPhaseCombForCandidates:candidates
+                                                                            comb:comb
+                                                                         envWide:envWide
+                                                                        envExact:envExact
+                                                                       winLength:winLen
+                                                                             fps:fps];
+    // Each tempo is refined on its own, so an alternative an app offers is
+    // as precise as the winner. A lag within the spacing of a likelier one
+    // is the same tempo found twice.
+    NSMutableArray<NSNumber *> *ranked = [NSMutableArray array];
+    std::vector<double> kept;
+    for (const VibeScoredLag &candidate : scored) {
+        bool repeated = false;
+        for (double lag : kept) {
+            repeated = repeated || std::fabs(candidate.lag - lag) <= kRankedTempoSpacing * lag;
+        }
+        if (repeated) {
+            continue;
+        }
+        kept.push_back(candidate.lag);
+        double lag = [self refinedLag:candidate.lag withExactEnvelope:envExact winLength:winLen];
+        [ranked addObject:@((float)(60.0 * fps / lag))];
+        if (kept.size() == kMaxRankedTempos) {
+            break;
+        }
     }
-    lag = [self refinedLag:lag withExactEnvelope:envExact winLength:winLen];
-    return (float)(60.0 * fps / lag);
+    return ranked;
 }
 
 #pragma mark - Pass 1: flatten to onset spikes
@@ -592,14 +622,14 @@ struct VibeBPMComb {
     }
 }
 
-// The winner among the candidates: the best-aligned grid of each, scored by
-// the picker. 0 when none of them scores.
-- (double)bestLagByPhaseCombForCandidates:(const std::vector<int> &)candidates
-                                     comb:(const VibeBPMComb &)comb
-                                  envWide:(const std::vector<double> &)envWide
-                                 envExact:(const std::vector<double> &)envExact
-                                winLength:(size_t)winLen
-                                      fps:(double)fps {
+// The best-aligned grid of each candidate, scored by the picker, highest
+// first. Empty when none of them scores.
+- (std::vector<VibeScoredLag>)scoredLagsByPhaseCombForCandidates:(const std::vector<int> &)candidates
+                                                            comb:(const VibeBPMComb &)comb
+                                                         envWide:(const std::vector<double> &)envWide
+                                                        envExact:(const std::vector<double> &)envExact
+                                                       winLength:(size_t)winLen
+                                                             fps:(double)fps {
     // The time-domain phase comb. For each candidate, find the grid that lands
     // on the most onset energy. Unlike autocorrelation, this sees which grid
     // actually lands on the strong onsets: a 3:2 error alternates beats and
@@ -627,8 +657,7 @@ struct VibeBPMComb {
     }
     const double onsetsPerSecond = (double)peaks / ((double)winLen / fps);
 
-    double bestFinal = -INFINITY;
-    double bestCandidateLag = 0;
+    std::vector<VibeScoredLag> scored;
     for (int cLag : candidates) {
         // Parabolic refinement on the comb score seeds the fractional period.
         float y0 = score[cLag - 1], y1 = score[cLag], y2 = score[cLag + 1];
@@ -676,12 +705,12 @@ struct VibeBPMComb {
         for (size_t i = 0; i < kPickerFeatureCount; i++) {
             picked += kPickerWeights[i] * features[i];
         }
-        if (picked > bestFinal) {
-            bestFinal = picked;
-            bestCandidateLag = bestLagF;
-        }
+        scored.push_back({picked, bestLagF});
     }
-    return bestCandidateLag;
+    // Stable, so a tie goes to the earlier candidate, the stronger comb peak.
+    std::stable_sort(scored.begin(), scored.end(),
+                     [](const VibeScoredLag &a, const VibeScoredLag &b) { return a.score > b.score; });
+    return scored;
 }
 
 #pragma mark - Pass 5: refine the period
