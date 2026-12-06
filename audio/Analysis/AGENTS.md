@@ -14,14 +14,17 @@ Tempo and musical key from mono PCM. It depends on `audio/AudioTypes` alone, for
 
 ## Tempo
 
-While streaming it builds a power-spectrum spectral-flux onset envelope over 1024-sample frames at a 256 hop. At the end it runs autocorrelation and a harmonic comb over 60–200 BPM. A time-domain phase comb rescores the top candidates over a window of at most 40 seconds, to resolve 2:1 and 3:2 metrical errors. An interpolated fine pass then polishes the winner's period. Below `kMinConfidence` it returns 0. Noise, speech, and rubato land there.
+While streaming it builds a power-spectrum spectral-flux onset envelope over 1024-sample frames at a 256 hop. At the end it runs autocorrelation and a harmonic comb over 60–200 BPM. A time-domain phase comb finds the best-aligned grid of each top candidate and its metrical relatives, over a window of at most 40 seconds. A learned picker chooses among those grids. An interpolated fine pass then polishes the winner's period. Below `kMinConfidence` it returns 0. Noise, speech, and rubato land there.
 
-Two constants settle octave errors. Both were swept on GiantSteps and GTZAN together:
+**The comb's peak is its strongest local maximum.** A score still rising at the edge of the range is usually a tempo past it, such as a quickstep above 200 BPM. The tempo's relatives inside the range are then still candidates. Refusing those tracks cost 1.4 points of Accuracy1 across the corpora below.
 
-- **`kGridNormExponent`** (0.6) is the half-against-double test. The grid sum is normalized as `sum / count^exponent`. For nested grids with twice as many beats, the faster grid wins before the prior when the in-between beats average more than `2^exponent - 1` of the strong ones. That is 52% at 0.6. Raising it from 0.5 cut GTZAN's hip-hop doubles from 37 in 100 to 24. It cost one GiantSteps track.
-- **`kTempoPriorCenterBPM`** (140, spread 80) weights every phase-comb score. For equal comb scores, T beats its half when T < 4/3 of the center. The crossover sits at about 187 BPM. It is load-bearing. A center of 120 costs 9 points of GiantSteps Accuracy1, a spread of 160 costs 6, and no prior costs 11. The cost is that a hip-hop or downtempo track can read 174 instead of 87. It is still the main source of doubles below 100 BPM.
+**The picker is a weighted sum, `kPickerWeights`.** It scores each candidate's grid on its envelope sum and beat count, its tempo, its comb score, and what falls between its beats. Those are the envelope a quarter, a half, and three quarters of a beat on, and the strongest offbeat and where it falls. It also scores how the beats vary and correlate at 1, 2, and 4 beats, and the onsets per second. Four of these features are also weighted by tempo. The offbeat terms tell a slow tempo's strong in-between beats from a fast tempo's own beats. The beat correlations tell a bar's pattern from a half-bar's.
 
-**The picker, not the candidates, loses the accuracy.** The true tempo is among the phase comb's candidates for 96.6% of GiantSteps and 85.6% of GTZAN. For GTZAN's hip-hop it is there 95% of the time. So more candidates will not help. A better choice among them will.
+The weights were fitted as a softmax over each track's candidates, on all seven corpora under Measuring. A candidate within 4% of the annotation is a right answer. Each feature is centered within its track and scaled by its spread across candidates. The fit is L2-regularized at 0.01. Each corpus counts by its size. Weighting them equally cost GiantSteps 7 points held out. A term that is the same for every candidate of a track drops out, so the table keeps only the raw weights. Vibe's `scripts/analysis/fit-tempo-picker.py` refits them, and its `docs/future/tempo-accuracy.md` says where the corpora come from.
+
+**Held out, the picker beat the old pick on five corpora of seven.** Each corpus was scored by a picker trained on the other six. GiantSteps lost one track, and Candombe lost 2 of 35. It replaced a Gaussian tempo prior and a grid normalization exponent, which were tuned on GiantSteps and read most music below 100 BPM at double.
+
+**The candidates bound the accuracy.** The true tempo is among them for 96.6% of GiantSteps, 85.6% of GTZAN, and 78.1% of Ballroom. Most of Ballroom's misses are quicksteps above 200 BPM and waltzes in 3/4.
 
 The summation order and the double accumulators are **accuracy-bearing**. Changing them changes results.
 
@@ -66,13 +69,27 @@ Four measured rules hold the current floor:
 
 ## Measuring
 
-**A change meant to be exact must leave every answer identical.** Vibe's `vibe-perf` skill proves it: `VibeBenchComponents --analyze` prints each file's tempo and key through Vibe's real decode, at two commits, over the GiantSteps sets. A change meant to move the answers is scored with Vibe's `scripts/analysis/validate-tempo.py` and `validate-key.py`. Key is scored on GiantSteps. Tempo is scored on GiantSteps and GTZAN. GiantSteps is electronic dance music alone. GTZAN spans ten genres, so it shows what a choice fitted to dance music costs slower music. No dataset is vendored anywhere.
+**A change meant to be exact must leave every answer identical.** Vibe's `vibe-perf` skill proves it: `VibeBenchComponents --analyze` prints each file's tempo and key through Vibe's real decode, at two commits, over the GiantSteps sets. A change meant to move the answers is scored with Vibe's `scripts/analysis/validate-tempo.py` and `validate-key.py`. Key is scored on GiantSteps. Tempo is scored on seven corpora: GiantSteps, GTZAN, Ballroom, the Groove MIDI Dataset, BRID, GuitarSet, and Candombe. GiantSteps is electronic dance music alone. GTZAN spans ten genres. Ballroom is dance styles, Groove is drums, BRID and Candombe are Brazilian and Uruguayan percussion, and GuitarSet is solo guitar. No dataset is vendored anywhere.
 
-Tempo scores the MIREX metrics: Accuracy1 within 4%, and Accuracy2, which forgives 1/3, 1/2, 2, and 3x. Key scores the MIREX weighting: 1.0 exact, 0.5 a fifth, 0.3 relative, and 0.2 parallel. The tempo baseline is **Accuracy1 85.0% and Accuracy2 92.3%** over 652 GiantSteps files. On GTZAN it is **Accuracy1 60.9% and Accuracy2 81.7%** over 998 files. The key baseline is **61.3% weighted and 54.7% exact** over 602 files.
+Tempo scores the MIREX metrics: Accuracy1 within 4%, and Accuracy2, which forgives 1/3, 1/2, 2, and 3x. Key scores the MIREX weighting: 1.0 exact, 0.5 a fifth, 0.3 relative, and 0.2 parallel. The tempo baseline is in this table. Accuracy1 is first and Accuracy2 second.
+
+| Corpus | Files | Accuracy1 | Accuracy2 |
+| --- | --- | --- | --- |
+| GiantSteps | 652 | 87.0% | 94.8% |
+| GTZAN | 998 | 68.9% | 88.1% |
+| Groove | 375 | 78.9% | 91.7% |
+| Ballroom | 698 | 63.2% | 81.7% |
+| BRID | 93 | 94.6% | 98.9% |
+| GuitarSet | 360 | 69.2% | 81.1% |
+| Candombe | 35 | 91.4% | 94.3% |
+
+These are scored on the corpora the picker was fitted on. Held out, the same fit scored 84.8% on GiantSteps, 68.1% on GTZAN, 77.1% on Groove, 63.0% on Ballroom, 93.5% on BRID, 66.9% on GuitarSet, and 91.4% on Candombe. The key baseline is **61.3% weighted and 54.7% exact** over 602 files.
 
 ## Measured worse: do not retry blind
 
-For tempo: a phase comb weighted across per-band onset envelopes. Five bands were tried, with edges at 150, 500, 2500, and 6000 Hz. In every band, the in-between beats of a true slow tempo carried about as much energy as those of a true fast one. Hats are not what doubles a slow track. Tuned on half of each corpus and scored on the other half, the bands gained about two GTZAN points over retuning the constants alone. That does not pay for a second envelope and its constants.
+For tempo: a phase comb weighted across per-band onset envelopes. Five bands were tried, with edges at 150, 500, 2500, and 6000 Hz. In every band, the in-between beats of a true slow tempo carried about as much energy as those of a true fast one. Hats are not what doubles a slow track. Tuned on half of each corpus and scored on the other half, the bands gained about two GTZAN points over retuning the constants alone. That does not pay for a second envelope and its constants. Given to the learned picker as ten more features, the bands gained nothing held out.
+
+For the picker: lowering `kMinConfidence` to 1.15 or to nothing gained 0.1 points. Weighting each corpus equally in the fit cost GiantSteps 7 points held out. Every feature times tempo gained less than the four kept. A picker with one hidden layer of 8 units scored 4 points worse held out, averaged over the corpora. A kick test gained too little. It took the power below 110 Hz per hop, and gave the picker the share of each grid's beats and half-beats where that power rises 7 dB and dips again. Held out, it gained 12 tracks of 3,212, most of them on Groove, and lost 3 on GTZAN. That does not pay for a second envelope and three thresholds.
 
 For key: narrowing the chroma band; restricting to spectral peaks, since the run-at-a-time fold cannot express a per-bin test; log-compressing the chroma at any strength; and the Krumhansl-Kessler, Temperley, and flat-diatonic profile pairs.
 

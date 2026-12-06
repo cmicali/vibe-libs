@@ -39,19 +39,18 @@ static const double kMinAnalysisSeconds = 8.0;
 // this factor, or the track is reported as having no detectable tempo.
 static const float kMinConfidence = 1.3f;
 
-// A Gaussian tempo prior weights every phase-comb candidate. For equal comb
-// scores, T beats its half when T < 4/3 of the center. The crossover here is
-// 187 BPM. The spread sets how strongly the prior can override the comb.
-// Both constants were swept against GiantSteps and GTZAN; see this piece's
-// AGENTS.md.
-static const double kTempoPriorCenterBPM = 140.0;
-static const double kTempoPriorSpreadBPM = 80.0;
-
-// Phase-comb score = sum / count^exponent. For nested grids with twice as
-// many beats, the faster grid wins before the prior when the in-between
-// beats average more than 2^exponent - 1 of the strong ones: 52% at 0.6,
-// 41% at 0.5. A lower exponent therefore favors the faster reading.
-static const double kGridNormExponent = 0.6;
+// The picker's weights, one per feature of VibePickerFeatures, in its order.
+// Each phase-comb candidate scores the weighted sum of its grid's features,
+// and the highest score wins. The weights were fitted on seven public corpora
+// together, as a softmax over each track's candidates. A feature that is the
+// same for every candidate of a track cannot change the pick, so none is
+// kept. This piece's AGENTS.md says how they were fitted and scored.
+static const size_t kPickerFeatureCount = 19;
+static const double kPickerWeights[kPickerFeatureCount] = {
+    3.291660, -0.823467, -0.650860, -2.836175, 1.525842, 2.129916, -0.627290,
+    1.134291, -0.501785, -0.897371, -1.073613, 0.427827, 0.772055, 3.510152,
+    0.444519, -0.571696, 1.370557, 0.744515, -0.352281,
+};
 
 // The phase comb's inner sweep: the best-aligned grid of period L, scored over
 // `winLen` envelope samples. Both passes in finish share one reformulation. A
@@ -65,9 +64,10 @@ static const double kGridNormExponent = 0.6;
 // Later phases run off the end of the window first, so each beat's slice is a
 // prefix of the phase range.
 //
-// `acc` is caller-owned scratch reused across sweeps.
+// `acc` is caller-owned scratch reused across sweeps. `bestPhase` receives the
+// winning phase.
 static double VibeCombPhaseBest(const double *env, size_t winLen, double L,
-                                std::vector<double> &acc) {
+                                std::vector<double> &acc, size_t *bestPhase) {
     const size_t phases = (size_t)L;
     acc.assign(phases, 0.0);
     for (size_t k = 0;; k++) {
@@ -80,7 +80,9 @@ static double VibeCombPhaseBest(const double *env, size_t winLen, double L,
         vDSP_vaddD(acc.data(), 1, env + offset, 1, acc.data(), 1, (vDSP_Length)len);
     }
     double best = 0;
-    vDSP_maxvD(acc.data(), 1, &best, phases);
+    vDSP_Length index = 0;
+    vDSP_maxviD(acc.data(), 1, &best, &index, phases);
+    *bestPhase = (size_t)index;
     return best;
 }
 
@@ -109,6 +111,93 @@ static double VibeCombPhaseBestInterpolated(const double *env, size_t winLen, do
     return best;
 }
 
+// The envelope at a grid position, rounded as the phase sweep rounds it. Like
+// the sweep, it never reads the window's last sample.
+static double VibeEnvelopeAt(const double *env, size_t winLen, double pos) {
+    const long i = lround(pos);
+    return (i >= 0 && (size_t)i < winLen - 1) ? env[i] : 0.0;
+}
+
+// The mean envelope a fixed offset after each beat of the grid with period L
+// and phase p.
+static double VibeGridMeanAt(const double *env, size_t winLen, double L, double p, double offset) {
+    double sum = 0;
+    long count = 0;
+    for (long k = 0; p + k * L + offset < (double)winLen - 1; k++) {
+        sum += VibeEnvelopeAt(env, winLen, p + k * L + offset);
+        count++;
+    }
+    return count ? sum / count : 0;
+}
+
+// What the picker weighs for one phase-comb candidate: what its best-aligned
+// grid of period L and phase p sees. `tempo` is log2(BPM / 120). The offbeat
+// terms tell a slow tempo's strong in-between beats from a fast tempo's own
+// beats. The beat correlations tell a bar's pattern from a half-bar's.
+static void VibePickerFeatures(const double *env, size_t winLen, double L, double p,
+                               double sum, size_t gridCount, double combRatio, double bpm,
+                               double onsetsPerSecond, double *f) {
+    const double eps = 1e-12;
+    std::vector<double> beats;
+    for (long k = 0; p + k * L < (double)winLen - 1; k++) {
+        beats.push_back(VibeEnvelopeAt(env, winLen, p + k * L));
+    }
+    double on = 0;
+    for (double b : beats) {
+        on += b;
+    }
+    on = beats.empty() ? 0 : on / beats.size();
+    double var = 0;
+    for (double b : beats) {
+        var += (b - on) * (b - on);
+    }
+    var = beats.empty() ? 0 : var / beats.size();
+    auto correlation = [&](size_t lag) {
+        double s = 0;
+        size_t n = 0;
+        for (size_t k = 0; k + lag < beats.size(); k++, n++) {
+            s += beats[k] * beats[k + lag];
+        }
+        return n ? s / n : 0;
+    };
+    const double ac0 = correlation(0) + eps;
+    double swingBest = -1, swingOffset = L / 2;
+    for (double d = L / 2; d <= 0.75 * L; d += 1.0) {
+        const double s = VibeGridMeanAt(env, winLen, L, p, d);
+        if (s > swingBest) {
+            swingBest = s;
+            swingOffset = d;
+        }
+    }
+
+    const double tempo = std::log2(bpm / 120.0);
+    const double offbeat = VibeGridMeanAt(env, winLen, L, p, L / 2) / (on + eps);
+    const double spread = std::sqrt(var) / (on + eps);
+    const double ac2 = correlation(2) / ac0, ac4 = correlation(4) / ac0;
+    const double features[kPickerFeatureCount] = {
+        std::log(sum + 1e-9),                  // the grid's envelope sum
+        std::log((double)gridCount),           // its beat count
+        tempo,
+        tempo * tempo,
+        std::log(std::max(combRatio, 1e-3)),   // the harmonic comb score, over the best's
+        offbeat,                               // half a beat on, over the beats
+        VibeGridMeanAt(env, winLen, L, p, L / 4) / (on + eps),
+        VibeGridMeanAt(env, winLen, L, p, 3 * L / 4) / (on + eps),
+        swingOffset / L - 0.5,                 // where the strongest offbeat falls
+        swingBest / (on + eps),                // and its strength
+        spread,                                // the beats' coefficient of variation
+        correlation(1) / ac0,                  // beat-to-beat correlation at 1, 2, and 4
+        ac2,
+        ac4,
+        std::log(onsetsPerSecond + 0.1) * tempo,
+        offbeat * tempo,
+        ac4 * tempo,
+        ac2 * tempo,
+        spread * tempo,
+    };
+    std::copy(features, features + kPickerFeatureCount, f);
+}
+
 // What pass 2 hands to passes 3 and 4: the harmonic comb score over the lag
 // range, the range itself, and the strongest lag in it.
 struct VibeBPMComb {
@@ -133,6 +222,7 @@ struct VibeBPMComb {
 - (double)bestLagByPhaseCombForCandidates:(const std::vector<int> &)candidates
                                      comb:(const VibeBPMComb &)comb
                                   envWide:(const std::vector<double> &)envWide
+                                 envExact:(const std::vector<double> &)envExact
                                 winLength:(size_t)winLen
                                       fps:(double)fps;
 - (double)refinedLag:(double)lag
@@ -316,6 +406,7 @@ struct VibeBPMComb {
     double lag = [self bestLagByPhaseCombForCandidates:candidates
                                                   comb:comb
                                                envWide:envWide
+                                              envExact:envExact
                                              winLength:winLen
                                                    fps:fps];
     if (lag <= 0) {
@@ -388,19 +479,25 @@ struct VibeBPMComb {
     // time-domain phase comb below settles those.
     std::vector<float> score(maxLag + 1, 0.0f);
     double totalScore = 0;
-    int bestLag = 0;
     for (int lag = minLag; lag <= maxLag; lag++) {
         // maxCombLag is kCombHarmonics, 3, times maxLag, so 2*lag and 3*lag
         // always fit in ac[].
         float s = ac[lag] + 0.5f * ac[2 * lag] + 0.33f * ac[3 * lag];
         score[lag] = s;
         totalScore += s;
-        if (bestLag == 0 || s > score[bestLag]) {
+    }
+    // The strongest local maximum. A score still rising at the range's edge is
+    // not a maximum. It is usually a tempo past the range, whose relatives
+    // inside it the candidates still list.
+    int bestLag = 0;
+    for (int lag = minLag + 1; lag < maxLag; lag++) {
+        if (score[lag] >= score[lag - 1] && score[lag] >= score[lag + 1] &&
+            (bestLag == 0 || score[lag] > score[bestLag])) {
             bestLag = lag;
         }
     }
-    if (bestLag <= minLag || bestLag >= maxLag) {
-        return NO; // peak pinned to the range edge — not a real maximum
+    if (bestLag == 0) {
+        return NO;
     }
 
     // Confidence. A real tempo shows up as a prominent peak, whereas a flat
@@ -494,25 +591,42 @@ struct VibeBPMComb {
     }
 }
 
-// The winner among the candidates: for each, the sum of the envelope at the
-// beat positions of its best-aligned grid. 0 when none of them scores.
+// The winner among the candidates: the best-aligned grid of each, scored by
+// the picker. 0 when none of them scores.
 - (double)bestLagByPhaseCombForCandidates:(const std::vector<int> &)candidates
                                      comb:(const VibeBPMComb &)comb
                                   envWide:(const std::vector<double> &)envWide
+                                 envExact:(const std::vector<double> &)envExact
                                 winLength:(size_t)winLen
                                       fps:(double)fps {
-    // The time-domain phase comb. For each candidate, sum the envelope at the
-    // beat positions of its best-aligned grid, normalized by the square root
-    // of the grid size — matched-filter normalization. Unlike autocorrelation,
-    // this sees which grid actually lands on the strong onsets: a 3:2 error
-    // alternates beats and offbeats, giving a weak sum, and a half-tempo grid
-    // covers only half the onset energy, which the square-root normalization
-    // votes down.
+    // The time-domain phase comb. For each candidate, find the grid that lands
+    // on the most onset energy. Unlike autocorrelation, this sees which grid
+    // actually lands on the strong onsets: a 3:2 error alternates beats and
+    // offbeats, giving a weak sum. The picker then weighs each grid's sum
+    // against what falls between its beats, which settles half against double.
     //
     // The bounded window it is scored over, and why, is at the call site.
     std::vector<double> phaseScores;
     const std::vector<float> &score = comb.score;
-    double bestFinal = -1;
+
+    // Onsets per second: the peaks of the exact envelope that stand a
+    // standard deviation above the coarse one's mean.
+    double mean = 0, meanSquare = 0;
+    for (size_t i = 0; i < winLen; i++) {
+        mean += envWide[i];
+        meanSquare += envWide[i] * envWide[i];
+    }
+    mean /= (double)winLen;
+    const double threshold = mean + std::sqrt(std::max(0.0, meanSquare / (double)winLen - mean * mean));
+    size_t peaks = 0;
+    for (size_t i = 1; i + 1 < winLen; i++) {
+        if (envExact[i] > envExact[i - 1] && envExact[i] >= envExact[i + 1] && envExact[i] > threshold) {
+            peaks++;
+        }
+    }
+    const double onsetsPerSecond = (double)peaks / ((double)winLen / fps);
+
+    double bestFinal = -INFINITY;
     double bestCandidateLag = 0;
     for (int cLag : candidates) {
         // Parabolic refinement on the comb score seeds the fractional period.
@@ -532,6 +646,7 @@ struct VibeBPMComb {
         // jitter.
         double bestSum = 0;
         double bestLagF = seedLag;
+        size_t bestPhase = 0;
         // A band of ±1.0 covers both the drift refinement and the rounding
         // error of the synthesized relative seeds, since a half-lag seed can
         // start about 0.75 off.
@@ -539,30 +654,31 @@ struct VibeBPMComb {
             if (L < 2) {
                 continue;
             }
-            double phaseBest = VibeCombPhaseBest(envWide.data(), winLen, L, phaseScores);
+            size_t phase = 0;
+            double phaseBest = VibeCombPhaseBest(envWide.data(), winLen, L, phaseScores, &phase);
             if (phaseBest > bestSum) {
                 bestSum = phaseBest;
                 bestLagF = L;
+                bestPhase = phase;
             }
         }
 
         size_t gridCount = (size_t)((double)winLen / bestLagF);
-        if (gridCount < 4) {
+        if (gridCount < 4 || bestSum <= 0) {
             continue;
         }
-        double timeScore = bestSum / std::pow((double)gridCount, kGridNormExponent);
-
-        // Weight the phase score toward the measured tempo prior.
-        double bpm = 60.0 * fps / bestLagF;
-        double z = (bpm - kTempoPriorCenterBPM) / kTempoPriorSpreadBPM;
-        double weighted = timeScore * std::exp(-0.5 * z * z);
-        if (weighted > bestFinal) {
-            bestFinal = weighted;
+        double features[kPickerFeatureCount];
+        VibePickerFeatures(envWide.data(), winLen, bestLagF, (double)bestPhase, bestSum, gridCount,
+                           score[cLag] / score[comb.bestLag], 60.0 * fps / bestLagF, onsetsPerSecond,
+                           features);
+        double picked = 0;
+        for (size_t i = 0; i < kPickerFeatureCount; i++) {
+            picked += kPickerWeights[i] * features[i];
+        }
+        if (picked > bestFinal) {
+            bestFinal = picked;
             bestCandidateLag = bestLagF;
         }
-    }
-    if (bestFinal <= 0 || bestCandidateLag <= 0) {
-        return 0;
     }
     return bestCandidateLag;
 }

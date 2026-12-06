@@ -15,15 +15,22 @@
 static const double kTestSampleRate = 44100.0;
 
 // A click track: one short decaying burst per beat over a quiet tone, which is
-// enough onset structure for the envelope and the phase comb.
-static std::vector<float> VibeTestClickTrack(double bpm, double seconds, double rate = kTestSampleRate) {
+// enough onset structure for the envelope and the phase comb. `offbeat` adds a
+// click of that relative level halfway between the beats.
+static std::vector<float> VibeTestClickTrack(double bpm, double seconds, double rate = kTestSampleRate,
+                                             double offbeat = 0.0) {
     const size_t total = (size_t)(rate * seconds);
     const double period = 60.0 / bpm * rate;
     const double scale = kTestSampleRate / rate; // the same sound at any rate
     std::vector<float> out(total);
     for (size_t i = 0; i < total; i++) {
         double sinceBeat = std::fmod((double)i, period);
-        double click = std::exp(-sinceBeat * scale / 200.0) * std::sin((double)i * scale * 0.7);
+        double level = 1.0;
+        if (sinceBeat >= period / 2) {
+            sinceBeat -= period / 2;
+            level = offbeat;
+        }
+        double click = level * std::exp(-sinceBeat * scale / 200.0) * std::sin((double)i * scale * 0.7);
         out[i] = (float)(0.9 * click + 0.05 * std::sin((double)i * scale * 0.03));
     }
     return out;
@@ -81,6 +88,23 @@ static float VibeTestAnalyze(const std::vector<float> &audio, const std::vector<
                            rate, chunks.front());
         }
     }
+}
+
+// The case of slow hip-hop: quieter eighth notes between the beats must not
+// double it. Offbeats at half the beats' level, of the same sound, read as an
+// accented pattern at twice the tempo, which is a fair reading of that signal.
+- (void)testSlowBeatWithOffbeatsReadsAtItsTempo {
+    for (double offbeat : {0.0, 0.3}) {
+        std::vector<float> audio = VibeTestClickTrack(88.0, 30.0, kTestSampleRate, offbeat);
+        XCTAssertEqualWithAccuracy(VibeTestAnalyze(audio, {65536}), 88.0f, 1.0f, @"offbeats at %.1f", offbeat);
+    }
+}
+
+// A comb score still rising at the edge of the range is no tempo, but the
+// half of a tempo past the range is.
+- (void)testTempoPastTheRangeReadsAtItsHalf {
+    std::vector<float> audio = VibeTestClickTrack(220.0, 30.0);
+    XCTAssertEqualWithAccuracy(VibeTestAnalyze(audio, {65536}), 110.0f, 1.0f);
 }
 
 - (void)testTooShortAudioReportsNoTempo {
