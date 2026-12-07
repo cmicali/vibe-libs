@@ -508,6 +508,10 @@
 // loudness, then the meter, and dither last before the output.
 - (void)testTheAudioPathNamesTheChainInOrder {
     [self makePlayerWithBitPerfect:NO];
+    VibeMutableListeningSettings *settings = [VibeListeningSettings.neutralSettings mutableCopy];
+    settings.eqEnabled = YES;
+    settings.bands = [VibeListeningSettings graphicBandsWithGains:@[@(-6), @0, @0, @0, @0, @0, @0, @0, @0, @3]];
+    _player.listening = settings;
     _player.dither = YES;
     _player.loudnessCompensation = YES;
     _player.volume = 0.5f;
@@ -518,6 +522,18 @@
     NSDictionary *compensation = nil, *dither = nil;
     for (NSDictionary *stage in _player.audioPathSnapshot) {
         [names addObject:stage[@"stage"]];
+        BOOL isEQ = [stage[@"stage"] isEqual:@"listening"];
+        if (isEQ || [stage[@"stage"] isEqual:@"loudnessCompensation"]) {
+            NSArray<NSNumber *> *curve = stage[@"responseDB"];
+            XCTAssertEqual(curve.count, 65u);
+            double rate = [stage[@"sampleRate"] doubleValue];
+            for (NSUInteger i = 0; i < curve.count; i += 8) {
+                double hz = 20 * pow(fmin(20000, rate / 2) / 20, i / 64.0);
+                double expected = isEQ ? VibeListeningResponseDB(settings.bands, hz, rate)
+                    : VibeLoudnessCompensationResponseDB(hz, [stage[@"attenuationDB"] doubleValue], rate);
+                XCTAssertEqualWithAccuracy(curve[i].doubleValue, expected, 0.0001, @"%@ at %.0f Hz", stage[@"stage"], hz);
+            }
+        }
         if ([stage[@"stage"] isEqual:@"loudnessCompensation"]) compensation = stage;
         if ([stage[@"stage"] isEqual:@"dither"]) dither = stage;
     }

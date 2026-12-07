@@ -358,6 +358,7 @@ struct VibeLoudnessCompensation {
     // The queue's: what it published last.
     _Atomic double attenuationDB;
     _Atomic double bassBoostDB;
+    VibeListeningBiquad publishedBands[kVibeLoudnessCompensationBands];
 
     // The render's own. current plays; previous, while fading, is faded from.
     // NULL plays the input as it is. Each has a bank of filter state: current
@@ -467,6 +468,7 @@ BOOL VibeLoudnessCompensationSetAttenuation(VibeLoudnessCompensation *stage, dou
     }
     atomic_store_explicit(&stage->attenuationDB, program->neutral ? 0 : held, memory_order_relaxed);
     program->bassResponse = response;
+    memcpy(stage->publishedBands, program->bands, sizeof(program->bands));
     double bassBoost = program->neutral ? 0 : 20 * log10(cabs(response));
     atomic_store_explicit(&stage->bassBoostDB, bassBoost, memory_order_relaxed);
     // A program the render never took is still the queue's.
@@ -480,6 +482,16 @@ double VibeLoudnessCompensationAttenuationDB(const VibeLoudnessCompensation *sta
 
 double VibeLoudnessCompensationBassBoostDB(const VibeLoudnessCompensation *stage) {
     return atomic_load_explicit(&stage->bassBoostDB, memory_order_relaxed);
+}
+
+double VibeLoudnessCompensationPublishedResponseDB(const VibeLoudnessCompensation *stage, double frequency) {
+    if (VibeLoudnessCompensationAttenuationDB(stage) == 0) return 0;
+    VibeFitPoint point = VibeFitPointAt(frequency, stage->sampleRate);
+    double power = 1;
+    for (NSUInteger i = 0; i < kVibeLoudnessCompensationBands; i++) {
+        power *= VibeFitPower(stage->publishedBands[i], point);
+    }
+    return 10 * log10(power);
 }
 
 double VibeLoudnessCompensationRenderedBassBoostDB(const VibeLoudnessCompensation *stage) {

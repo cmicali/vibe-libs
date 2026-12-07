@@ -55,7 +55,7 @@ static NSString *VibeSampleFormatName(AVAudioFormat *format) {
 
 - (NSArray<NSDictionary<NSString *, id> *> *)audioPathOnQueue {
     NSArray *outputUnitPath = [self outputUnitAudioPathOnQueue];
-    NSDictionary *renderFacts = [self pipelineRenderSnapshotOnQueue];
+    NSDictionary *renderFacts = [self pipelineRenderSnapshotOnQueueIncludingCurves:YES];
     AudioFileHandle *file = _file;
     NSMutableDictionary *source = [@{@"stage": @"source", @"present": @(file != nil)} mutableCopy];
     if (file) {

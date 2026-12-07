@@ -657,11 +657,20 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
 
 - (void)setOutputBitsOnQueue:(uint32_t)bits deviceVolumeDecibels:(double)decibels {
     _outputBits = bits;
-    if (decibels == -INFINITY) decibels = -kVibeLoudnessCompensationMaxAttenuationDB;
-    _deviceVolumeDecibels = decibels == -INFINITY ? -kVibeLoudnessCompensationMaxAttenuationDB
+    double level = decibels == -INFINITY ? -kVibeLoudnessCompensationMaxAttenuationDB
             : (isfinite(decibels) ? fmin(0, decibels) : 0);
+    BOOL changed = level != _deviceVolumeDecibels;
+    _deviceVolumeDecibels = level;
     [self applyDitherOnQueue];
     [self applyLoudnessCompensationOnQueue];
+    if (changed) {
+        run_on_main_thread({
+            id<AudioPlayerDelegate> delegate = self.delegate;
+            if ([delegate respondsToSelector:@selector(audioPlayer:didChangeDeviceVolumeDecibels:)]) {
+                [delegate audioPlayer:self didChangeDeviceVolumeDecibels:level];
+            }
+        });
+    }
 }
 
 - (void)applyListeningOnQueue {
@@ -844,7 +853,18 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     [self updateDrainTimerOnQueue];
 }
 
-- (NSDictionary<NSString *, id> *)pipelineRenderSnapshotOnQueue {
+// Signal path curves share a log axis from 20 Hz to 20 kHz, ending at Nyquist on lower-rate outputs.
+static NSArray<NSNumber *> *VibePathResponse(double rate, double (^gainDB)(double hz)) {
+    const NSUInteger count = 65;
+    NSMutableArray *points = [NSMutableArray arrayWithCapacity:count];
+    double octaves = log2(fmin(20000, rate / 2) / 20);
+    for (NSUInteger i = 0; i < count; i++) {
+        [points addObject:@(gainDB(20 * exp2(octaves * i / (count - 1))))];
+    }
+    return points;
+}
+
+- (NSDictionary<NSString *, id> *)pipelineRenderSnapshotOnQueueIncludingCurves:(BOOL)includeCurves {
     VibeMasterBus *master = _masterBus;
     VibeVarispeed *varispeed = atomic_load_explicit(&master->varispeed, memory_order_relaxed);
     NSDictionary *varispeedStage = @{
@@ -900,6 +920,22 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
         @"renders": @(compensation ? VibeLoudnessCompensationRenders(compensation) : 0),
     };
 
+    if (includeCurves && listening && _listeningPublished.eqEnabled) {
+        NSArray *bands = _listeningPublished.bands;
+        double rate = VibeListeningStageSampleRate(listening);
+        NSMutableDictionary *stage = [listeningStage mutableCopy];
+        stage[@"responseDB"] = VibePathResponse(rate, ^double(double hz) {
+            return VibeListeningResponseDB(bands, hz, rate);
+        });
+        listeningStage = stage;
+    }
+    if (includeCurves && bass > 0) {
+        NSMutableDictionary *stage = [compensationStage mutableCopy];
+        stage[@"responseDB"] = VibePathResponse(VibeLoudnessCompensationSampleRate(compensation), ^double(double hz) {
+            return VibeLoudnessCompensationPublishedResponseDB(compensation, hz);
+        });
+        compensationStage = stage;
+    }
     VibeDither *dither = master->dither;
     NSDictionary *ditherStage = @{
         @"stage": @"dither", @"present": @(dither != NULL),

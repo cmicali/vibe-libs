@@ -352,6 +352,9 @@ openRequestIdentifier:(uint64_t)openRequestIdentifier;
 // Main thread, on a change of listeningClipping.
 - (void)audioPlayerDidChangeListeningClipping:(AudioPlayer *)audioPlayer;
 
+// Main thread, when the bound output's volume relative to its maximum changes.
+- (void)audioPlayer:(AudioPlayer *)audioPlayer didChangeDeviceVolumeDecibels:(double)level;
+
 // macOS only, main thread, sent on EVERY settled device mutation, the id
 // moved or not. The app persists the choice and updates its device list. A
 // fallback to System Output (-1) the user did NOT choose carries the UID and
