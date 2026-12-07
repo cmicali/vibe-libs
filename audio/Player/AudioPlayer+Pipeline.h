@@ -79,7 +79,7 @@ NS_ASSUME_NONNULL_BEGIN
 // The pipeline's format: stereo float32 at the output's rate.
 - (AVAudioFormat *)masterBusFormatOnQueue;
 - (void)setMasterBusFormatOnQueue:(AVAudioFormat *)format;
-- (NSDictionary<NSString *, id> *)pipelineRenderSnapshotOnQueue;
+- (NSDictionary<NSString *, id> *)pipelineRenderSnapshotOnQueueIncludingCurves:(BOOL)includeCurves;
 // The shared gate and output unit state; under the pump, the gate alone.
 - (BOOL)renderingOnQueue;
 // Frames rendered plus the block in flight: the signal probe's clock and the
@@ -90,7 +90,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (AudioTimeStamp)outputRenderTimeOnQueue;
 // The varispeed, in ordinary playback on macOS: whether it is hosted, and
 // how late it plays the bus while the pitch is off zero, 0 otherwise. The
-// rest of its state is pipelineRenderSnapshotOnQueue's.
+// render snapshot carries the rest of its state.
 - (BOOL)varispeedPresentOnQueue;
 - (NSTimeInterval)varispeedLatencyOnQueue;
 // The loudness stage: how late it plays while engaged, 0 otherwise.

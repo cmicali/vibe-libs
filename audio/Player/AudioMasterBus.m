@@ -114,6 +114,7 @@ static OSStatus VibeMasterBusRenderSlice(VibeMasterBus *master, const AudioTimeS
     }
 #endif
     VibeVarispeed *varispeed = NULL;
+    BOOL pitched = NO;
     BOOL processed = NO;
     uint8_t mask[kVibeMasterBusMaxFrames];
     BOOL tracking = master->dither && VibeDitherSupportsBits(VibeDitherBits(master->dither));
@@ -128,8 +129,11 @@ static OSStatus VibeMasterBusRenderSlice(VibeMasterBus *master, const AudioTimeS
         // Read once: a re-host swaps the pointer, and this render finishes
         // inside the stage it read.
         varispeed = atomic_load_explicit(&master->varispeed, memory_order_seq_cst);
+        // The last dry warm-up slice arms the converter for the next slice.
+        BOOL wasEngaged = varispeed && VibeVarispeedEngaged(varispeed);
         status = varispeed ? VibeVarispeedRenderMarked(varispeed, VibeMasterBusSource, mix, &stamp, frames, list, marks)
                            : VibeMasterBusSource(mix, &stamp, frames, list, marks);
+        pitched = wasEngaged && VibeVarispeedEngaged(varispeed);
     }
     VibeFXChain *chain = atomic_load_explicit(&master->chain, memory_order_seq_cst);
     if (chain) {
@@ -168,6 +172,7 @@ static OSStatus VibeMasterBusRenderSlice(VibeMasterBus *master, const AudioTimeS
     }
     VibeMasterBusVolumeEffect volume = VibeMasterBusApplyVolume(master, list, channels, frames);
     if (hasCompensation) processed |= VibeLoudnessCompensationProtectOutput(compensation, buffers, frames);
+    atomic_store_explicit(&master->soundEffectsProcessing, status == noErr && (pitched || processed), memory_order_relaxed);
     // A direct slice can straddle two files. Use its frame marks unless a
     // later stage processed the slice as a whole.
     BOOL changed = marks && memchr(marks, 1, frames) != NULL;
@@ -206,6 +211,7 @@ OSStatus VibeMasterBusRender(void *context, const AudioTimeStamp *hostStamp, UIn
         usable = data->mBuffers[c].mData != NULL;
     }
     if (!usable) {
+        atomic_store_explicit(&master->soundEffectsProcessing, false, memory_order_relaxed);
         if (data) {
             VibeMasterBusZero(data, 0, frames);
         }

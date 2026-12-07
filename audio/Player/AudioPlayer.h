@@ -67,6 +67,10 @@ NS_ASSUME_NONNULL_BEGIN
 // The listening stage's output passed full scale within the last second it
 // played. The delegate hears of a change.
 @property (readonly) BOOL listeningClipping;
+
+// A playing or fading voice's latest render used pitch or a sound effect.
+// Output volume, format conversion, and dither are separate output stages.
+@property (nonatomic, readonly) BOOL soundEffectsProcessing;
 // The sample rate the listening stage plays at, which is the master bus's, or
 // 0 before the bus has a format. The delegate hears of a change.
 @property (readonly) double listeningSampleRate;
@@ -347,6 +351,9 @@ openRequestIdentifier:(uint64_t)openRequestIdentifier;
 
 // Main thread, on a change of listeningClipping.
 - (void)audioPlayerDidChangeListeningClipping:(AudioPlayer *)audioPlayer;
+
+// Main thread, when the bound output's volume relative to its maximum changes.
+- (void)audioPlayer:(AudioPlayer *)audioPlayer didChangeDeviceVolumeDecibels:(double)level;
 
 // macOS only, main thread, sent on EVERY settled device mutation, the id
 // moved or not. The app persists the choice and updates its device list. A

@@ -89,6 +89,40 @@ static OSStatus ReadTestLevel(AudioObjectID device, const AudioObjectPropertyAdd
 
 @implementation OutputFormatRulesTests
 
+// A Bluetooth output with no main level. Its channel dB reads stay at
+// maximum while the scalar and the driver's conversion follow system volume.
+static OSStatus ReadBluetoothLevel(AudioObjectID device, const AudioObjectPropertyAddress *address,
+                                   UInt32 qualifierSize, const void *qualifier, UInt32 *size, void *data) {
+    if (address->mElement == kAudioObjectPropertyElementMain) return kAudioHardwareUnknownPropertyError;
+    switch (address->mSelector) {
+        case kAudioDevicePropertyVolumeDecibels:
+            if (device == 3) return kAudioHardwareUnknownPropertyError;
+            *(Float32 *)data = 0;
+            break;
+        case kAudioDevicePropertyVolumeRangeDecibels:
+            *(AudioValueRange *)data = (AudioValueRange){-100, 0};
+            break;
+        case kAudioDevicePropertyVolumeScalar:
+            *(Float32 *)data = device == 2 ? 1 : 0.5375372f;
+            break;
+        case kAudioDevicePropertyVolumeScalarToDecibels:
+            *(Float32 *)data = (*(Float32 *)data - 1) * 100;
+            break;
+        default: return kAudioHardwareUnknownPropertyError;
+    }
+    return noErr;
+}
+
+- (void)testADeviceReportingFullDBAtPartialSystemVolumeUsesItsConversion {
+    Float32 level = 0;
+    XCTAssertTrue(VibeReadRelativeOutputLevel(1, &level, ReadBluetoothLevel));
+    XCTAssertEqualWithAccuracy(level, -46.2463f, 0.001f);
+    XCTAssertTrue(VibeReadRelativeOutputLevel(2, &level, ReadBluetoothLevel));
+    XCTAssertEqual(level, 0);
+    XCTAssertTrue(VibeReadRelativeOutputLevel(3, &level, ReadBluetoothLevel));
+    XCTAssertEqualWithAccuracy(level, -46.2463f, 0.001f);
+}
+
 - (void)testEachVolumeControlUsesTheTopOfItsReportedRange {
     Float32 level = 0;
     NSArray *expected = @[@0, @(-20), @0, @0, @(-3)];

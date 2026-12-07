@@ -117,7 +117,7 @@ static BOOL VibeDebugSilentOutput;
     [self runSyncOnQueue:^{
         VibeVoiceSnapshot snapshot = [self->_voiceBus snapshotOfVoice:self->_voice];
         NSDictionary *unit = [self outputUnitCountersOnQueue];
-        NSDictionary *render = [self pipelineRenderSnapshotOnQueue];
+        NSDictionary *render = [self pipelineRenderSnapshotOnQueueIncludingCurves:NO];
         NSDictionary *varispeed = render[@"varispeed"], *loudness = render[@"loudness"];
         NSDictionary *listening = render[@"listening"];
         NSDictionary *compensation = render[@"loudnessCompensation"], *dither = render[@"dither"];

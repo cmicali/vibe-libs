@@ -200,6 +200,22 @@ static BOOL VibeReadOutputControl(AudioDeviceID deviceID, AudioObjectPropertySel
     return read && validVolume && validBalance && validPan;
 }
 
+static BOOL VibeConvertedOutputLevel(AudioDeviceID deviceID, AudioObjectPropertyAddress address,
+                                     VibeOutputPropertyRead read, Float32 *level) {
+    address.mSelector = kAudioDevicePropertyVolumeScalar;
+    Float32 scalar = 0;
+    UInt32 size = sizeof(scalar);
+    if (read(deviceID, &address, 0, NULL, &size, &scalar) != noErr || size != sizeof(scalar)
+            || !isfinite(scalar) || scalar < 0 || scalar > 1) return NO;
+
+    // This property converts its input in place using the driver's volume curve.
+    address.mSelector = kAudioDevicePropertyVolumeScalarToDecibels;
+    if (read(deviceID, &address, 0, NULL, &size, &scalar) != noErr || size != sizeof(scalar)
+            || isnan(scalar) || scalar == INFINITY) return NO;
+    *level = scalar;
+    return YES;
+}
+
 BOOL VibeReadRelativeOutputLevel(AudioDeviceID deviceID, Float32 *decibels, VibeOutputPropertyRead read) {
     *decibels = 0;
     if (deviceID == kAudioObjectUnknown) return NO;
@@ -213,8 +229,10 @@ BOOL VibeReadRelativeOutputLevel(AudioDeviceID deviceID, Float32 *decibels, Vibe
         Float32 value = 0;
         UInt32 size = sizeof(value);
         OSStatus status = read(deviceID, &address, 0, NULL, &size, &value);
-        if (status == kAudioHardwareUnknownPropertyError) continue;
-        if (status != noErr || size != sizeof(value) || isnan(value) || value == INFINITY) return NO;
+        BOOL direct = status == noErr;
+        if (!direct && status != kAudioHardwareUnknownPropertyError) return NO;
+        if (direct && (size != sizeof(value) || isnan(value) || value == INFINITY)) return NO;
+        if (!direct && !VibeConvertedOutputLevel(deviceID, address, read, &value)) continue;
 
         address.mSelector = kAudioDevicePropertyVolumeRangeDecibels;
         AudioValueRange range = {0};
@@ -226,6 +244,12 @@ BOOL VibeReadRelativeOutputLevel(AudioDeviceID deviceID, Float32 *decibels, Vibe
             if (status != noErr || size != sizeof(range) || !isfinite(range.mMaximum)
                     || !(range.mMinimum <= range.mMaximum)) return NO;
             maximum = range.mMaximum;
+        }
+        // AirPods can return their maximum dB at a partial system volume.
+        // Their channel scalar and scalar-to-dB conversion track that volume.
+        if (direct && value >= maximum) {
+            Float32 converted;
+            if (VibeConvertedOutputLevel(deviceID, address, read, &converted)) value = converted;
         }
         loudest = fmaxf(loudest, (float)fmin(0, value - maximum));
         found = YES;

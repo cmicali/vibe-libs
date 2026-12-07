@@ -102,6 +102,7 @@ NS_ASSUME_NONNULL_BEGIN
 // The device's output volume in dB, 0 at full: the main element's
 // kAudioDevicePropertyVolumeDecibels, or else the louder of the first two
 // channels', relative to each control's range maximum (0 if no range is reported).
+// If the direct level is missing or reads full, try the channel's scalar-to-dB curve.
 // NO when the device has no level control, or a read fails.
 + (BOOL)readOutputVolumeDecibels:(Float32 *)decibels forDeviceID:(AudioDeviceID)deviceID;
 // One listener for all output elements and the device's nominal rate,

@@ -1528,6 +1528,11 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
     return rate;
 }
 
+- (BOOL)soundEffectsProcessing {
+    return self.outputAudioActive && atomic_load_explicit(&_masterBus->gate, memory_order_relaxed)
+        && atomic_load_explicit(&_masterBus->soundEffectsProcessing, memory_order_relaxed);
+}
+
 - (BOOL)listeningClipping {
     os_unfair_lock_lock(&_stateLock);
     BOOL clipping = _listeningClipping;

@@ -62,6 +62,8 @@ BOOL VibeLoudnessCompensationSetAttenuation(VibeLoudnessCompensation *stage, dou
 double VibeLoudnessCompensationAttenuationDB(const VibeLoudnessCompensation *stage);
 // The last published boost at 50 Hz, as its filters play it, in dB. 0 at no attenuation.
 double VibeLoudnessCompensationBassBoostDB(const VibeLoudnessCompensation *stage);
+// Call on the publishing queue. Reads the fitted filters without refitting or touching render state.
+double VibeLoudnessCompensationPublishedResponseDB(const VibeLoudnessCompensation *stage, double frequency);
 // The bass boost of the last render, including a transition between settings.
 double VibeLoudnessCompensationRenderedBassBoostDB(const VibeLoudnessCompensation *stage);
 
