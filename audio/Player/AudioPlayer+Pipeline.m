@@ -743,6 +743,7 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
         // otherwise Playing and didStartPlaying: publish with no callback to
         // advance the voice, and the delegate gets neither audio nor an error.
         atomic_store_explicit(&_masterBus->volumeSnap, 1, memory_order_release);
+        atomic_store_explicit(&_masterBus->soundEffectsProcessing, false, memory_order_relaxed);
         atomic_store_explicit(&_masterBus->gate, 1, memory_order_seq_cst);
         NSError *error = nil;
         uint64_t startedAt = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);

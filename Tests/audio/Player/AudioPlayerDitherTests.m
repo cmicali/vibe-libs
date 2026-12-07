@@ -83,6 +83,7 @@
         XCTAssertLessThanOrEqual(worst, 1.5, @"%@: a rounding and one draw at most", when);
         XCTAssertGreaterThan(moved, 0u, @"%@: the noise never moved a sample", when);
         XCTAssertEqualObjects(_player.debugRenderCounts[@"ditherBits"], @16, @"%@", when);
+        XCTAssertFalse(_player.soundEffectsProcessing, @"the fader and dither are output stages");
     }
 }
 
@@ -116,6 +117,12 @@
     NSDictionary *counts = _player.debugRenderCounts;
     XCTAssertEqualObjects(counts[@"loudnessCompensation"], @NO);
     XCTAssertEqualObjects(counts[@"loudnessCompensationBassBoost"], @0);
+    XCTAssertFalse(_player.soundEffectsProcessing);
+    [_player debugSetOutputBits:0 deviceVolumeDecibels:-20];
+    XCTAssertFalse(_player.soundEffectsProcessing, @"publishing a boost has not rendered it yet");
+    [self render:2048];
+    XCTAssertTrue(_player.soundEffectsProcessing);
+    XCTAssertGreaterThan([_player.debugRenderCounts[@"loudnessCompensationBassBoost"] doubleValue], 0);
 }
 
 // The level heard sums the fader's cube law in dB and the device's volume.
