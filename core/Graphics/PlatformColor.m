@@ -101,3 +101,10 @@ NSString *VibeHexStringFromColor(VibeColor *color) {
     }
     return [NSString stringWithFormat:@"#%02X%02X%02X%02X", ri, gi, bi, ai];
 }
+
+#if TARGET_OS_OSX
+VibeColor *VibeContrastingTextColor(VibeColor *fill) {
+    NSColor *gray = [fill colorUsingColorSpace:NSColorSpace.genericGamma22GrayColorSpace];
+    return gray.whiteComponent > 0.46 ? NSColor.blackColor : NSColor.whiteColor;
+}
+#endif

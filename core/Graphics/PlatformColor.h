@@ -34,6 +34,12 @@ VibeColor *VibeColorBlended(VibeColor *color, VibeColor *toward, CGFloat fractio
 // The color at `fraction` of its own alpha, hue untouched.
 VibeColor *VibeColorWithScaledAlpha(VibeColor *color, CGFloat fraction);
 
+#if TARGET_OS_OSX
+// Black over a light fill, white over a dark one: text and icons drawn on an
+// accent-colored selection.
+VibeColor *VibeContrastingTextColor(VibeColor *fill);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

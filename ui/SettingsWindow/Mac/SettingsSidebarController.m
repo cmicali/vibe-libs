@@ -7,65 +7,54 @@
 #import "SettingsPaneViewController.h"
 #import "SettingsPanesWindowController.h"
 #import "SettingsFormViews.h"
+#import "PlatformColor.h"
 
 static const CGFloat kSidebarSpacerHeight = 12;
 
-// Tinted through backgroundStyle, which the row view pushes on mouse-down;
-// tableViewSelectionDidChange: waits for mouse-up. With an app accent, the
-// row view sets the colors instead (applyAccent:selected:).
-@interface SettingsSidebarCellView : NSTableCellView
+@interface SettingsSidebarRowView : SettingsAccentRowView
+// Nil draws the source list's own selection.
 @property (nullable, nonatomic) NSColor *accentColor;
-- (void)applyAccent:(nullable NSColor *)accent selected:(BOOL)selected;
+@end
+
+// Tinted through backgroundStyle, which the row view pushes on mouse-down;
+// tableViewSelectionDidChange: waits for mouse-up. With the row's accent,
+// the icon takes the accent, and on the selection the name and the icon
+// contrast with it.
+@interface SettingsSidebarCellView : NSTableCellView
 @end
 
 @implementation SettingsSidebarCellView
 
 - (void)setBackgroundStyle:(NSBackgroundStyle)backgroundStyle {
     [super setBackgroundStyle:backgroundStyle];
-    if (self.accentColor) return;
-    self.imageView.contentTintColor =
-            backgroundStyle == NSBackgroundStyleEmphasized ? NSColor.whiteColor : nil;
+    [self updateColors];
 }
 
-// Unselected, the icon takes the accent. Selected, the name and the icon are
-// black on a light accent and white on a dark one.
-- (void)applyAccent:(nullable NSColor *)accent selected:(BOOL)selected {
-    BOOL had = self.accentColor != nil;
-    self.accentColor = accent;
-    if (!accent) {
-        if (!had) return;
-        self.textField.textColor = NSColor.labelColor;
-        self.backgroundStyle = self.backgroundStyle;
-        return;
-    }
+- (void)updateColors {
+    SettingsSidebarRowView *row = (SettingsSidebarRowView *)self.superview;
+    NSColor *accent = [row isKindOfClass:SettingsSidebarRowView.class] ? row.accentColor : nil;
     NSColor *text = NSColor.labelColor;
-    NSColor *icon = accent;
-    if (selected) {
-        NSColor *gray = [accent colorUsingColorSpace:NSColorSpace.genericGamma22GrayColorSpace];
-        text = gray.whiteComponent > 0.46 ? NSColor.blackColor : NSColor.whiteColor;
-        icon = text;
+    NSColor *icon = self.backgroundStyle == NSBackgroundStyleEmphasized ? NSColor.whiteColor : nil;
+    if (accent) {
+        icon = accent;
+        if (row.selected) text = icon = VibeContrastingTextColor(accent);
     }
     if (![self.textField.textColor isEqual:text]) self.textField.textColor = text;
-    if (![self.imageView.contentTintColor isEqual:icon] && self.imageView.contentTintColor != icon) {
+    if (self.imageView.contentTintColor != icon && ![self.imageView.contentTintColor isEqual:icon]) {
         self.imageView.contentTintColor = icon;
     }
 }
 
 @end
 
-// With an app accent, the table draws no selection of its own; this row
-// draws the accent's capsule where the source list draws its own.
-@interface SettingsSidebarRowView : SettingsAccentRowView
-@property (nullable, nonatomic) NSColor *accentColor;
-@end
-
+// With an accent, the table draws no selection of its own; this row draws
+// the accent's capsule where the source list draws its own.
 @implementation SettingsSidebarRowView {
     CALayer *_highlight;
 }
 
 - (void)setAccentColor:(nullable NSColor *)accentColor {
     _accentColor = accentColor;
-    self.needsLayout = YES;
     [self updateHighlight];
 }
 
@@ -88,18 +77,14 @@ static const CGFloat kSidebarSpacerHeight = 12;
     [self updateHighlight];
 }
 
-- (void)didAddSubview:(NSView *)subview {
-    [super didAddSubview:subview];
-    [self updateHighlight];
-}
-
 - (void)updateHighlight {
-    NSColor *accent = self.accentColor;
+    // The style re-colors the cell, and leaves accent mode cleanly.
     for (NSView *view in self.subviews) {
         if ([view isKindOfClass:SettingsSidebarCellView.class]) {
-            [(SettingsSidebarCellView *)view applyAccent:accent selected:self.selected];
+            ((NSTableCellView *)view).backgroundStyle = self.interiorBackgroundStyle;
         }
     }
+    NSColor *accent = self.accentColor;
     if (!accent || !self.selected) {
         _highlight.hidden = YES;
         return;
@@ -168,7 +153,7 @@ static const CGFloat kSidebarSpacerHeight = 12;
     table.action = @selector(sidebarClicked:);
     _tableView = table;
     _standardHighlightStyle = table.selectionHighlightStyle;
-    if (_accentColor) table.selectionHighlightStyle = NSTableViewSelectionHighlightStyleNone;
+    [self applyAccentToTable];
 
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
@@ -330,9 +315,11 @@ static const CGFloat kSidebarSpacerHeight = 12;
 // TRAP: no reloadData, which would move the selection; the rows on screen
 // take the accent in place.
 - (void)setAccentColor:(nullable NSColor *)accentColor {
-    if (accentColor == _accentColor || [accentColor isEqual:_accentColor]) return;
     _accentColor = [accentColor copy];
-    if (!_tableView) return;
+    [self applyAccentToTable];
+}
+
+- (void)applyAccentToTable {
     _tableView.selectionHighlightStyle =
             _accentColor ? NSTableViewSelectionHighlightStyleNone : _standardHighlightStyle;
     [_tableView enumerateAvailableRowViewsUsingBlock:^(NSTableRowView *rowView, NSInteger row) {
