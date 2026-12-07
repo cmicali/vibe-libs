@@ -12,7 +12,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 // Callbacks are delivered on the main thread in the common run-loop modes, so
 // they also fire while a menu is tracking (letting an open devices menu
-// refresh on hotplug).
+// refresh on hotplug). The first published snapshot counts as a device list
+// change, so an observer added before it hears audioOutputDevicesDidChange.
 @protocol AudioDeviceManagerObserver <NSObject>
 @optional
 - (void)systemDefaultOutputDeviceDidChange;

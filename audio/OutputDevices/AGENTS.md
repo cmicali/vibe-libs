@@ -36,7 +36,7 @@ There are no shared files. The two halves have nothing in common but their job, 
 
 `refreshOutputDevicesCache` runs only on that serial refresh queue, so an older sweep can never overwrite a newer one. `initWithEnumerator:retryScheduler:` lets a test control the HAL and timer boundaries. `refreshOutputDevicesWithCompletion:` is the shared refresh entry for notifications and tests.
 
-**Observers are told on main in the common run-loop modes**, not with a plain `dispatch_async`. GCD main-queue blocks do not run during menu tracking. This way an open devices menu refreshes on hotplug. Observers (`AudioDeviceManagerObserver`) are held weakly. The manager refreshes before either observer method fires, so a callback reads the new list.
+**Observers are told on main in the common run-loop modes**, not with a plain `dispatch_async`. GCD main-queue blocks do not run during menu tracking. This way an open devices menu refreshes on hotplug. Observers (`AudioDeviceManagerObserver`) are held weakly. The manager refreshes before either observer method fires, so a callback reads the new list. The first published snapshot calls `audioOutputDevicesDidChange` too, because the list changed from none. So an observer added before it need not ask for a device to learn when the list is ready.
 
 **A saved device is found by its device UID, then its model UID, then its name** (`deviceForUID:modelUID:name:inDevices:`). `resolveOutputDeviceForUID:modelUID:name:completion:` waits for the first successful snapshot without blocking the caller. Its completion runs on the refresh queue.
 

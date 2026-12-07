@@ -14,6 +14,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 // Posted on main when a folder's question is answered, "it has none"
 // included. A view may hold the previous track's art until the answer.
+// The user info's FolderArtDirectoryKey is the folder. FolderArtPathKey is
+// the cover whose pixels are ready, and is absent for "none" and for a
+// cover that could not be read yet.
 extern NSNotificationName const FolderArtDidResolveNotification;
 
 // Posted on main, under holdsCloudCovers, when a folder's cover is a cloud
