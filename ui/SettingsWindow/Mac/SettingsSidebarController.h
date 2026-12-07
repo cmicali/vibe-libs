@@ -16,6 +16,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (copy, nonatomic) NSSet<NSString *> *groupStartIdentifiers;
 @property (readonly, nonatomic) NSTableView *tableView;
 @property (readonly, nonatomic) NSSearchField *searchField;
+// The app's own accent for the selection and the icons. Nil keeps the
+// system's source-list look.
+@property (nullable, copy, nonatomic) NSColor *accentColor;
 // Moves the highlighted row; a pane the search hides selects nothing.
 - (void)selectRowForTabItem:(NSTabViewItem *)item;
 // Rebuilds the rows from the search field: matching panes only, ungrouped.
