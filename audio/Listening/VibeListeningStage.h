@@ -40,7 +40,7 @@ BOOL VibeListeningStageSetSettings(VibeListeningStage *stage, VibeListeningSetti
 uint32_t VibeListeningStageChannels(const VibeListeningStage *stage) CA_REALTIME_API;
 double VibeListeningStageSampleRate(const VibeListeningStage *stage);
 // In the signal path: settings that change samples, or a crossfade.
-BOOL VibeListeningStageEngaged(const VibeListeningStage *stage);
+BOOL VibeListeningStageEngaged(const VibeListeningStage *stage) CA_REALTIME_API;
 // Output samples past ±1.0, counted while engaged, the input's own included.
 uint64_t VibeListeningStageClips(const VibeListeningStage *stage);
 // Engaged, with a clip in the last second of the frames it rendered.

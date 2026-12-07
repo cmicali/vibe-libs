@@ -424,7 +424,7 @@ static void VibeListeningCrossfeed(VibeCrossfeedFilter *filter, float *left, flo
 
 static void VibeListeningProgramRun(VibeListeningProgram *program, float *const *buffers, uint32_t channels,
                                     uint32_t frames) CA_REALTIME_API {
-    if (!program || program->neutral) {
+    if (!program || program->neutral || channels == 0) {
         return;
     }
     float *left = buffers[0], *right = channels >= 2 ? buffers[1] : buffers[0];
@@ -758,7 +758,7 @@ void VibeListeningStageRender(VibeListeningStage *stage, float *const *channels,
     if (stage->resting && !atomic_load_explicit(&stage->pending, memory_order_relaxed)) {
         return;
     }
-    float *chunk[kVibeListeningMaxChannels];
+    float *chunk[kVibeListeningMaxChannels] = {NULL};
     for (uint32_t offset = 0; offset < frames;) {
         uint32_t count = frames - offset < kChunkFrames ? frames - offset : kChunkFrames;
         // A stage has a channel, so the first is set outside the loop, where

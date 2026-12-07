@@ -200,6 +200,39 @@ static BOOL VibeReadOutputControl(AudioDeviceID deviceID, AudioObjectPropertySel
     return read && validVolume && validBalance && validPan;
 }
 
++ (BOOL)readOutputVolumeDecibels:(Float32 *)decibels forDeviceID:(AudioDeviceID)deviceID {
+    *decibels = 0;
+    if (deviceID == kAudioObjectUnknown) {
+        return NO;
+    }
+    BOOL found = NO;
+    Float32 loudest = -INFINITY;
+    AudioObjectPropertyElement elements[] = { kAudioObjectPropertyElementMain, 1, 2 };
+    for (size_t i = 0; i < sizeof(elements) / sizeof(elements[0]); i++) {
+        AudioObjectPropertyAddress address = {
+            kAudioDevicePropertyVolumeDecibels, kAudioObjectPropertyScopeOutput, elements[i]
+        };
+        if (!AudioObjectHasProperty(deviceID, &address)) {
+            continue;
+        }
+        Float32 value = 0;
+        UInt32 size = sizeof(value);
+        if (AudioObjectGetPropertyData(deviceID, &address, 0, NULL, &size, &value) != noErr
+                || size != sizeof(value) || isnan(value)) {
+            return NO;
+        }
+        found = YES;
+        loudest = MAX(loudest, value);
+        if (elements[i] == kAudioObjectPropertyElementMain) {
+            break;
+        }
+    }
+    if (found) {
+        *decibels = MIN(loudest, 0.0f);
+    }
+    return found;
+}
+
 // One registration and lifetime, including devices with only some controls.
 // The nominal rate is a global-scope property the output wildcard does not
 // cover, so it rides the same block under its own address.
@@ -268,6 +301,30 @@ static const AudioObjectPropertyAddress kVibeHogModeAddress = {
     OSStatus hog = AudioObjectRemovePropertyListenerBlock(deviceID, &kVibeHogModeAddress, queue, listener);
     return (rate == noErr || rate == kAudioHardwareBadObjectError)
             && (hog == noErr || hog == kAudioHardwareBadObjectError);
+}
+
+static const AudioObjectPropertyAddress kVibePhysicalFormatAddress = {
+    kAudioStreamPropertyPhysicalFormat, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain
+};
+
++ (BOOL)addPhysicalFormatListener:(AudioObjectPropertyListenerBlock)listener
+                            queue:(dispatch_queue_t)queue
+                        forStream:(AudioStreamID)stream {
+    if (stream == kAudioObjectUnknown) {
+        return NO;
+    }
+    OSStatus status = AudioObjectAddPropertyListenerBlock(stream, &kVibePhysicalFormatAddress, queue, listener);
+    if (status != noErr) {
+        LogWarn(@"CoreAudioUtil: physical format listener on stream %u failed (OSStatus %d)", stream, (int)status);
+    }
+    return status == noErr;
+}
+
++ (BOOL)removePhysicalFormatListener:(AudioObjectPropertyListenerBlock)listener
+                               queue:(dispatch_queue_t)queue
+                           forStream:(AudioStreamID)stream {
+    OSStatus status = AudioObjectRemovePropertyListenerBlock(stream, &kVibePhysicalFormatAddress, queue, listener);
+    return status == noErr || status == kAudioHardwareBadObjectError;
 }
 
 + (BOOL)readHogOwner:(pid_t *)owner forDeviceID:(AudioDeviceID)deviceID {

@@ -57,7 +57,7 @@ uint32_t VibeLoudnessEqualizerChannels(const VibeLoudnessEqualizer *stage) CA_RE
 // From any thread, for the reports.
 double VibeLoudnessEqualizerSampleRate(const VibeLoudnessEqualizer *stage);
 // In the signal path: on, or still fading out.
-BOOL VibeLoudnessEqualizerEngaged(const VibeLoudnessEqualizer *stage);
+BOOL VibeLoudnessEqualizerEngaged(const VibeLoudnessEqualizer *stage) CA_REALTIME_API;
 // The leveler's last gain, linear; 1 while not engaged.
 float VibeLoudnessEqualizerGain(const VibeLoudnessEqualizer *stage);
 // The limiter's last gain, linear; 1 while it is not limiting.

@@ -9,6 +9,7 @@
 #import "AudioDevice.h"
 #import "CoreAudioUtil.h"
 #import "HelperMacros.h"
+#import "OutputFormatRules.h"
 #import "VibeMacros.h"
 #import <AudioToolbox/AudioToolbox.h>
 
@@ -351,6 +352,7 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
         _boundDeviceListener = listener;
         _boundDeviceListenerDeviceID = deviceID;
     }
+    [self watchOutputFactsOnQueue:deviceID];
 }
 
 - (void)stopWatchingBoundDeviceOnQueue {
@@ -360,6 +362,69 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
         _boundDeviceListenerDeviceID = kAudioObjectUnknown;
     }
     _boundDeviceHeldElsewhere = NO;
+    [self stopWatchingOutputFactsOnQueue];
+}
+
+// Dither's depth and loudness compensation's level follow the bound device:
+// its stream's physical format and its output volume. A change to either
+// rereads both, off the queue, and the answer is applied on it.
+- (void)watchOutputFactsOnQueue:(AudioDeviceID)deviceID {
+    _outputFactsDeviceID = deviceID;
+    __weak AudioPlayer *weakSelf = self;
+    AudioObjectPropertyListenerBlock listener = [^(UInt32 count, const AudioObjectPropertyAddress *addresses) {
+        [weakSelf readOutputFactsOnQueue:deviceID];
+    } copy];
+    _outputFactsListener = listener;
+    if (![CoreAudioUtil addOutputLevelListener:listener queue:_queue forDeviceID:deviceID]) {
+        LogWarn(@"AudioPlayer: device %u's volume isn't watched; loudness compensation keeps its last reading", deviceID);
+    }
+    [self readOutputFactsOnQueue:deviceID];
+}
+
+- (void)stopWatchingOutputFactsOnQueue {
+    if (_outputFactsListener) {
+        [CoreAudioUtil removeOutputLevelListener:_outputFactsListener queue:_queue forDeviceID:_outputFactsDeviceID];
+        if (_outputFactsStreamID != kAudioObjectUnknown) {
+            [CoreAudioUtil removePhysicalFormatListener:_outputFactsListener queue:_queue forStream:_outputFactsStreamID];
+        }
+    }
+    _outputFactsListener = nil;
+    _outputFactsDeviceID = kAudioObjectUnknown;
+    _outputFactsStreamID = kAudioObjectUnknown;
+}
+
+- (void)readOutputFactsOnQueue:(AudioDeviceID)deviceID {
+    __weak AudioPlayer *weakSelf = self;
+    dispatch_queue_t queue = _queue;
+    [CoreAudioUtil performBoundedRead:^{
+        AudioStreamID stream = kAudioObjectUnknown;
+        AudioStreamBasicDescription physical = {0};
+        Float32 decibels = 0;
+        BOOL formatRead = [CoreAudioUtil readOutputStream:&stream physicalFormat:&physical availableFormats:NULL
+                                                    count:NULL forDeviceID:deviceID];
+        BOOL volumeRead = [CoreAudioUtil readOutputVolumeDecibels:&decibels forDeviceID:deviceID];
+        uint32_t bits = formatRead && !VibePhysicalFormatIsFloat(physical) ? physical.mBitsPerChannel : 0;
+        double volume = volumeRead ? decibels : 0;
+        dispatch_async(queue, ^{
+            [weakSelf adoptOutputFactsOnQueueForDevice:deviceID stream:(formatRead ? stream : kAudioObjectUnknown)
+                                                  bits:bits volumeDecibels:volume];
+        });
+    } within:0 late:nil];
+}
+
+- (void)adoptOutputFactsOnQueueForDevice:(AudioDeviceID)deviceID stream:(AudioStreamID)stream
+                                    bits:(uint32_t)bits volumeDecibels:(double)volumeDecibels {
+    if (deviceID != _outputFactsDeviceID || !_outputFactsListener) {
+        return; // a rebind since; its own read follows
+    }
+    if (stream != kAudioObjectUnknown && stream != _outputFactsStreamID) {
+        if (_outputFactsStreamID != kAudioObjectUnknown) {
+            [CoreAudioUtil removePhysicalFormatListener:_outputFactsListener queue:_queue forStream:_outputFactsStreamID];
+        }
+        _outputFactsStreamID = [CoreAudioUtil addPhysicalFormatListener:_outputFactsListener queue:_queue forStream:stream]
+                ? stream : kAudioObjectUnknown;
+    }
+    [self setOutputBitsOnQueue:bits deviceVolumeDecibels:volumeDecibels];
 }
 
 // Whether the standing master-bus route disagrees with the flags: the FX

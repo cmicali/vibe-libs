@@ -50,7 +50,7 @@ There are no shared files. The two halves have nothing in common but their job, 
 
 ### CoreAudioUtil
 
-`CoreAudioUtil` is three files. `CoreAudioUtil.m` keeps the bounded read and the device identity reads. Its `+BitPerfect` category holds transport, rate, physical format, volume, hog, and liveness. Its `+Diagnostics` category holds the debug report's read and the event log's formatter. All three are declared in `CoreAudioUtil.h`.
+`CoreAudioUtil` is three files. `CoreAudioUtil.m` keeps the bounded read and the device identity reads. Its `+BitPerfect` category holds transport, rate, physical format, volume, hog, and liveness. Its volume reads are two: the lowest scalar, for the bit-perfect report, and the volume in dB (`readOutputVolumeDecibels:forDeviceID:`), for a player's loudness compensation, which answers NO for a device with no dB control. A listener on a stream's physical format (`addPhysicalFormatListener:queue:forStream:`) tells a player when the depth it dithers to changes. Its `+Diagnostics` category holds the debug report's read and the event log's formatter. All three are declared in `CoreAudioUtil.h`.
 
 **Each read returns whether the HAL answered, apart from its answer.** A successful default read may answer `kAudioObjectUnknown`. A successful UID read may answer nil when that optional property is absent.
 

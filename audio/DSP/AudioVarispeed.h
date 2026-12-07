@@ -76,7 +76,7 @@ void VibeVarispeedRetire(VibeVarispeed *stage, VibeVarispeedTable *replaced);
 
 // From any thread, for the reports.
 BOOL VibeVarispeedWanted(const VibeVarispeed *stage);   // the pitch is off zero
-BOOL VibeVarispeedEngaged(const VibeVarispeed *stage);  // the converter is in the chain
+BOOL VibeVarispeedEngaged(const VibeVarispeed *stage) CA_REALTIME_API;  // the converter is in the chain
 double VibeVarispeedRatio(const VibeVarispeed *stage);
 // How late the stage plays the source, in output frames, while the pitch is
 // off zero: the kernel's half-width of input frames (64, and ceil(64 × ratio)

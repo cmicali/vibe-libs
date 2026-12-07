@@ -443,7 +443,7 @@ static const CGFloat kButtonSize = 22;
     if (_bands.count >= kVibeListeningMaxBands) {
         return;
     }
-    double frequencies[kVibeListeningMaxBands];
+    double frequencies[kVibeListeningMaxBands] = {0};
     for (NSUInteger i = 0; i < _bands.count; i++) {
         frequencies[i] = _bands[i].frequency;
     }

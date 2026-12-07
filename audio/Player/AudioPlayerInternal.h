@@ -126,6 +126,13 @@ static inline int64_t VibeTrackEndFrameInFile(id<VibePlayableItem> track, AudioF
     BOOL                    _outputIdle;
     float                   _pitch;             // percent; see the trap below
     BOOL                    _loudnessEqualization; // under _stateLock, as _pitch
+    BOOL                    _loudnessCompensation; // under _stateLock
+    BOOL                    _dither;            // under _stateLock
+    // The queue's: the bound output's integer depth, 0 for a float or unread
+    // format, and its volume in dB when it has a control. The Mac reads both
+    // at each bind and on each change (AudioPlayer+Devices.m). iOS keeps 0.
+    uint32_t                _outputBits;
+    double                  _deviceVolumeDecibels;
     VibeListeningSettings  *_listening;        // under _stateLock; nil is neutral
     BOOL                    _listeningClipping; // under _stateLock; the queue writes it
     VibeListeningSettings  *_listeningPublished; // the queue's: what the hosted stage was last given

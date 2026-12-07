@@ -44,6 +44,21 @@ NS_ASSUME_NONNULL_BEGIN
 // and the setting is kept for later.
 @property (nonatomic) BOOL loudnessEqualization;
 
+// Loudness compensation (audio/LoudnessCompensation): bass and treble added
+// back as the volume falls, by ISO 226:2003. NO by default. The level is the
+// volume's fader in dB plus the device's volume when it has a control. At
+// full volume it touches no sample, and a volume change crossfades over
+// 10 ms. Under bit-perfect output it is out of the path, as pitch is, and the
+// setting is kept for later.
+@property (nonatomic) BOOL loudnessCompensation;
+
+// TPDF dither (audio/Dither) to the bound output's 16- or 24-bit depth, as
+// the last stage. NO by default. macOS only: iOS passes through. A float or
+// other depth passes through, and so does a slice that nothing changed since
+// the file, so the file still reaches the device bit for bit. A volume below
+// full under bit-perfect output is dithered.
+@property (nonatomic) BOOL dither;
+
 // The listening settings (audio/Listening): an EQ, a preamp, crossfeed, and
 // the channel tools. Neutral by default, and a neutral setting touches no
 // sample. A change crossfades over 10 ms. Under bit-perfect output the stage

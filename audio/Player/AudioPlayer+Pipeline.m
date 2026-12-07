@@ -428,6 +428,8 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     if (_voiceBus && VibePCMFormatsMatch(_voiceBus.format, busFormat) && [self varispeedPresentOnQueue] == wantVarispeed) {
         [self applyListeningOnQueue];
         [self applyLoudnessOnQueue];
+        [self applyLoudnessCompensationOnQueue];
+        [self applyDitherOnQueue];
         return YES;
     }
     // Every voice dies with the old segment; the callers made sure none was
@@ -470,6 +472,8 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     [self applyPitchOnQueue:pitch];
     [self applyListeningOnQueue];
     [self applyLoudnessOnQueue];
+    [self applyLoudnessCompensationOnQueue];
+    [self applyDitherOnQueue];
     if (rebuilt) {
         *rebuilt = YES;
     }
@@ -581,6 +585,81 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
         atomic_store_explicit(&_masterBus->loudness, loudness, memory_order_release);
     }
     VibeLoudnessEqualizerSetEnabled(loudness, enabled);
+}
+
+// How far below the reference level the music plays: the fader's cube law in
+// dB, and the device's own volume. 0 with the setting off.
+- (double)loudnessCompensationAttenuationOnQueue {
+    os_unfair_lock_lock(&_stateLock);
+    BOOL enabled = _loudnessCompensation;
+    os_unfair_lock_unlock(&_stateLock);
+    if (!enabled) {
+        return 0;
+    }
+    float volume = self.volume;
+    double attenuation = (volume > 0 ? -60.0 * log10(volume) : kVibeLoudnessCompensationMaxAttenuationDB)
+            - _deviceVolumeDecibels;
+    return MIN(MAX(attenuation, 0), kVibeLoudnessCompensationMaxAttenuationDB);
+}
+
+- (void)applyLoudnessCompensationOnQueue {
+    AVAudioFormat *format = _masterFormat;
+#if TARGET_OS_OSX
+    BOOL allowed = format != nil && ![self bitPerfectOnQueue];
+#else
+    BOOL allowed = format != nil;
+#endif
+    uint32_t channels = VibeMasterBusChannels(_masterBus);
+    VibeLoudnessCompensation *compensation = atomic_load_explicit(&_masterBus->compensation, memory_order_relaxed);
+    BOOL fits = compensation && VibeLoudnessCompensationChannels(compensation) == channels
+            && VibeLoudnessCompensationSampleRate(compensation) == format.sampleRate;
+    if (compensation && (!allowed || !fits)) {
+        VibeLoudnessCompensation *old = atomic_exchange_explicit(&_masterBus->compensation, NULL, memory_order_seq_cst);
+        [self afterRenderLeavesOnQueue:^{ VibeLoudnessCompensationFree(old); }];
+        compensation = NULL;
+    }
+    if (!allowed) {
+        return;
+    }
+    double attenuation = [self loudnessCompensationAttenuationOnQueue];
+    // Built at the first attenuation, and kept at full volume or off, so the
+    // change fades out.
+    if (!compensation) {
+        if (attenuation == 0) {
+            return;
+        }
+        compensation = VibeLoudnessCompensationCreate(channels, format.sampleRate);
+        if (!compensation) {
+            LogError(@"AudioPlayer: no loudness compensation for %u channels at %.0f Hz", channels, format.sampleRate);
+            return;
+        }
+        atomic_store_explicit(&_masterBus->compensation, compensation, memory_order_release);
+    }
+    if (attenuation != VibeLoudnessCompensationAttenuationDB(compensation)
+            && !VibeLoudnessCompensationSetAttenuation(compensation, attenuation)) {
+        LogError(@"AudioPlayer: no loudness compensation filters; the last ones play on");
+    }
+}
+
+- (void)applyDitherOnQueue {
+    if (!_masterBus->dither) {
+        return;
+    }
+#if TARGET_OS_OSX
+    os_unfair_lock_lock(&_stateLock);
+    BOOL enabled = _dither;
+    os_unfair_lock_unlock(&_stateLock);
+    VibeDitherSetBits(_masterBus->dither, enabled ? _outputBits : 0);
+#else
+    VibeDitherSetBits(_masterBus->dither, 0);
+#endif
+}
+
+- (void)setOutputBitsOnQueue:(uint32_t)bits deviceVolumeDecibels:(double)decibels {
+    _outputBits = bits;
+    _deviceVolumeDecibels = isfinite(decibels) ? MIN(decibels, 0) : 0;
+    [self applyDitherOnQueue];
+    [self applyLoudnessCompensationOnQueue];
 }
 
 - (void)applyListeningOnQueue {
@@ -800,9 +879,31 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
         @"renders": @(listening ? VibeListeningStageRenders(listening) : 0),
     };
 
+    VibeLoudnessCompensation *compensation = atomic_load_explicit(&master->compensation, memory_order_relaxed);
+    NSDictionary *compensationStage = @{
+        @"stage": @"loudnessCompensation", @"present": @(compensation != NULL),
+        @"enabled": @(self.loudnessCompensation),
+        @"engaged": @(compensation && VibeLoudnessCompensationEngaged(compensation)),
+        @"attenuationDB": @(compensation ? VibeLoudnessCompensationAttenuationDB(compensation) : 0),
+        @"bassBoostDB": @(compensation ? VibeLoudnessCompensationBassBoostDB(compensation) : 0),
+        @"sampleRate": @(compensation ? VibeLoudnessCompensationSampleRate(compensation) : 0),
+        @"renders": @(compensation ? VibeLoudnessCompensationRenders(compensation) : 0),
+    };
+
+    VibeDither *dither = master->dither;
+    NSDictionary *ditherStage = @{
+        @"stage": @"dither", @"present": @(dither != NULL),
+        @"enabled": @(self.dither),
+        @"bits": @(dither ? VibeDitherAppliedBits(dither) : 0),
+        @"outputBits": @(_outputBits),
+        @"renders": @(dither ? VibeDitherRenders(dither) : 0),
+    };
+
     return @{@"varispeed": varispeedStage,
              @"listening": listeningStage,
              @"loudness": loudnessStage,
+             @"loudnessCompensation": compensationStage,
+             @"dither": ditherStage,
              @"fxInRender": @(atomic_load_explicit(&master->chain, memory_order_relaxed) != NULL),
              @"meterInRender": @(atomic_load_explicit(&master->meter, memory_order_relaxed) != NULL),
              @"silent": @(atomic_load_explicit(&master->silent, memory_order_relaxed) != 0),

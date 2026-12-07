@@ -107,6 +107,9 @@ typedef struct {
     _Atomic int32_t readsAllowed;   // the queue clears it for a declick retire
     // Queue.
     _Atomic uint64_t ramp;
+    // Decoder: whether the stream this slot plays is resampled or remixed
+    // before the ring. It follows the decoder's current file.
+    _Atomic int32_t converted;
     // Queue: the successor's file gain, which the render takes on the
     // boundary frame. Written before the hand-off's release publishes the
     // successor, which waits until the render has crossed the boundary before
@@ -150,6 +153,8 @@ struct VibeVoiceMix {
     // is stopped", which on iOS the render thread can lag.
     _Atomic uint64_t renderSequence;
     _Atomic int32_t inRender;
+    // Audio thread, private: VibeVoiceBusTakeChanged's flag.
+    BOOL changed;
     // Debug builds only. A test's stuck render: while set, a render blocks
     // inside the bus after it has entered — inRender up, the sequence unmoved —
     // and rendersHeld counts the renders blocked there.
