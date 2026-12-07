@@ -80,6 +80,10 @@ NS_ASSUME_NONNULL_BEGIN
 // identifiers of the panes left in the sidebar.
 - (NSArray<NSString *> *)searchSettingsFor:(NSString *)query;
 
+// The app's own accent for the sidebar's selection and icons, as its other
+// source lists draw it. Nil, the default, keeps the system's look.
+@property (nullable, copy, nonatomic) NSColor *sidebarAccentColor;
+
 // What the sidebar shows now, for a debug walker: the search field's text,
 // and the identifiers of the panes its rows show, in order.
 @property (readonly, nonatomic) NSString *searchText;

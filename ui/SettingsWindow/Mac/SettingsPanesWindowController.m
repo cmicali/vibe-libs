@@ -520,6 +520,11 @@ static SettingsPaneViewController *PaneOfItem(NSTabViewItem *item) {
     [_navigationControl setEnabled:[self canNavigateForward:YES] forSegment:1];
 }
 
+- (void)setSidebarAccentColor:(nullable NSColor *)sidebarAccentColor {
+    _sidebarAccentColor = [sidebarAccentColor copy];
+    _sidebar.accentColor = _sidebarAccentColor;
+}
+
 - (NSArray<NSString *> *)searchSettingsFor:(NSString *)query {
     _sidebar.searchField.stringValue = query;
     [_sidebar searchChanged:nil];
