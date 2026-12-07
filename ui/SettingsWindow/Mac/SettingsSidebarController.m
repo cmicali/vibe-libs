@@ -8,12 +8,11 @@
 #import "SettingsPanesWindowController.h"
 #import "SettingsFormViews.h"
 #import "PlatformColor.h"
+#import "VibeAccentRowView.h"
 
 static const CGFloat kSidebarSpacerHeight = 12;
 
-@interface SettingsSidebarRowView : SettingsAccentRowView
-// Nil draws the source list's own selection.
-@property (nullable, nonatomic) NSColor *accentColor;
+@interface SettingsSidebarRowView : VibeAccentRowView
 @end
 
 // Tinted through backgroundStyle, which the row view pushes on mouse-down;
@@ -47,59 +46,22 @@ static const CGFloat kSidebarSpacerHeight = 12;
 
 @end
 
-// With an accent, the table draws no selection of its own; this row draws
-// the accent's capsule where the source list draws its own.
-@implementation SettingsSidebarRowView {
-    CALayer *_highlight;
+// The accent's capsule stays while the window is unfocused, as the system's
+// selection does.
+@implementation SettingsSidebarRowView
+
+- (BOOL)isEmphasized {
+    return YES;
 }
 
-- (void)setAccentColor:(nullable NSColor *)accentColor {
-    _accentColor = accentColor;
-    [self updateHighlight];
-}
-
-- (NSBackgroundStyle)interiorBackgroundStyle {
-    return self.accentColor ? NSBackgroundStyleNormal : [super interiorBackgroundStyle];
-}
-
-- (void)layout {
-    [super layout];
-    [self updateHighlight];
-}
-
-- (void)setSelected:(BOOL)selected {
-    [super setSelected:selected];
-    [self updateHighlight];
-}
-
-- (void)viewDidChangeEffectiveAppearance {
-    [super viewDidChangeEffectiveAppearance];
-    [self updateHighlight];
-}
-
-- (void)updateHighlight {
+- (void)updateAccent {
+    [super updateAccent];
     // The style re-colors the cell, and leaves accent mode cleanly.
     for (NSView *view in self.subviews) {
         if ([view isKindOfClass:SettingsSidebarCellView.class]) {
             ((NSTableCellView *)view).backgroundStyle = self.interiorBackgroundStyle;
         }
     }
-    NSColor *accent = self.accentColor;
-    if (!accent || !self.selected) {
-        _highlight.hidden = YES;
-        return;
-    }
-    if (!_highlight) {
-        self.wantsLayer = YES;
-        _highlight = [CALayer layer];
-        _highlight.cornerRadius = 8;
-        [self.layer insertSublayer:_highlight atIndex:0];
-    }
-    _highlight.hidden = NO;
-    _highlight.frame = NSInsetRect(self.bounds, 10, 0);
-    [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
-        self->_highlight.backgroundColor = accent.CGColor;
-    }];
 }
 
 @end
