@@ -353,6 +353,30 @@
     XCTAssertTrue([CoreAudioUtil performBoundedRead:^{} within:1 late:nil], @"the queue waits again once it drained");
 }
 
+// An observer added before the first snapshot hears of it, with no HAL
+// callback and no recovery, and reads the list from inside the callback.
+- (void)testTheFirstSnapshotTellsObservers {
+    AudioDevice *device = [self device:42 uid:@"usb" name:@"DAC"];
+    dispatch_semaphore_t publish = dispatch_semaphore_create(0);
+    AudioDeviceManager *manager = [[AudioDeviceManager alloc] initWithEnumerator:^NSArray *(BOOL partial) {
+        dispatch_semaphore_wait(publish, dispatch_time(DISPATCH_TIME_NOW, VIBE_TEST_GATE_TIMEOUT * NSEC_PER_SEC));
+        return @[device];
+    } retryScheduler:nil];
+    XCTestExpectation *notified = [self expectationWithDescription:@"first snapshot observer"];
+    notified.assertForOverFulfill = YES;
+    _deviceChangeHandler = ^{
+        XCTAssertTrue(NSThread.isMainThread);
+        XCTAssertEqualObjects(manager.cachedOutputDevices, @[device]);
+        [notified fulfill];
+    };
+    [manager addObserver:self];
+    XCTAssertNil(manager.cachedOutputDevices);
+    dispatch_semaphore_signal(publish);
+    [self waitForExpectations:@[notified] timeout:VIBE_TEST_HANG_TIMEOUT];
+    [manager removeObserver:self];
+    _deviceChangeHandler = nil;
+}
+
 // The player queue asks during setup too: it must get "unknown" at once, not
 // the setup's 250 ms ceiling.
 - (void)testAbsenceDoesNotWaitForTheFirstSnapshot {

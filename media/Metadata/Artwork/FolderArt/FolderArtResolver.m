@@ -677,6 +677,10 @@ static NSString *const kNoArtMarker = @"";
 - (void)postResolutionNotificationForDirectory:(NSString *)directory
                                        answerGeneration:(uint64_t)answerGeneration
                                         artPath:(NSString *)artPath {
+    // Built outside the block: run_on_main_thread's macro would split the
+    // literals' commas into arguments.
+    NSDictionary *userInfo = artPath ? @{FolderArtDirectoryKey: directory, FolderArtPathKey: artPath}
+            : @{FolderArtDirectoryKey: directory};
     __weak FolderArtResolver *weakSelf = self;
     run_on_main_thread({
         FolderArtResolver *strongSelf = weakSelf;
@@ -684,7 +688,7 @@ static NSString *const kNoArtMarker = @"";
             return;
         }
         [NSNotificationCenter.defaultCenter postNotificationName:FolderArtDidResolveNotification
-                                                          object:strongSelf];
+                                                          object:strongSelf userInfo:userInfo];
     });
 }
 

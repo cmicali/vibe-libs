@@ -215,8 +215,13 @@
     @synchronized (inCloud) {
         [inCloud removeObject:cover];
     }
+    // Pixels name their folder and their cover.
     XCTestExpectation *resolved = [self expectationForNotification:FolderArtDidResolveNotification object:resolver
-                                                           handler:nil];
+                                                           handler:^BOOL(NSNotification *note) {
+        XCTAssertEqualObjects(note.userInfo[FolderArtDirectoryKey], directory);
+        XCTAssertEqualObjects(note.userInfo[FolderArtPathKey], cover);
+        return YES;
+    }];
     [resolver artDidArriveInDirectories:[NSSet setWithObject:directory]];
     XCTAssertNil([resolver cloudArtPathForAudioFilePath:track]);
     [self waitForExpectations:@[resolved] timeout:VIBE_TEST_HANG_TIMEOUT];
@@ -885,9 +890,17 @@
     NSString *track = [directory stringByAppendingPathComponent:@"track.mp3"];
     [resolver noteListedDirectories:[NSSet setWithObject:directory]
              artFilenameByDirectory:@{directory: @"cover.jpg"}];
+    // "None" names its folder, and no cover.
+    XCTestExpectation *none = [self expectationForNotification:FolderArtDidResolveNotification object:resolver
+                                                       handler:^BOOL(NSNotification *note) {
+        XCTAssertEqualObjects(note.userInfo[FolderArtDirectoryKey], directory);
+        XCTAssertNil(note.userInfo[FolderArtPathKey]);
+        return YES;
+    }];
 
     XCTAssertNil([resolver displayImageForAudioFilePath:track]);
     XCTAssertNil([resolver displayImageForAudioFilePath:track]);
+    [self waitForExpectations:@[none] timeout:VIBE_TEST_HANG_TIMEOUT];
     XCTAssertEqual(decodes, 0u);
     XCTAssertEqual(skips, 1u);
     XCTAssertFalse([resolver needsBackgroundLoadForAudioFilePath:track]);

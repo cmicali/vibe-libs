@@ -176,7 +176,16 @@ static OSStatus devicePropertyChangedCallback(AudioObjectID inObjectID,
             }
             // Covers a change that landed before either listener attached. A
             // later change queues its own refresh behind this block.
-            [self refreshOutputDevicesCache];
+            // The first snapshot is a change from none, so an observer that
+            // read nil before it hears of it. A failed sweep's retry tells
+            // them instead.
+            if ([self refreshOutputDevicesCache]) {
+                [self notifyObserversUsingBlock:^(id<AudioDeviceManagerObserver> observer) {
+                    if ([observer respondsToSelector:@selector(audioOutputDevicesDidChange)]) {
+                        [observer audioOutputDevicesDidChange];
+                    }
+                }];
+            }
             dispatch_group_leave(self->_listenerSetupGroup);
         });
     }
