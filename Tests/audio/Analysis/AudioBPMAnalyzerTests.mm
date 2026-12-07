@@ -174,4 +174,41 @@ static float VibeTestAnalyze(const std::vector<float> &audio, const std::vector<
     XCTAssertEqual([analyzer finishRanked].count, 0u);
 }
 
+#pragma mark - Genre octave
+
+- (void)testFastHipHopAndRAndBAreHalvedHoweverTheTagIsWritten {
+    for (NSString *genre in @[@"Hip-Hop", @"Hip Hop/Rap", @"Rap & Hip-Hop", @"rap", @"Old School Hip Hop",
+                              @"R&B", @"R& B", @"RnB", @"funk-r-and-b", @"R&B/Neo-Soul", @"Soul"]) {
+        XCTAssertEqual([AudioBPMAnalyzer tempo:184.0f atOctaveForGenre:genre], 92.0f, @"%@", genre);
+    }
+}
+
+- (void)testSlowDrumAndBassAndHouseAreDoubled {
+    for (NSString *genre in @[@"Drum & Bass", @"Drum'n'Bass", @"drum-and-bass", @"D&B", @"DnB", @"Jungle",
+                              @"Intelligent Drum & Bass"]) {
+        XCTAssertEqual([AudioBPMAnalyzer tempo:87.0f atOctaveForGenre:genre], 174.0f, @"%@", genre);
+    }
+    for (NSString *genre in @[@"Deep House", @"tech-house", @"Techno", @"Psy-Trance", @"UK Garage"]) {
+        XCTAssertEqual([AudioBPMAnalyzer tempo:64.0f atOctaveForGenre:genre], 128.0f, @"%@", genre);
+    }
+}
+
+- (void)testATempoInsideItsGenresBoundsIsKept {
+    XCTAssertEqual([AudioBPMAnalyzer tempo:134.0f atOctaveForGenre:@"Hip-Hop"], 134.0f);
+    XCTAssertEqual([AudioBPMAnalyzer tempo:172.0f atOctaveForGenre:@"Drum & Bass"], 172.0f);
+    XCTAssertEqual([AudioBPMAnalyzer tempo:124.0f atOctaveForGenre:@"House"], 124.0f);
+}
+
+- (void)testOtherGenresAndLookalikesAreLeftAlone {
+    for (NSString *genre in @[@"Trap", @"Pop", @"Other", @"", @"Dubstep", @"Hardcore / Hard Techno", @"Rapture"]) {
+        XCTAssertEqual([AudioBPMAnalyzer tempo:184.0f atOctaveForGenre:genre], 184.0f, @"%@", genre);
+        XCTAssertEqual([AudioBPMAnalyzer tempo:70.0f atOctaveForGenre:genre], 70.0f, @"%@", genre);
+    }
+    XCTAssertEqual([AudioBPMAnalyzer tempo:70.0f atOctaveForGenre:nil], 70.0f);
+}
+
+- (void)testNoTempoStaysNone {
+    XCTAssertEqual([AudioBPMAnalyzer tempo:0.0f atOctaveForGenre:@"Drum & Bass"], 0.0f);
+}
+
 @end

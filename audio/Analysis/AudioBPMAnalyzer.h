@@ -47,6 +47,12 @@ NS_ASSUME_NONNULL_BEGIN
 // without the audio. Empty before finish.
 @property (nonatomic, readonly, copy) NSArray<NSArray<NSNumber *> *> *weighedCandidates;
 
+// An analyzed tempo moved an octave when a genre tag says it slipped: hip-hop
+// and R&B above 150 BPM are halved, drum and bass below 120 and house, techno
+// and trance below 95 are doubled. Any other genre, a nil one, or a tempo of 0
+// is returned as it is. Never apply it to a tagged tempo.
++ (float)tempo:(float)tempo atOctaveForGenre:(nullable NSString *)genre;
+
 @end
 
 NS_ASSUME_NONNULL_END
