@@ -1,6 +1,6 @@
 # ui/Controls
 
-Controls an app draws itself. It depends on `core/Graphics`, and on `core/Common` for the weak proxy and the helper macros. It came from Vibe. Its shared files are the equalizer bars and the loading indicator, which both platforms draw the same way. Its `Mac/` half holds the symbol button, the drawn slider and switch, the detent slider, the pitch fader and its panel, two image views, the link label, and the window resize timing. None of it reads an app's settings, strings, or types.
+Controls an app draws itself. It depends on `core/Graphics`, and on `core/Common` for the weak proxy and the helper macros. It came from Vibe. Its shared files are the equalizer bars and the loading indicator, which both platforms draw the same way. Its `Mac/` half holds the symbol button, the drawn slider and switch, the detent slider, the pitch fader and its panel, two image views, the link label, the accent row, and the window resize timing. None of it reads an app's settings, strings, or types.
 
 | File | Owns |
 | --- | --- |
@@ -77,6 +77,10 @@ It fades to its highlight color on hover and dims to half that while pressed. It
 - **`VibeSlider`** runs from 0 to 1. Its fill is `trackFillColor`, or the system accent when that is nil. `knobColor` replaces the system knob. It is a VoiceOver slider that steps 5%. Its spoken value is whatever `accessibilityValueFormatter` returns, so the control formats nothing. It sends its action from the mouse-down, from every drag that moves it, and always from the mouse-up, each from its own event handler. So `NSApp.currentEvent` tells a target which one it was. `moveBySteps:` moves it by whole or fractional 5% steps, and sends the action when it moved.
 - **`VibeSwitch`** matches the small `NSSwitch`, with its slide, Space under full keyboard access, and a VoiceOver checkbox of the switch subrole. Setting `state` neither slides nor sends the action.
 - **`VibeDetentSlider`** is an `NSSlider` with a detent, in a file of its own. It draws ticks above and below the track at `detentValue`, where its action snaps.
+
+### VibeAccentRowView
+
+A source-list row that draws its selection as a capsule in an app's own accent, where the source list draws its own: 8-point corners, inset 10 points from each side. **Nil `accentColor` keeps the table's own selection.** Set, the table's `selectionHighlightStyle` must be None, and the row gives its cells the normal background style, so they choose their own colors. `unemphasizedFillColor` fills the capsule while the row is not emphasized, and nil keeps the accent. The fill resolves against the row's own appearance, so a dynamic color follows a light or dark flip. `updateAccent` runs on every change to the selection, the emphasis, the accent, the layout, or the appearance. A subclass re-colors its cells there, after super. An app pushes the accent into each row it makes and into the rows on screen when the accent changes, never through `reloadData`.
 
 ### The pitch fader
 
