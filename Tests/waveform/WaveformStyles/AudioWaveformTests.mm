@@ -1517,6 +1517,31 @@ static WaveformRenderer *VibeHostedRenderer(NSString *identifier, CGRect bounds,
     return renderer;
 }
 
+// A quarter-second tone shows individual cycles even at the whole-track zoom.
+- (void)testDetailedKeepsTheSlopesOfAShortToneVisible {
+    std::vector<VibeTestBin> bins(11025);
+    for (size_t i = 0; i < bins.size(); i++) {
+        float sample = (float)sin(2 * M_PI * 440 * i / 44100);
+        bins[i] = {sample, sample, sample * sample};
+    }
+    auto waveform = VibeTestWaveform(bins);
+    CGRect bounds = CGRectMake(0, 0, 1000, 75);
+    for (NSString *style in [WaveformRendererRegistry typeIdentifiersForIdentifier:@"detailed"]) {
+        for (CGFloat scale : {1.0, 2.0, 3.0}) {
+            WaveformRenderer *renderer = VibeHostedRenderer(style, bounds, scale, NO);
+            [renderer updateWaveform:bounds progress:0 waveform:waveform.get()];
+            [renderer settleMorphImmediately];
+            VibeTestPicture picture = VibePictureOf(VibeMaskLayer(renderer));
+            XCTAssertEqual(picture.width, (size_t)(1000 * scale));
+            if (!picture.width) continue;
+            CGFloat ink = VibeLitWidth(picture, 0, picture.width, picture.height / 2);
+            CGFloat widthPerCrossing = ink / (2 * 110 * scale);
+            XCTAssertGreaterThan(widthPerCrossing, 0.5, @"%@ at %gx", style, scale);
+            XCTAssertLessThan(widthPerCrossing, 3, @"the space between cycles stays open");
+        }
+    }
+}
+
 // A streaming load's deliveries, each eased a few frames, then settled: each
 // picture redraws only the stretch the decode reached, into pixels recycled
 // from the frames before. Each settled picture must be the one a renderer
