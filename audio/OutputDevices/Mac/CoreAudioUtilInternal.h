@@ -16,7 +16,9 @@ BOOL VibeWriteDeviceProperty(AudioObjectID object, AudioObjectPropertySelector s
                              const void *value, UInt32 size);
 
 // Reads each control's level relative to its own maximum, main or the louder channel.
-BOOL VibeReadRelativeOutputLevel(AudioDeviceID deviceID, Float32 *decibels, typeof(AudioObjectGetPropertyData) *read);
+typedef OSStatus (*VibeOutputPropertyRead)(AudioObjectID, const AudioObjectPropertyAddress *, UInt32,
+                                           const void *, UInt32 *, void *);
+BOOL VibeReadRelativeOutputLevel(AudioDeviceID deviceID, Float32 *decibels, VibeOutputPropertyRead read);
 
 // The stream's first device channel, one-based. CoreAudioUtil+BitPerfect.m
 // defines it.

@@ -200,7 +200,7 @@ static BOOL VibeReadOutputControl(AudioDeviceID deviceID, AudioObjectPropertySel
     return read && validVolume && validBalance && validPan;
 }
 
-BOOL VibeReadRelativeOutputLevel(AudioDeviceID deviceID, Float32 *decibels, typeof(AudioObjectGetPropertyData) *read) {
+BOOL VibeReadRelativeOutputLevel(AudioDeviceID deviceID, Float32 *decibels, VibeOutputPropertyRead read) {
     *decibels = 0;
     if (deviceID == kAudioObjectUnknown) return NO;
     BOOL found = NO;
