@@ -657,7 +657,8 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
 
 - (void)setOutputBitsOnQueue:(uint32_t)bits deviceVolumeDecibels:(double)decibels {
     _outputBits = bits;
-    _deviceVolumeDecibels = isfinite(decibels) ? MIN(decibels, 0) : 0;
+    if (decibels == -INFINITY) decibels = -kVibeLoudnessCompensationMaxAttenuationDB;
+    _deviceVolumeDecibels = isfinite(decibels) ? decibels : 0;
     [self applyDitherOnQueue];
     [self applyLoudnessCompensationOnQueue];
 }
@@ -885,7 +886,8 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
         @"enabled": @(self.loudnessCompensation),
         @"engaged": @(compensation && VibeLoudnessCompensationEngaged(compensation)),
         @"attenuationDB": @(compensation ? VibeLoudnessCompensationAttenuationDB(compensation) : 0),
-        @"bassBoostDB": @(compensation ? VibeLoudnessCompensationBassBoostDB(compensation) : 0),
+        @"bassBoostDB": @(compensation ? VibeLoudnessCompensationRenderedBassBoostDB(compensation) : 0),
+        @"deviceVolumeDB": @(_deviceVolumeDecibels),
         @"sampleRate": @(compensation ? VibeLoudnessCompensationSampleRate(compensation) : 0),
         @"renders": @(compensation ? VibeLoudnessCompensationRenders(compensation) : 0),
     };

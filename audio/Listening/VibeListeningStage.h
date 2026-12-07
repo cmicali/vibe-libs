@@ -50,7 +50,8 @@ uint64_t VibeListeningStageRenders(const VibeListeningStage *stage);  // slices 
 #pragma mark - The audio thread
 
 // `frames` of `channels`, the stage's channel count of buffers, in place.
-void VibeListeningStageRender(VibeListeningStage *stage, float *_Nonnull const *_Nonnull channels,
+// Returns whether the output included processed audio in this call.
+BOOL VibeListeningStageRender(VibeListeningStage *stage, float *_Nonnull const *_Nonnull channels,
                               uint32_t frames) CA_REALTIME_API;
 
 #ifdef __cplusplus

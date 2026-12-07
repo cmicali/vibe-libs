@@ -36,7 +36,8 @@
     uint32_t channels = busFormat.channelCount;
     _mix = calloc(1, sizeof(VibeVoiceMix));
     size_t ringFloats = (size_t)kVoiceSlots * channels * capacity;
-    _mixStorage = calloc(ringFloats + kVibeVoiceBusMaxRenderFrames, sizeof(float));
+    size_t audioFloats = ringFloats + kVibeVoiceBusMaxRenderFrames;
+    _mixStorage = calloc(1, audioFloats * sizeof(float) + (size_t)kVoiceSlots * capacity);
     if (!_mix || !_mixStorage) {
         return nil;
     }
@@ -48,6 +49,7 @@
         for (uint32_t channel = 0; channel < channels; channel++) {
             _mix->rings[slot][channel] = _mixStorage + ((size_t)slot * channels + channel) * capacity;
         }
+        _mix->slots[slot].conversionRing = (uint8_t *)(_mixStorage + audioFloats) + (size_t)slot * capacity;
         atomic_init(&_mix->slots[slot].endOfStream, kUnset);
         atomic_init(&_mix->slots[slot].boundary, kUnset);
         atomic_init(&_mix->slots[slot].cut, kUnset);

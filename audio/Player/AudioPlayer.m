@@ -49,6 +49,7 @@ VibeAudioFileOpener const VibePlayerFileOpener =
 @implementation AudioPlayer {
     float                   _maxPitch;
     float                   _volume;
+    BOOL                    _volumeUpdatePending; // under _stateLock
     // The fade-in length for the play in flight: the user's crossfade when it
     // replaced an audibly playing track, the declick minimum otherwise.
     uint64_t                _incomingFadeMilliseconds;
@@ -1397,17 +1398,23 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
 - (void)setVolume:(float)volume {
     volume = clampRange(volume, 0.0f, 1.0f);
     os_unfair_lock_lock(&_stateLock);
-    BOOL changed = _volume != volume;
-    _volume = volume;
-    os_unfair_lock_unlock(&_stateLock);
-    if (!changed) {
+    if (_volume == volume) {
+        os_unfair_lock_unlock(&_stateLock);
         return;
     }
+    _volume = volume;
     VibeMasterBusSetVolume(_masterBus, volume * volume * volume);
+    BOOL pending = _volumeUpdatePending;
+    _volumeUpdatePending = YES;
+    os_unfair_lock_unlock(&_stateLock);
+    if (pending) return;
     dispatch_async(_queue, ^{
+        os_unfair_lock_lock(&self->_stateLock);
+        self->_volumeUpdatePending = NO;
+        os_unfair_lock_unlock(&self->_stateLock);
         [self applyLoudnessCompensationOnQueue];
 #if TARGET_OS_OSX
-        [self refoldBitPerfectReportForPlayerVolumeOnQueue:volume];
+        [self refoldBitPerfectReportForPlayerVolumeOnQueue:self.volume];
 #endif
     });
 }

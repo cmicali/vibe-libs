@@ -107,9 +107,8 @@ typedef struct {
     _Atomic int32_t readsAllowed;   // the queue clears it for a declick retire
     // Queue.
     _Atomic uint64_t ramp;
-    // Decoder: whether the stream this slot plays is resampled or remixed
-    // before the ring. It follows the decoder's current file.
-    _Atomic int32_t converted;
+    // The decoder writes one flag beside each audio frame before publishing written.
+    uint8_t *conversionRing;
     // Queue: the successor's file gain, which the render takes on the
     // boundary frame. Written before the hand-off's release publishes the
     // successor, which waits until the render has crossed the boundary before
@@ -207,6 +206,7 @@ static inline AudioTimeStamp VibeStampRead(const VibeVoiceStamp *field) {
     AVAudioPCMBuffer *readBuffer;    // the file's processing format
     AVAudioPCMBuffer *mixBuffer;     // the bus's channels at the file's rate, what a resampler takes after the mix
     AVAudioPCMBuffer *stageBuffer;   // the bus format, what the ring takes; one per slot for the bus's life
+    BOOL chunkConverted;             // conversion of the samples now in stageBuffer
     NSData *mixMap;                  // Float32[source channels][bus channels], when channel counts or layouts differ
     NSError *failure;               // decoder writes, queue reads under _tableLock
     NSDictionary *conversion;        // how the file reaches the bus, for conversionOfVoice:; _tableLock; nil = direct

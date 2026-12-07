@@ -657,7 +657,7 @@ static void VibeListeningRetire(VibeListeningStage *stage, VibeListeningProgram 
 // Renders the first frames of a chunk and returns how many. A warm-up's end
 // splits a chunk, so the fade starts on the frame after it. So does a step's
 // end, so the next step starts on the frame after it.
-static uint32_t VibeListeningChunk(VibeListeningStage *stage, float *const *buffers, uint32_t frames) CA_REALTIME_API {
+static uint32_t VibeListeningChunk(VibeListeningStage *stage, float *const *buffers, uint32_t frames, BOOL *changed) CA_REALTIME_API {
     uint32_t channels = stage->channels;
     if (!stage->fading) {
         VibeListeningProgram *next = atomic_exchange_explicit(&stage->pending, NULL, memory_order_acquire);
@@ -699,6 +699,7 @@ static uint32_t VibeListeningChunk(VibeListeningStage *stage, float *const *buff
         // While warming, the new program runs unheard on the copy and the old
         // one is heard. Then the old one runs on the copy and fades out.
         BOOL warming = stage->warmUpFrames > 0;
+        *changed |= (stage->previous && !stage->previous->neutral) || (!warming && stage->current && !stage->current->neutral);
         if (warming) {
             frames = MIN(frames, stage->warmUpFrames);
         }
@@ -735,6 +736,7 @@ static uint32_t VibeListeningChunk(VibeListeningStage *stage, float *const *buff
         }
     }
     else {
+        *changed |= stage->current && !stage->current->neutral;
         VibeListeningProgramRun(stage->current, buffers, channels, frames);
     }
     for (uint32_t c = 0; c < channels; c++) {
@@ -754,10 +756,11 @@ static uint32_t VibeListeningChunk(VibeListeningStage *stage, float *const *buff
     return frames;
 }
 
-void VibeListeningStageRender(VibeListeningStage *stage, float *const *channels, uint32_t frames) CA_REALTIME_API {
+BOOL VibeListeningStageRender(VibeListeningStage *stage, float *const *channels, uint32_t frames) CA_REALTIME_API {
     if (stage->resting && !atomic_load_explicit(&stage->pending, memory_order_relaxed)) {
-        return;
+        return NO;
     }
+    BOOL changed = NO;
     float *chunk[kVibeListeningMaxChannels] = {NULL};
     for (uint32_t offset = 0; offset < frames;) {
         uint32_t count = frames - offset < kChunkFrames ? frames - offset : kChunkFrames;
@@ -767,7 +770,7 @@ void VibeListeningStageRender(VibeListeningStage *stage, float *const *channels,
         for (uint32_t c = 1; c < stage->channels; c++) {
             chunk[c] = channels[c] + offset;
         }
-        offset += VibeListeningChunk(stage, chunk, count);
+        offset += VibeListeningChunk(stage, chunk, count, &changed);
     }
     stage->resting = !stage->fading && !stage->target && (!stage->current || stage->current->neutral);
     // A resting stage skips its chunks, so it clears this here.
@@ -778,6 +781,7 @@ void VibeListeningStageRender(VibeListeningStage *stage, float *const *channels,
     atomic_store_explicit(&stage->reportLastClipFrame, stage->lastClipFrame, memory_order_relaxed);
     atomic_store_explicit(&stage->reportFrames, stage->frames, memory_order_relaxed);
     atomic_store_explicit(&stage->renders, stage->rendered, memory_order_relaxed);
+    return changed;
 }
 
 VIBE_REALTIME_END

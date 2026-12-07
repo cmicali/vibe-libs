@@ -54,6 +54,9 @@ static inline VibeStereoBufferList VibeStereoBufferListSpan(const AudioBufferLis
 typedef OSStatus (*VibeVarispeedInputProc)(void *context, const AudioTimeStamp *stamp, UInt32 frames,
                                            AudioBufferList *into) CA_REALTIME_API;
 
+typedef OSStatus (*VibeVarispeedMarkedInputProc)(void *context, const AudioTimeStamp *stamp, UInt32 frames,
+                                                 AudioBufferList *into, uint8_t *_Nullable marks) CA_REALTIME_API;
+
 #pragma mark - The queue
 
 // A stage at zero pitch for slices of up to `maxFrames` of `channels` (1 or
@@ -97,6 +100,9 @@ uint64_t VibeVarispeedHistoryWrites(const VibeVarispeed *stage); // into its his
 // skipped or repeated.
 OSStatus VibeVarispeedRender(VibeVarispeed *stage, VibeVarispeedInputProc input, void *context, const AudioTimeStamp *stamp,
                              UInt32 frames, AudioBufferList *out) CA_REALTIME_API;
+// Each output frame carries its source mark or 1 when the converter produced it.
+OSStatus VibeVarispeedRenderMarked(VibeVarispeed *stage, VibeVarispeedMarkedInputProc input, void *context, const AudioTimeStamp *stamp,
+                             UInt32 frames, AudioBufferList *out, uint8_t * _Nullable marks) CA_REALTIME_API;
 
 #ifdef __cplusplus
 }

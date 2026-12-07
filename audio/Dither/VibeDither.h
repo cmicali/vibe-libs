@@ -35,9 +35,9 @@ void VibeDitherFree(VibeDither *_Nullable stage);
 // next slice. 16 and 24 are dithered. Anything else, 0 included, passes
 // through.
 void VibeDitherSetBits(VibeDither *stage, uint32_t bits);
-uint32_t VibeDitherBits(const VibeDither *stage);
+uint32_t VibeDitherBits(const VibeDither *stage) CA_REALTIME_API;
 // Whether `bits` is a depth the stage dithers to.
-BOOL VibeDitherSupportsBits(uint32_t bits);
+BOOL VibeDitherSupportsBits(uint32_t bits) CA_REALTIME_API;
 
 // From any thread, for the reports. The depth the last slice was rounded to,
 // or 0 when it passed through.
@@ -51,6 +51,10 @@ uint64_t VibeDitherRenders(const VibeDither *stage);  // slices it rounded
 // depth the stage doesn't dither to, the slice is left untouched.
 void VibeDitherRender(VibeDither *stage, float *_Nonnull const *_Nonnull buffers, uint32_t channels,
                       uint32_t frames, BOOL changed) CA_REALTIME_API;
+
+// If only part of the slice changed, mask selects its frames. NULL selects them all.
+void VibeDitherRenderMarked(VibeDither *stage, float *_Nonnull const *_Nonnull buffers, uint32_t channels, uint32_t frames,
+                      BOOL changed, const uint8_t * _Nullable mask) CA_REALTIME_API;
 
 #pragma mark - The math
 

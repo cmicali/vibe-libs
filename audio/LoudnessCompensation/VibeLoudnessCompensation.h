@@ -32,12 +32,12 @@ typedef struct VibeLoudnessCompensation VibeLoudnessCompensation;
 // The most channels a stage takes.
 enum { kVibeLoudnessCompensationMaxChannels = 8 };
 // The filters that play the boost.
-enum { kVibeLoudnessCompensationBands = 4 };
+enum { kVibeLoudnessCompensationBands = 15 };
 
 // The level full volume is taken to be, in phon.
 static const double kVibeLoudnessCompensationReferencePhon = 83;
 // The attenuation the fit follows, in dB. A deeper one plays this one's boost.
-static const double kVibeLoudnessCompensationMaxAttenuationDB = 60;
+static const double kVibeLoudnessCompensationMaxAttenuationDB = 83;
 // The most boost at any frequency, in dB.
 static const double kVibeLoudnessCompensationMaxBoostDB = 12;
 // The frequency the bass boost is reported at.
@@ -58,10 +58,12 @@ void VibeLoudnessCompensationFree(VibeLoudnessCompensation *_Nullable stage);
 // thread at a time. It frees what the render has left. NO when it can't
 // allocate: the last boost plays on.
 BOOL VibeLoudnessCompensationSetAttenuation(VibeLoudnessCompensation *stage, double attenuationDB);
-// The last attenuation published, held to 0...60 dB.
+// The last attenuation published, held at the zero-phon contour.
 double VibeLoudnessCompensationAttenuationDB(const VibeLoudnessCompensation *stage);
 // The last published boost at 50 Hz, as its filters play it, in dB. 0 at no attenuation.
 double VibeLoudnessCompensationBassBoostDB(const VibeLoudnessCompensation *stage);
+// The bass boost of the last render, including a transition between settings.
+double VibeLoudnessCompensationRenderedBassBoostDB(const VibeLoudnessCompensation *stage);
 
 // From any thread, the audio thread included: fixed at create.
 uint32_t VibeLoudnessCompensationChannels(const VibeLoudnessCompensation *stage) CA_REALTIME_API;

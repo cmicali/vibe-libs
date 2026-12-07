@@ -447,7 +447,7 @@ static void VibeLoudnessLimit(VibeLoudnessEqualizer *stage, uint32_t frames) CA_
 }
 
 // The dry input and the wet signal, by the switch's share.
-static void VibeLoudnessMix(VibeLoudnessEqualizer *stage, float *const *channels, uint32_t offset, uint32_t frames,
+static BOOL VibeLoudnessMix(VibeLoudnessEqualizer *stage, float *const *channels, uint32_t offset, uint32_t frames,
                             BOOL wanted) CA_REALTIME_API {
     uint32_t count = stage->channels;
     // Settled on, the chunk is the wet signal; warming, it is the input.
@@ -455,12 +455,13 @@ static void VibeLoudnessMix(VibeLoudnessEqualizer *stage, float *const *channels
         for (uint32_t c = 0; c < count; c++) {
             VibeLoudnessCopy(channels[c] + offset, stage->wet[c], frames);
         }
-        return;
+        return YES;
     }
     if (wanted && stage->mix == 0.0f && stage->warm >= frames) {
         stage->warm -= frames;
-        return;
+        return NO;
     }
+    BOOL changed = NO;
     for (uint32_t i = 0; i < frames; i++) {
         float mix = stage->mix;
         if (!wanted) {
@@ -476,19 +477,21 @@ static void VibeLoudnessMix(VibeLoudnessEqualizer *stage, float *const *channels
         if (mix == 0.0f) {
             continue;
         }
+        changed = YES;
         for (uint32_t c = 0; c < count; c++) {
             float *sample = channels[c] + offset + i;
             float wet = stage->wet[c][i];
             *sample = mix == 1.0f ? wet : *sample + mix * (wet - *sample);
         }
     }
+    return changed;
 }
 
-void VibeLoudnessEqualizerRender(VibeLoudnessEqualizer *stage, float *const *channels, uint32_t frames) CA_REALTIME_API {
+BOOL VibeLoudnessEqualizerRender(VibeLoudnessEqualizer *stage, float *const *channels, uint32_t frames) CA_REALTIME_API {
     BOOL wanted = atomic_load_explicit(&stage->enabled, memory_order_relaxed) != 0;
     if (!stage->running) {
         if (!wanted) {
-            return;
+            return NO;
         }
         VibeLoudnessReset(stage);
         stage->running = YES;
@@ -496,6 +499,7 @@ void VibeLoudnessEqualizerRender(VibeLoudnessEqualizer *stage, float *const *cha
         stage->warm = stage->frameSize + stage->lookAhead;
         atomic_store_explicit(&stage->engaged, 1, memory_order_relaxed);
     }
+    BOOL changed = NO;
     for (uint32_t done = 0; done < frames; ) {
         uint32_t count = MIN(stage->half - stage->position, frames - done);
         for (uint32_t c = 0; c < stage->channels; c++) {
@@ -504,7 +508,7 @@ void VibeLoudnessEqualizerRender(VibeLoudnessEqualizer *stage, float *const *cha
         }
         stage->position += count;
         VibeLoudnessLimit(stage, count);
-        VibeLoudnessMix(stage, channels, done, count, wanted);
+        changed |= VibeLoudnessMix(stage, channels, done, count, wanted);
         if (stage->position == stage->half) {
             VibeLoudnessHop(stage);
         }
@@ -516,9 +520,10 @@ void VibeLoudnessEqualizerRender(VibeLoudnessEqualizer *stage, float *const *cha
         atomic_store_explicit(&stage->engaged, 0, memory_order_relaxed);
         atomic_store_explicit(&stage->reportGain, 1.0f, memory_order_relaxed);
         atomic_store_explicit(&stage->reportLimitGain, 1.0f, memory_order_relaxed);
-        return;
+        return changed;
     }
     atomic_store_explicit(&stage->reportGain, stage->gain, memory_order_relaxed);
     atomic_store_explicit(&stage->reportLimitGain, stage->limitGain, memory_order_relaxed);
+    return changed;
 }
 VIBE_REALTIME_END

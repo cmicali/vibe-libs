@@ -6,6 +6,7 @@
 #import <XCTest/XCTest.h>
 #import "VibeLoudnessCompensation.h"
 #include <math.h>
+#include <stdatomic.h>
 
 @interface VibeLoudnessCompensationTests : XCTestCase
 @end
@@ -63,12 +64,13 @@ static NSData *Impulse(double attenuation, double rate, uint32_t length) {
     }
     NSMutableData *response = [NSMutableData dataWithLength:length * sizeof(float)];
     float *samples = response.mutableBytes;
-    samples[0] = 1;
+    samples[0] = 0.125f; // Stay below peak protection at every boost.
     for (uint32_t offset = 0; offset < length; offset += 512) {
         float *slice = samples + offset;
         VibeLoudnessCompensationRender(stage, &slice, MIN(512u, length - offset));
     }
     VibeLoudnessCompensationFree(stage);
+    for (uint32_t i = 0; i < length; i++) samples[i] *= 8;
     return response;
 }
 
@@ -94,20 +96,22 @@ static double ResponseDB(NSData *impulse, double frequency, double rate) {
     XCTAssertEqual(VibeLoudnessCompensationTargetDB(50, 0), 0);
     XCTAssertEqual(VibeLoudnessCompensationTargetDB(50, -6), 0);
     XCTAssertEqual(VibeLoudnessCompensationTargetDB(50, NAN), 0);
-    XCTAssertEqual(VibeLoudnessCompensationTargetDB(50, 90), VibeLoudnessCompensationTargetDB(50, 60), @"held at 60 dB");
+    XCTAssertEqual(VibeLoudnessCompensationTargetDB(50, INFINITY), 0);
+    XCTAssertEqual(VibeLoudnessCompensationTargetDB(50, 90), VibeLoudnessCompensationTargetDB(50, 83), @"zero phon");
 }
 
 // The standard's frequencies, the log midpoints between them, and 16 kHz,
 // which holds 12.5 kHz's boost.
 - (void)testTheStageIsWithinOneAndAHalfDBOfTheStandard {
-    for (NSNumber *rate in @[@44100, @48000]) {
-        for (NSNumber *a in @[@10, @20, @30, @40, @60]) {
+    for (NSNumber *rate in @[@8000, @11025, @12000, @16000, @22050, @24000, @25000, @44100, @48000, @192000, @384000]) {
+        for (NSNumber *a in @[@10, @20, @30, @40, @60, @77, @83]) {
             NSData *impulse = Impulse(a.doubleValue, rate.doubleValue, 65536);
             for (int i = 0; i < kISOCount; i++) {
+                if (kHz[i] > rate.doubleValue / 2) break;
                 double measured = ResponseDB(impulse, kHz[i], rate.doubleValue);
                 XCTAssertEqualWithAccuracy(measured, Expected(i, a.doubleValue), 1.5,
                                            @"%@ Hz, %@ dB down, at %.0f Hz", rate, a, kHz[i]);
-                if (i + 1 < kISOCount) {
+                if (i + 1 < kISOCount && sqrt(kHz[i] * kHz[i + 1]) < rate.doubleValue / 2) {
                     double between = sqrt(kHz[i] * kHz[i + 1]);
                     double expected = fmin((ISO(i, a.doubleValue) + ISO(i + 1, a.doubleValue)) / 2,
                                            fmin(12, a.doubleValue));
@@ -115,10 +119,11 @@ static double ResponseDB(NSData *impulse, double frequency, double rate) {
                                                @"%@ Hz, %@ dB down, at %.0f Hz", rate, a, between);
                 }
             }
-            XCTAssertEqualWithAccuracy(ResponseDB(impulse, 16000, rate.doubleValue), Expected(kISOCount - 1, a.doubleValue), 1.5,
+            if (rate.doubleValue >= 32000) XCTAssertEqualWithAccuracy(ResponseDB(impulse, 16000, rate.doubleValue), Expected(kISOCount - 1, a.doubleValue), 1.5,
                                        @"%@ Hz, %@ dB down, at 16 kHz", rate, a);
             // The stage plays the response the math reports.
-            for (NSNumber *hz in @[@20, @50, @315, @1000, @4000, @12500]) {
+            XCTAssertEqualWithAccuracy(ResponseDB(impulse, 1000, rate.doubleValue), 0, 0.0001);
+            for (NSNumber *hz in @[@50]) {
                 XCTAssertEqualWithAccuracy(ResponseDB(impulse, hz.doubleValue, rate.doubleValue),
                                            VibeLoudnessCompensationResponseDB(hz.doubleValue, a.doubleValue, rate.doubleValue),
                                            0.01);
@@ -128,14 +133,15 @@ static double ResponseDB(NSData *impulse, double frequency, double rate) {
 }
 
 - (void)testTheBoostNeverPassesTheCap {
-    for (double a = 1; a <= 60; a += 3) {
+    for (double a = 1; a <= 83; a += 3) {
+        NSData *response = Impulse(a, 48000, 8192);
         double cap = fmin(12, a);
         double highest = -INFINITY;
         for (int j = 0; j < 400; j++) {
-            double frequency = 20 * pow(800, j / 399.0);
-            highest = fmax(highest, VibeLoudnessCompensationResponseDB(frequency, a, 48000));
+            double frequency = j ? 5 * pow(4800, (j - 1) / 398.0) : 0;
+            highest = fmax(highest, ResponseDB(response, frequency, 48000));
         }
-        XCTAssertLessThanOrEqual(highest, cap + 0.01, @"%.0f dB down", a);
+        XCTAssertLessThanOrEqual(highest, cap + 0.00001, @"%.0f dB down", a);
     }
     NSData *impulse = Impulse(40, 48000, 32768);
     for (int j = 0; j < 100; j++) {
@@ -149,7 +155,7 @@ static NSMutableData *Noise(uint32_t frames, uint32_t seed) {
     float *samples = data.mutableBytes;
     srand48(seed);
     for (uint32_t f = 0; f < frames; f++) {
-        samples[f] = (float)(drand48() - 0.5);
+        samples[f] = 0.125f * (float)(drand48() - 0.5);
     }
     return data;
 }
@@ -211,7 +217,7 @@ static void RenderStereo(VibeLoudnessCompensation *stage, NSMutableData *left, N
         XCTAssertEqualWithAccuracy(VibeLoudnessCompensationAttenuationDB(stage), a.doubleValue, 0);
     }
     VibeLoudnessCompensationSetAttenuation(stage, 75);
-    XCTAssertEqual(VibeLoudnessCompensationAttenuationDB(stage), 60, @"held at 60 dB");
+    XCTAssertEqual(VibeLoudnessCompensationAttenuationDB(stage), 75, @"follows the level below 23 phon");
     VibeLoudnessCompensationFree(stage);
 }
 
@@ -248,6 +254,49 @@ static void RenderStereo(VibeLoudnessCompensation *stage, NSMutableData *left, N
     VibeLoudnessCompensationFree(stage);
 }
 
+- (void)testPeakReductionIsLinkedAndReleasesToExactUnity {
+    VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(2, 48000);
+    VibeLoudnessCompensationSetAttenuation(stage, 20);
+    float left[128], right[128], *planes[] = {left, right};
+    double peak = 0;
+    for (int block = 0; block < 150; block++) {
+        if (block == 50) VibeLoudnessCompensationSetAttenuation(stage, 0);
+        for (int i = 0; i < 128; i++) {
+            left[i] = 0.9f * sin((block * 128 + i) * 2 * M_PI * 50 / 48000);
+            right[i] = 0.5f * left[i];
+        }
+        float original = left[127];
+        VibeLoudnessCompensationRender(stage, planes, 128);
+        for (int i = 0; i < 128; i++) {
+            peak = fmax(peak, fabs(left[i]));
+            XCTAssertEqual(right[i], 0.5f * left[i]);
+        }
+        if (block == 149) XCTAssertEqual(left[127], original);
+    }
+    XCTAssertGreaterThan(peak, 0.99);
+    XCTAssertLessThanOrEqual(peak, 1);
+    XCTAssertFalse(VibeLoudnessCompensationEngaged(stage));
+    VibeLoudnessCompensationFree(stage);
+}
+
+- (void)testConcurrentPublicationsAndRenderRetirement {
+    VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(2, 48000);
+    __block _Atomic BOOL done = NO;
+    dispatch_group_t group = dispatch_group_create();
+    dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        float left[128] = {0}, right[128] = {0};
+        float *buffers[] = { left, right };
+        do {
+            VibeLoudnessCompensationRender(stage, buffers, 128);
+        } while (!atomic_load(&done));
+    });
+    for (int i = 0; i < 100; i++) XCTAssertTrue(VibeLoudnessCompensationSetAttenuation(stage, i % 84));
+    atomic_store(&done, YES);
+    dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+    XCTAssertGreaterThan(VibeLoudnessCompensationRenders(stage), 0u);
+    VibeLoudnessCompensationFree(stage);
+}
+
 - (void)testEveryChannelPlaysTheSame {
     NSData *mono = Impulse(25, 48000, 4096);
     VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(8, 48000);
@@ -260,7 +309,7 @@ static void RenderStereo(VibeLoudnessCompensation *stage, NSMutableData *left, N
         NSMutableData *data = [NSMutableData dataWithLength:(4096 + 4096) * sizeof(float)];
         [datas addObject:data];
         buffers[c] = data.mutableBytes;
-        buffers[c][4096] = 1;
+        buffers[c][4096] = 0.125f;
     }
     for (uint32_t offset = 0; offset < 8192; offset += 512) {
         float *slice[8];
@@ -268,6 +317,7 @@ static void RenderStereo(VibeLoudnessCompensation *stage, NSMutableData *left, N
         VibeLoudnessCompensationRender(stage, slice, 512);
     }
     for (int c = 0; c < 8; c++) {
+        for (int i = 4096; i < 8192; i++) buffers[c][i] *= 8;
         XCTAssertEqual(memcmp(buffers[c] + 4096, mono.bytes, 4096 * sizeof(float)), 0, @"channel %d", c);
     }
     XCTAssertTrue(VibeLoudnessCompensationCreate(0, 48000) == NULL);

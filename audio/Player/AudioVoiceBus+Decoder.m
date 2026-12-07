@@ -145,18 +145,10 @@ static void VibeApplyMixMap(const float *map, AVAudioPCMBuffer *source, AVAudioP
 }
 
 // conversionOfVoice: reads under the table lock, so prepare writes there too.
-// The slot's `converted` follows it, for dither. It changes when the decoder
-// reaches a file, which runs ahead of the render by what the ring holds.
 - (void)setConversion:(NSDictionary *)conversion forRecord:(AudioVoiceRecord *)record {
     os_unfair_lock_lock(&_tableLock);
     record->conversion = conversion;
     os_unfair_lock_unlock(&_tableLock);
-    int32_t converted = [conversion[@"mixed"] boolValue] || [conversion[@"resampled"] boolValue];
-    for (NSUInteger s = 0; s < kVoiceSlots; s++) {
-        if (_records[s] == record) {
-            atomic_store_explicit(&_mix->slots[s].converted, converted, memory_order_relaxed);
-        }
-    }
 }
 
 #pragma mark - Failures
@@ -619,6 +611,7 @@ static BOOL VibeAllowReadsForSlot(AudioFileHandle *file, VibeVoiceSlot *slot) {
         record->stream = VibeStreamFlushing;
     }
     BOOL final = NO;
+    record->chunkConverted = record->resampler != NULL || record->mixMap != nil;
     uint32_t frames = [self produceChunkForSlot:slot final:&final];
     if (record->readInterrupted) {
         record->readInterrupted = NO;
@@ -772,6 +765,8 @@ static BOOL VibeAllowReadsForSlot(AudioFileHandle *file, VibeVoiceSlot *slot) {
         uint32_t index = (uint32_t)(written & _mix->mask);
         uint32_t untilWrap = _mix->capacity - index;
         uint32_t first = frames < untilWrap ? frames : untilWrap;
+        memset(s->conversionRing + index, record->chunkConverted, first);
+        memset(s->conversionRing, record->chunkConverted, frames - first);
         for (uint32_t c = 0; c < _mix->channels; c++) {
             const float *source = record->stageBuffer.floatChannelData[c];
             memcpy(_mix->rings[slot][c] + index, source, first * sizeof(float));

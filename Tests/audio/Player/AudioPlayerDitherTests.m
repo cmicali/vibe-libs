@@ -8,6 +8,14 @@
 
 #import "AudioPlayerCodedTestCase.h"
 #import "AudioPlayer+Diagnostics.h"
+#import "CoreAudioUtil.h"
+#import <objc/runtime.h>
+#import <stdatomic.h>
+
+@interface AudioPlayer (OutputFactsTest)
+- (void)watchOutputFactsOnQueue:(AudioDeviceID)device;
+- (void)stopWatchingOutputFactsOnQueue;
+@end
 
 @interface AudioPlayerDitherTests : AudioPlayerCodedTestCase
 @end
@@ -124,6 +132,7 @@
 
     [_player setBitPerfectOutput:NO exclusiveOutput:NO enableFX:NO allowAnyDevice:NO];
     [_player runSyncOnQueue:^{}];
+    [self render:1024];
     counts = _player.debugRenderCounts;
     XCTAssertEqualObjects(counts[@"loudnessCompensation"], @YES);
     XCTAssertEqualWithAccuracy([counts[@"loudnessCompensationAttenuation"] doubleValue], -60 * log10(0.5) + 10, 1e-9);
@@ -133,7 +142,8 @@
     [_player runSyncOnQueue:^{}];
     counts = _player.debugRenderCounts;
     XCTAssertEqualObjects(counts[@"loudnessCompensationAttenuation"], @0, @"off is no attenuation");
-    XCTAssertEqualObjects(counts[@"loudnessCompensationBassBoost"], @0);
+    [self render:1024];
+    XCTAssertEqualObjects(_player.debugRenderCounts[@"loudnessCompensationBassBoost"], @0);
 }
 
 // A volume change crossfades the filters, so the output moves no faster
@@ -155,6 +165,262 @@
         worst = MAX(worst, fabs((double)[self frame:i][0] - [self frame:i - 1][0]));
     }
     XCTAssertLessThan(worst, 0.003, @"a step of %g", worst);
+}
+
+- (NSURL *)toneAtRate:(double)rate withBadSample:(BOOL)bad {
+    AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate channels:2];
+    AVAudioFrameCount frames = (AVAudioFrameCount)rate * 2;
+    AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:frames];
+    buffer.frameLength = frames;
+    for (uint32_t i = 0; i < frames; i++) {
+        float tone = 0.89125f * sin(2 * M_PI * 50 * i / rate);
+        buffer.floatChannelData[0][i] = bad ? (i == 24000 ? NAN : 0) : tone;
+        buffer.floatChannelData[1][i] = tone;
+    }
+    NSURL *url = [_temporary URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".wav"]];
+    XCTAssertNotNil(VibeWriteFixture(url, buffer, NULL));
+    return url;
+}
+
+- (void)checkPeakWithDeviceCut:(double)deviceCut returnToFull:(BOOL)returnToFull {
+    NSURL *url = [self toneAtRate:48000 withBadSample:NO];
+    for (NSNumber *depth in @[@0, @16, @24]) {
+        [self makePlayerWithBitPerfect:NO];
+        _player.dither = YES;
+        _player.loudnessCompensation = YES;
+        _player.volume = returnToFull ? 0.35f : 1;
+        [_player debugSetOutputBits:depth.unsignedIntValue deviceVolumeDecibels:deviceCut];
+        [self playTrack:[VibeTestTrack withURL:url]];
+        [self render:3072 block:128];
+        if (returnToFull) _player.volume = 1;
+        [self render:8192 block:128];
+        double peak = 0;
+        NSUInteger rails = 0;
+        for (NSUInteger i = 3072; i < self.capturedFrames; i++) {
+            for (int c = 0; c < 2; c++) {
+                double value = [self frame:i][c];
+                XCTAssertTrue(isfinite(value));
+                peak = fmax(peak, fabs(value));
+                rails += fabs(value) >= 1 - 1.0 / 32768;
+            }
+        }
+        XCTAssertGreaterThan(peak, 0.7, @"the tone played");
+        XCTAssertLessThanOrEqual(peak, 1, @"depth %@", depth);
+        XCTAssertEqual(rails, 0u, @"depth %@", depth);
+    }
+}
+
+- (void)testDeviceAttenuationProtectsTheOutputAtFullVolume {
+    [self checkPeakWithDeviceCut:-20 returnToFull:NO];
+}
+
+- (void)testFastReturnToFullVolumeProtectsTheRelease {
+    [self checkPeakWithDeviceCut:0 returnToFull:YES];
+}
+
+- (void)testOneNonfiniteChannelRecoversWithoutMutingItsNeighbour {
+    NSURL *url = [self toneAtRate:48000 withBadSample:YES];
+    for (NSNumber *on in @[@YES, @NO]) {
+        [self makePlayerWithBitPerfect:NO];
+        _player.dither = YES;
+        _player.loudnessCompensation = on.boolValue;
+        _player.volume = 0.1f;
+        [_player debugSetOutputBits:16 deviceVolumeDecibels:0];
+        [self playTrack:[VibeTestTrack withURL:url]];
+        [self render:48000];
+        double badPeak = 0, goodPeak = 0;
+        for (NSUInteger i = 24000; i < self.capturedFrames; i++) {
+            const float *frame = [self frame:i];
+            XCTAssertTrue(isfinite(frame[0]) && isfinite(frame[1]));
+            badPeak = fmax(badPeak, fabs(frame[0]));
+            goodPeak = fmax(goodPeak, fabs(frame[1]));
+        }
+        XCTAssertLessThanOrEqual(badPeak, 1.0 / 32768);
+        XCTAssertGreaterThan(goodPeak, 0.0005);
+    }
+}
+
+- (void)testIdleEffectsAndTheFirstPitchHistorySlicePlayTheFileExactly {
+    [self makePlayerWithBitPerfect:NO];
+    [_player setBitPerfectOutput:NO exclusiveOutput:NO enableFX:YES allowAnyDevice:NO];
+    _player.dither = YES;
+    [_player debugSetOutputBits:16 deviceVolumeDecibels:0];
+    [self playTrack:[VibeTestTrack withURL:_files[1]]];
+    [self render:4096];
+    [self assertFile:1 gain:1 from:1024 count:3072 atIndex:1024 in:@"idle FX"];
+    _player.pitch = 5;
+    [_player runSyncOnQueue:^{}];
+    [self render:512 block:512];
+    [self assertFile:1 gain:1 from:4096 count:512 atIndex:4096 in:@"pitch history"];
+    [self render:512 block:512];
+    XCTAssertEqualObjects(_player.debugRenderCounts[@"ditherBits"], @16);
+}
+
+- (void)testLoudnessWarmupAndItsLastWetSliceReportWhatPlayed {
+    [self makePlayerWithBitPerfect:NO];
+    _player.dither = YES;
+    [_player debugSetOutputBits:16 deviceVolumeDecibels:0];
+    [self playTrack:[VibeTestTrack withURL:_files[1]]];
+    [self render:2048];
+    _player.loudnessEqualization = YES;
+    [self render:256];
+    XCTAssertEqualObjects(_player.debugRenderCounts[@"ditherBits"], @0, @"dry warm-up");
+    [self render:8192];
+    XCTAssertEqualObjects(_player.debugRenderCounts[@"ditherBits"], @16);
+    _player.loudnessEqualization = NO;
+    [self render:4096 block:4096];
+    XCTAssertEqualObjects(_player.debugRenderCounts[@"ditherBits"], @16, @"the fade ended inside this call");
+    [self render:256];
+    XCTAssertEqualObjects(_player.debugRenderCounts[@"ditherBits"], @0);
+}
+
+- (void)testListeningFadeToNeutralStillDithersItsLastSlice {
+    [self makePlayerWithBitPerfect:NO];
+    _player.dither = YES;
+    [_player debugSetOutputBits:16 deviceVolumeDecibels:0];
+    [self playTrack:[VibeTestTrack withURL:_files[1]]];
+    VibeMutableListeningSettings *settings = [VibeListeningSettings.neutralSettings mutableCopy];
+    settings.swapChannels = YES;
+    _player.listening = [settings copy];
+    [self render:4096];
+    _player.listening = VibeListeningSettings.neutralSettings;
+    [self render:4096 block:4096];
+    XCTAssertEqualObjects(_player.debugRenderCounts[@"ditherBits"], @16);
+    [self render:256];
+    XCTAssertEqualObjects(_player.debugRenderCounts[@"ditherBits"], @0);
+}
+
+- (void)testVolumeBurstQueuesOneRefreshAndAppliesTheLastValue {
+    [self makePlayerWithBitPerfect:NO];
+    _player.loudnessCompensation = YES;
+    [self playTrack:[VibeTestTrack withURL:_files[1]]];
+    Method method = class_getInstanceMethod(AudioPlayer.class, @selector(applyLoudnessCompensationOnQueue));
+    IMP original = method_getImplementation(method);
+    __block NSUInteger calls = 0;
+    IMP counting = imp_implementationWithBlock(^(AudioPlayer *player) {
+        if (player == self->_player) calls++;
+        ((void (*)(id, SEL))original)(player, @selector(applyLoudnessCompensationOnQueue));
+    });
+    method_setImplementation(method, counting);
+    @try {
+        [_player runSyncOnQueue:^{
+            for (int i = 1; i <= 1000; i++) self->_player.volume = 1 - 0.5f * i / 1000;
+        }];
+        [_player runSyncOnQueue:^{}];
+        XCTAssertEqual(calls, 1u);
+        XCTAssertEqualWithAccuracy([_player.debugRenderCounts[@"loudnessCompensationAttenuation"] doubleValue],
+                                   -60 * log10(0.5), 1e-8);
+    } @finally {
+        method_setImplementation(method, original);
+        imp_removeBlock(counting);
+    }
+}
+
+- (void)testBindingReadsAfterSubscriptionAndClearsFactsWhileADeviceIsPending {
+    [self makePlayerWithBitPerfect:NO];
+    _player.dither = YES;
+    _player.loudnessCompensation = YES;
+    [self playTrack:[VibeTestTrack withURL:_files[1]]];
+    __block _Atomic UInt32 depth = 16;
+    dispatch_semaphore_t release = dispatch_semaphore_create(0);
+    Method methods[] = {
+        class_getClassMethod(CoreAudioUtil.class, @selector(readOutputStream:physicalFormat:availableFormats:count:forDeviceID:)),
+        class_getClassMethod(CoreAudioUtil.class, @selector(readOutputVolumeDecibels:forDeviceID:)),
+        class_getClassMethod(CoreAudioUtil.class, @selector(addPhysicalFormatListener:queue:forStream:)),
+        class_getClassMethod(CoreAudioUtil.class, @selector(removePhysicalFormatListener:queue:forStream:)),
+        class_getClassMethod(CoreAudioUtil.class, @selector(addOutputLevelListener:queue:forDeviceID:)),
+        class_getClassMethod(CoreAudioUtil.class, @selector(removeOutputLevelListener:queue:forDeviceID:)),
+    };
+    BOOL (^listener)(id, AudioObjectPropertyListenerBlock, dispatch_queue_t, UInt32) =
+            ^BOOL(id cls, AudioObjectPropertyListenerBlock block, dispatch_queue_t queue, UInt32 device) { return YES; };
+    IMP mocks[] = {
+        imp_implementationWithBlock(^BOOL(id cls, AudioStreamID *stream, AudioStreamBasicDescription *format,
+                                          AudioStreamRangedDescription **available, UInt32 *count, AudioDeviceID device) {
+            if (device == 2 && atomic_load(&depth) == 24) {
+                dispatch_semaphore_wait(release, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+                atomic_store(&depth, 32);
+            }
+            *stream = device + 100;
+            *format = (AudioStreamBasicDescription){.mFormatID = kAudioFormatLinearPCM, .mBitsPerChannel = atomic_load(&depth)};
+            return YES;
+        }),
+        imp_implementationWithBlock(^BOOL(id cls, Float32 *volume, AudioDeviceID device) {
+            *volume = device == 1 ? -20 : 3;
+            return YES;
+        }),
+        imp_implementationWithBlock(^BOOL(id cls, AudioObjectPropertyListenerBlock block, dispatch_queue_t queue, UInt32 stream) {
+            if (stream == 101) atomic_store(&depth, 24);
+            return YES;
+        }),
+        imp_implementationWithBlock(listener), imp_implementationWithBlock(listener), imp_implementationWithBlock(listener),
+    };
+    IMP originals[6];
+    for (int i = 0; i < 6; i++) originals[i] = method_setImplementation(methods[i], mocks[i]);
+    @try {
+        [_player runSyncOnQueue:^{ [self->_player watchOutputFactsOnQueue:1]; }];
+        [self settleUntil:^BOOL { return [self->_player.debugRenderCounts[@"ditherOutputBits"] intValue] == 24; }];
+        XCTAssertEqualObjects(_player.debugRenderCounts[@"loudnessCompensationAttenuation"], @20);
+        [_player runSyncOnQueue:^{
+            [self->_player stopWatchingOutputFactsOnQueue];
+            [self->_player watchOutputFactsOnQueue:2];
+        }];
+        XCTAssertEqualObjects(_player.debugRenderCounts[@"ditherOutputBits"], @0);
+        XCTAssertEqualObjects(_player.debugRenderCounts[@"loudnessCompensationAttenuation"], @0);
+        dispatch_semaphore_signal(release);
+        [self settleUntil:^BOOL { return [self->_player.debugRenderCounts[@"ditherOutputBits"] intValue] == 32; }];
+        _player.volume = 0.5f;
+        XCTAssertEqualWithAccuracy([_player.debugRenderCounts[@"loudnessCompensationAttenuation"] doubleValue],
+                                   -60 * log10(0.5) - 3, 1e-8);
+    } @finally {
+        dispatch_semaphore_signal(release);
+        [_player runSyncOnQueue:^{ [self->_player stopWatchingOutputFactsOnQueue]; }];
+        for (int i = 0; i < 6; i++) {
+            method_setImplementation(methods[i], originals[i]);
+            imp_removeBlock(mocks[i]);
+        }
+    }
+}
+
+- (void)testMuteClearsTheDepthAndPreservesExactSilence {
+    [self makePlayerWithBitPerfect:NO];
+    _player.dither = YES;
+    _player.volume = 0.5f;
+    [_player debugSetOutputBits:24 deviceVolumeDecibels:0];
+    [self playTrack:[VibeTestTrack withURL:_files[1]]];
+    [self render:2048];
+    XCTAssertEqualObjects(_player.debugRenderCounts[@"ditherBits"], @24);
+    _player.volume = 0;
+    [self render:512];
+    XCTAssertEqualObjects(_player.debugRenderCounts[@"ditherBits"], @0);
+    for (NSUInteger i = 2304; i < 2560; i++) {
+        XCTAssertEqual([self frame:i][0], 0);
+        XCTAssertEqual([self frame:i][1], 0);
+    }
+}
+
+- (void)testSpliceDithersOnlyTheConvertedFileIncludingItsBoundarySlice {
+    // An odd block size puts the splice in the middle of a callback.
+    NSURL *converted = [self toneAtRate:44100 withBadSample:NO];
+    NSURL *direct = [self writeFile:1 frames:96000];
+    for (NSNumber *firstDirect in @[@YES, @NO]) {
+        [self makePlayerWithBitPerfect:NO];
+        _player.dither = YES;
+        [_player debugSetOutputBits:16 deviceVolumeDecibels:0];
+        [self playTrack:[VibeTestTrack withURL:firstDirect.boolValue ? direct : converted]];
+        [self queueTrack:[VibeTestTrack withURL:firstDirect.boolValue ? converted : direct]];
+        [self render:102000 block:509];
+        for (NSUInteger i = 1000; i < self.capturedFrames; i++) {
+            float sample = [self frame:i][0];
+            BOOL directFrame = (i < 96000) == firstDirect.boolValue;
+            if (directFrame) {
+                float original = VibeCodedSample(1, (uint32_t)(i % 96000));
+                if (sample != original) { XCTFail(@"direct frame %lu changed", i); break; }
+            } else if (roundf(sample * 32768) != sample * 32768) {
+                XCTFail(@"converted frame %lu missed dither", i);
+                break;
+            }
+        }
+    }
 }
 
 #pragma mark - The audio path report

@@ -190,7 +190,7 @@ static void Render(VibeDither *stage, NSMutableData *left, NSMutableData *right,
     }
 }
 
-- (void)testFullScaleIsHeldAndANaNLandsOnTheLowest {
+- (void)testFullScaleIsHeldAndNonfiniteSamplesAreSilent {
     VibeDither *stage = VibeDitherCreate(11);
     VibeDitherSetBits(stage, 16);
     NSMutableData *left = [NSMutableData dataWithLength:3000 * sizeof(float)];
@@ -198,15 +198,34 @@ static void Render(VibeDither *stage, NSMutableData *left, NSMutableData *right,
     float *l = left.mutableBytes, *r = right.mutableBytes;
     for (int f = 0; f < 3000; f++) {
         l[f] = f % 3 == 0 ? 1.0f : f % 3 == 1 ? -1.0f : 1.5f;
-        r[f] = NAN;
+        r[f] = f % 3 == 0 ? NAN : f % 3 == 1 ? INFINITY : -INFINITY;
     }
     Render(stage, left, right, YES);
     for (int f = 0; f < 3000; f++) {
         XCTAssertLessThanOrEqual(l[f], 32767.0f / 32768.0f);
         XCTAssertGreaterThanOrEqual(l[f], -1.0f);
-        XCTAssertEqual(r[f], -1.0f);
+        XCTAssertEqual(r[f], 0.0f);
     }
     VibeDitherFree(stage);
+}
+
+- (void)testOnlyMarkedFramesAdvanceTheNoise {
+    uint8_t mask[] = {0, 1, 1, 0, 1};
+    float marked[] = {0.12345f, 0.23f, 0.33f, -0.12345f, 0.43f};
+    float selected[] = {marked[1], marked[2], marked[4]};
+    float *a = marked, *b = selected;
+    VibeDither *first = VibeDitherCreate(41), *second = VibeDitherCreate(41);
+    VibeDitherSetBits(first, 16);
+    VibeDitherSetBits(second, 16);
+    VibeDitherRenderMarked(first, &a, 1, 5, YES, mask);
+    VibeDitherRender(second, &b, 1, 3, YES);
+    XCTAssertEqual(marked[0], 0.12345f);
+    XCTAssertEqual(marked[3], -0.12345f);
+    XCTAssertEqual(marked[1], selected[0]);
+    XCTAssertEqual(marked[2], selected[1]);
+    XCTAssertEqual(marked[4], selected[2]);
+    VibeDitherFree(first);
+    VibeDitherFree(second);
 }
 
 - (void)testOneSeedRepeatsItsNoise {

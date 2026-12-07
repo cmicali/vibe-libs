@@ -42,5 +42,6 @@ typedef struct VibeFXChain VibeFXChain;
 // maximumFrameCount frames. Audio thread. The first unit render that fails
 // ends the call with its status; the caller silences the slice.
 OSStatus VibeFXChainRender(VibeFXChain *chain, const AudioTimeStamp *timestamp, UInt32 frames, AudioBufferList *io) CA_REALTIME_API;
+OSStatus VibeFXChainRenderReportingChanges(VibeFXChain *chain, const AudioTimeStamp *timestamp, UInt32 frames, AudioBufferList *io, BOOL *changed) CA_REALTIME_API;
 
 NS_ASSUME_NONNULL_END

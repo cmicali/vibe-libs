@@ -383,6 +383,8 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
 
 - (void)stopWatchingOutputFactsOnQueue {
     if (_outputFactsListener) {
+        ++_outputFactsRead;
+        [self setOutputBitsOnQueue:0 deviceVolumeDecibels:0];
         [CoreAudioUtil removeOutputLevelListener:_outputFactsListener queue:_queue forDeviceID:_outputFactsDeviceID];
         if (_outputFactsStreamID != kAudioObjectUnknown) {
             [CoreAudioUtil removePhysicalFormatListener:_outputFactsListener queue:_queue forStream:_outputFactsStreamID];
@@ -394,6 +396,8 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
 }
 
 - (void)readOutputFactsOnQueue:(AudioDeviceID)deviceID {
+    if (!_outputFactsListener || _outputFactsDeviceID != deviceID) return;
+    uint64_t request = ++_outputFactsRead;
     __weak AudioPlayer *weakSelf = self;
     dispatch_queue_t queue = _queue;
     [CoreAudioUtil performBoundedRead:^{
@@ -406,7 +410,9 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
         uint32_t bits = formatRead && !VibePhysicalFormatIsFloat(physical) ? physical.mBitsPerChannel : 0;
         double volume = volumeRead ? decibels : 0;
         dispatch_async(queue, ^{
-            [weakSelf adoptOutputFactsOnQueueForDevice:deviceID stream:(formatRead ? stream : kAudioObjectUnknown)
+            AudioPlayer *player = weakSelf;
+            if (!player || player->_outputFactsRead != request) return;
+            [player adoptOutputFactsOnQueueForDevice:deviceID stream:(formatRead ? stream : kAudioObjectUnknown)
                                                   bits:bits volumeDecibels:volume];
         });
     } within:0 late:nil];
@@ -423,6 +429,11 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
         }
         _outputFactsStreamID = [CoreAudioUtil addPhysicalFormatListener:_outputFactsListener queue:_queue forStream:stream]
                 ? stream : kAudioObjectUnknown;
+        if (_outputFactsStreamID != kAudioObjectUnknown) {
+            // The format may have changed between the first read and registration.
+            [self readOutputFactsOnQueue:deviceID];
+            return;
+        }
     }
     [self setOutputBitsOnQueue:bits deviceVolumeDecibels:volumeDecibels];
 }

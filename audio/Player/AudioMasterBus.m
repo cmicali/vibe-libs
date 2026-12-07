@@ -40,9 +40,9 @@ static inline void VibeMasterBusZero(AudioBufferList *data, UInt32 offset, UInt3
 // The varispeed's source, and the slice's without one: the bus the slice
 // read, which is `context`.
 static OSStatus VibeMasterBusSource(void *context, const AudioTimeStamp *stamp, UInt32 frames,
-                                    AudioBufferList *into) CA_REALTIME_API {
+                                    AudioBufferList *into, uint8_t *marks) CA_REALTIME_API {
     BOOL silence = NO;
-    return VibeVoiceBusRender(context, &silence, stamp, frames, into);
+    return VibeVoiceBusRenderMarked(context, &silence, stamp, frames, into, marks);
 }
 
 // What the volume did to a slice, for dither.
@@ -114,21 +114,28 @@ static OSStatus VibeMasterBusRenderSlice(VibeMasterBus *master, const AudioTimeS
     }
 #endif
     VibeVarispeed *varispeed = NULL;
+    BOOL processed = NO;
+    uint8_t mask[kVibeMasterBusMaxFrames];
+    BOOL tracking = master->dither && VibeDitherSupportsBits(VibeDitherBits(master->dither));
+    uint8_t *marks = tracking ? mask : NULL;
     if (!mix) {
         // No bus is published only with the output stopped, around a segment
         // rebuild that replaces the varispeed too.
         VibeMasterBusZero(list, 0, frames);
+        if (marks) memset(marks, 0, frames);
     }
     else {
         // Read once: a re-host swaps the pointer, and this render finishes
         // inside the stage it read.
         varispeed = atomic_load_explicit(&master->varispeed, memory_order_seq_cst);
-        status = varispeed ? VibeVarispeedRender(varispeed, VibeMasterBusSource, mix, &stamp, frames, list)
-                           : VibeMasterBusSource(mix, &stamp, frames, list);
+        status = varispeed ? VibeVarispeedRenderMarked(varispeed, VibeMasterBusSource, mix, &stamp, frames, list, marks)
+                           : VibeMasterBusSource(mix, &stamp, frames, list, marks);
     }
     VibeFXChain *chain = atomic_load_explicit(&master->chain, memory_order_seq_cst);
     if (chain) {
-        OSStatus fxStatus = VibeFXChainRender(chain, &stamp, frames, list);
+        BOOL changed;
+        OSStatus fxStatus = VibeFXChainRenderReportingChanges(chain, &stamp, frames, list, &changed);
+        processed |= changed;
         if (fxStatus != noErr) {
             // A failed effect leaves nothing usable: the slice is silence,
             // and the status reaches the output unit, which counts a dropout.
@@ -140,17 +147,18 @@ static OSStatus VibeMasterBusRenderSlice(VibeMasterBus *master, const AudioTimeS
     VibeListeningStage *listening = atomic_load_explicit(&master->listening, memory_order_seq_cst);
     if (listening && VibeListeningStageChannels(listening) == channels) {
         float *buffers[2] = { list->mBuffers[0].mData, list->mBuffers[channels - 1].mData };
-        VibeListeningStageRender(listening, buffers, frames);
+        processed |= VibeListeningStageRender(listening, buffers, frames);
     }
     VibeLoudnessEqualizer *loudness = atomic_load_explicit(&master->loudness, memory_order_seq_cst);
     if (loudness && VibeLoudnessEqualizerChannels(loudness) == channels) {
         float *buffers[2] = { list->mBuffers[0].mData, list->mBuffers[channels - 1].mData };
-        VibeLoudnessEqualizerRender(loudness, buffers, frames);
+        processed |= VibeLoudnessEqualizerRender(loudness, buffers, frames);
     }
     VibeLoudnessCompensation *compensation = atomic_load_explicit(&master->compensation, memory_order_seq_cst);
     if (compensation && VibeLoudnessCompensationChannels(compensation) == channels) {
         float *buffers[2] = { list->mBuffers[0].mData, list->mBuffers[channels - 1].mData };
         VibeLoudnessCompensationRender(compensation, buffers, frames);
+        processed |= VibeLoudnessCompensationEngaged(compensation);
     }
     VibeLevelMeter *meter = atomic_load_explicit(&master->meter, memory_order_seq_cst);
     if (meter) {
@@ -158,18 +166,15 @@ static OSStatus VibeMasterBusRenderSlice(VibeMasterBus *master, const AudioTimeS
         VibeLevelMeterRender(meter, feed, channels, frames, &stamp);
     }
     VibeMasterBusVolumeEffect volume = VibeMasterBusApplyVolume(master, list, channels, frames);
-    // Dither only a slice something changed, so a file played as it is stays
-    // bit-identical. The bus's flag is taken every slice, so it never carries
-    // over to the next.
-    BOOL changed = mix && VibeVoiceBusTakeChanged(mix);
-    changed = changed || volume == VibeMasterBusVolumeScaled || chain
-            || (varispeed && VibeVarispeedEngaged(varispeed))
-            || (listening && VibeListeningStageEngaged(listening))
-            || (loudness && VibeLoudnessEqualizerEngaged(loudness))
-            || (compensation && VibeLoudnessCompensationEngaged(compensation));
-    if (master->dither && volume != VibeMasterBusVolumeZeroed) {
+    // A direct slice can straddle two files. Use its frame marks unless a
+    // later stage processed the slice as a whole.
+    BOOL changed = marks && memchr(marks, 1, frames) != NULL;
+    processed |= volume == VibeMasterBusVolumeScaled;
+    if (master->dither) {
         float *buffers[2] = { list->mBuffers[0].mData, list->mBuffers[channels - 1].mData };
-        VibeDitherRender(master->dither, buffers, channels, frames, changed);
+        VibeDitherRenderMarked(master->dither, buffers, channels, frames,
+                              volume != VibeMasterBusVolumeZeroed && (processed || changed),
+                              processed ? NULL : marks);
     }
     atomic_store_explicit(&master->frames, rendered + frames, memory_order_release);
     atomic_store_explicit(&master->pendingFrames, 0, memory_order_release);

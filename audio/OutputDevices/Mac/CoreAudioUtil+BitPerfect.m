@@ -228,7 +228,7 @@ static BOOL VibeReadOutputControl(AudioDeviceID deviceID, AudioObjectPropertySel
         }
     }
     if (found) {
-        *decibels = MIN(loudest, 0.0f);
+        *decibels = loudest;
     }
     return found;
 }
