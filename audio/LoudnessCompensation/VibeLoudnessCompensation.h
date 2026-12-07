@@ -7,7 +7,7 @@
 //  contours. Full volume is taken as 83 phon, and the level heard is 83 phon
 //  less the attenuation the host reports. The boost is the contour there less
 //  the contour at 83 phon, matched at 1 kHz, and held under +12 dB or the
-//  attenuation, whichever is smaller. A few shelves and a peak play it. This
+//  attenuation, whichever is smaller. Three shelves and twelve peaks play it. This
 //  piece's AGENTS.md has the math.
 //
 //  At no attenuation it is a bit-perfect pass-through. A new attenuation is
@@ -77,6 +77,11 @@ uint64_t VibeLoudnessCompensationRenders(const VibeLoudnessCompensation *stage);
 // `frames` of `channels`, the stage's channel count of buffers, in place.
 void VibeLoudnessCompensationRender(VibeLoudnessCompensation *stage, float *_Nonnull const *_Nonnull channels,
                                     uint32_t frames) CA_REALTIME_API;
+
+// After the fader, before dither. Linked gain protects the software output and
+// releases even after the filters have faded to neutral. YES if it applied gain.
+BOOL VibeLoudnessCompensationProtectOutput(VibeLoudnessCompensation *stage, float *_Nonnull const *_Nonnull channels,
+                                           uint32_t frames) CA_REALTIME_API;
 
 #pragma mark - The math
 

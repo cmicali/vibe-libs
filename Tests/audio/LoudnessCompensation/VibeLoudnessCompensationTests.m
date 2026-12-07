@@ -7,6 +7,7 @@
 #import "VibeLoudnessCompensation.h"
 #include <math.h>
 #include <stdatomic.h>
+#include <time.h>
 
 @interface VibeLoudnessCompensationTests : XCTestCase
 @end
@@ -123,10 +124,11 @@ static double ResponseDB(NSData *impulse, double frequency, double rate) {
                                        @"%@ Hz, %@ dB down, at 16 kHz", rate, a);
             // The stage plays the response the math reports.
             XCTAssertEqualWithAccuracy(ResponseDB(impulse, 1000, rate.doubleValue), 0, 0.0001);
-            for (NSNumber *hz in @[@50]) {
+            for (NSNumber *hz in @[@20, @50, @315, @1000, @4000, @12500]) {
+                if (hz.doubleValue > rate.doubleValue / 2) continue;
                 XCTAssertEqualWithAccuracy(ResponseDB(impulse, hz.doubleValue, rate.doubleValue),
                                            VibeLoudnessCompensationResponseDB(hz.doubleValue, a.doubleValue, rate.doubleValue),
-                                           0.01);
+                                           0.0001);
             }
         }
     }
@@ -267,6 +269,7 @@ static void RenderStereo(VibeLoudnessCompensation *stage, NSMutableData *left, N
         }
         float original = left[127];
         VibeLoudnessCompensationRender(stage, planes, 128);
+        VibeLoudnessCompensationProtectOutput(stage, planes, 128);
         for (int i = 0; i < 128; i++) {
             peak = fmax(peak, fabs(left[i]));
             XCTAssertEqual(right[i], 0.5f * left[i]);
@@ -290,11 +293,33 @@ static void RenderStereo(VibeLoudnessCompensation *stage, NSMutableData *left, N
             VibeLoudnessCompensationRender(stage, buffers, 128);
         } while (!atomic_load(&done));
     });
-    for (int i = 0; i < 100; i++) XCTAssertTrue(VibeLoudnessCompensationSetAttenuation(stage, i % 84));
+    for (int i = 0; i < 900; i++) XCTAssertTrue(VibeLoudnessCompensationSetAttenuation(stage, i % 84));
     atomic_store(&done, YES);
     dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
     XCTAssertGreaterThan(VibeLoudnessCompensationRenders(stage), 0u);
     VibeLoudnessCompensationFree(stage);
+}
+
+- (void)testWorstFitAcrossTheFullAttenuationSweep {
+    // Per-thread CPU time excludes scheduling stalls on a busy build machine.
+    // Instrumented builds have higher cost. The release comparison uses wall time.
+    uint64_t budgetMS = 12;
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+    budgetMS = 100;
+#endif
+    for (NSNumber *rate in @[@44100, @96000, @192000]) {
+        VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(2, rate.doubleValue);
+        uint64_t worst = 0;
+        for (int step = 1; step <= 332; step++) {
+            uint64_t start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+            BOOL published = VibeLoudnessCompensationSetAttenuation(stage, step * 0.25);
+            uint64_t elapsed = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start;
+            worst = MAX(worst, elapsed);
+            XCTAssertTrue(published);
+        }
+        XCTAssertLessThan(worst, budgetMS * NSEC_PER_MSEC, @"%@ Hz, worst fit %.3f ms", rate, worst / 1e6);
+        VibeLoudnessCompensationFree(stage);
+    }
 }
 
 - (void)testEveryChannelPlaysTheSame {

@@ -1,6 +1,7 @@
 #import <XCTest/XCTest.h>
 
 #import "OutputFormatRules.h"
+#import "CoreAudioUtilInternal.h"
 
 static AudioStreamBasicDescription VibePCM(double rate, UInt32 bits, BOOL isFloat) {
     AudioStreamBasicDescription d = {0};
@@ -68,7 +69,36 @@ static NSUInteger USBDACList(AudioStreamRangedDescription *out) {
 @interface OutputFormatRulesTests : XCTestCase
 @end
 
+// Devices 1–4 have a main control. Device 5 has channels with different ranges.
+static OSStatus ReadTestLevel(AudioObjectID device, const AudioObjectPropertyAddress *address, UInt32 qualifierSize,
+                              const void *qualifier, UInt32 *size, void *data) {
+    if (device == 5 && address->mElement == kAudioObjectPropertyElementMain) return kAudioHardwareUnknownPropertyError;
+    if (device == 6) return kAudioHardwareUnknownPropertyError;
+    if (address->mSelector == kAudioDevicePropertyVolumeDecibels) {
+        *(Float32 *)data = device == 1 ? 6 : device == 2 ? -14 : device == 3 ? -3 : device == 4 ? 2 :
+                           address->mElement == 1 ? -6 : -9;
+        *size = sizeof(Float32);
+    } else if (address->mSelector == kAudioDevicePropertyVolumeRangeDecibels) {
+        if (device == 4) return kAudioHardwareUnknownPropertyError;
+        double top = device == 3 ? -3 : (device == 5 && address->mElement == 2 ? -6 : 6);
+        *(AudioValueRange *)data = (AudioValueRange){-80, top};
+        *size = sizeof(AudioValueRange);
+    } else return kAudioHardwareUnknownPropertyError;
+    return noErr;
+}
+
 @implementation OutputFormatRulesTests
+
+- (void)testEachVolumeControlUsesTheTopOfItsReportedRange {
+    Float32 level = 0;
+    NSArray *expected = @[@0, @(-20), @0, @0, @(-3)];
+    for (UInt32 device = 1; device <= expected.count; device++) {
+        XCTAssertTrue(VibeReadRelativeOutputLevel(device, &level, ReadTestLevel));
+        XCTAssertEqual(level, [expected[device - 1] floatValue]);
+    }
+    XCTAssertFalse(VibeReadRelativeOutputLevel(6, &level, ReadTestLevel));
+    XCTAssertEqual(level, 0);
+}
 
 #pragma mark - Output routing
 

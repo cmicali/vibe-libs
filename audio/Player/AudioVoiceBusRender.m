@@ -145,7 +145,6 @@ static inline void VibeVoiceMixFrames(VibeVoiceMix *mix, uint32_t s, const VibeV
             memset(changedFrames + done, 1, marked);
             memcpy(changedFrames + done + marked, slot->conversionRing + index + marked, span - marked);
         }
-        if (!mix->changed && (scaled || overlapping || memchr(slot->conversionRing + index, 1, span))) mix->changed = YES;
         if (ramping) {
             VibeVoiceGainRamp((VibeFadeCurve)slot->rampCurve, slot->rampFrom * fileGain, slot->rampTo * fileGain,
                               slot->rampElapsed + done, slot->rampFrames, span, mix->gains);
@@ -320,9 +319,4 @@ OSStatus VibeVoiceBusRenderMarked(VibeVoiceMix *mix, BOOL *isSilence, const Audi
     return noErr;
 }
 
-BOOL VibeVoiceBusTakeChanged(VibeVoiceMix *mix) CA_REALTIME_API {
-    BOOL changed = mix->changed;
-    mix->changed = NO;
-    return changed;
-}
 VIBE_REALTIME_END

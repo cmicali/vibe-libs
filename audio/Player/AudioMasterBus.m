@@ -155,8 +155,9 @@ static OSStatus VibeMasterBusRenderSlice(VibeMasterBus *master, const AudioTimeS
         processed |= VibeLoudnessEqualizerRender(loudness, buffers, frames);
     }
     VibeLoudnessCompensation *compensation = atomic_load_explicit(&master->compensation, memory_order_seq_cst);
-    if (compensation && VibeLoudnessCompensationChannels(compensation) == channels) {
-        float *buffers[2] = { list->mBuffers[0].mData, list->mBuffers[channels - 1].mData };
+    float *buffers[2] = { list->mBuffers[0].mData, list->mBuffers[channels - 1].mData };
+    BOOL hasCompensation = compensation && VibeLoudnessCompensationChannels(compensation) == channels;
+    if (hasCompensation) {
         VibeLoudnessCompensationRender(compensation, buffers, frames);
         processed |= VibeLoudnessCompensationEngaged(compensation);
     }
@@ -166,12 +167,12 @@ static OSStatus VibeMasterBusRenderSlice(VibeMasterBus *master, const AudioTimeS
         VibeLevelMeterRender(meter, feed, channels, frames, &stamp);
     }
     VibeMasterBusVolumeEffect volume = VibeMasterBusApplyVolume(master, list, channels, frames);
+    if (hasCompensation) processed |= VibeLoudnessCompensationProtectOutput(compensation, buffers, frames);
     // A direct slice can straddle two files. Use its frame marks unless a
     // later stage processed the slice as a whole.
     BOOL changed = marks && memchr(marks, 1, frames) != NULL;
     processed |= volume == VibeMasterBusVolumeScaled;
     if (master->dither) {
-        float *buffers[2] = { list->mBuffers[0].mData, list->mBuffers[channels - 1].mData };
         VibeDitherRenderMarked(master->dither, buffers, channels, frames,
                               volume != VibeMasterBusVolumeZeroed && (processed || changed),
                               processed ? NULL : marks);
