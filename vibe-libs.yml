@@ -155,6 +155,7 @@ targetTemplates:
     templates: [VibeLibsCommon, VibeLibsDSP, VibeLibsListening]
     sources:
       - path: audio/LoudnessCompensation
+        compilerFlags: ["-O3"]  # The fit sweep and the render budget use this optimization level.
         excludes: ["**/*.md", "${excludedPlatform}/**"]
     settings:
       base:

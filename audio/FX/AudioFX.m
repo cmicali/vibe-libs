@@ -260,6 +260,12 @@ static inline void VibeFXGate(VibeFXStage *stage, float *const in[2], float *con
 }
 
 OSStatus VibeFXChainRender(VibeFXChain *chain, const AudioTimeStamp *timestamp, UInt32 frames, AudioBufferList *io) CA_REALTIME_API {
+    BOOL changed;
+    return VibeFXChainRenderReportingChanges(chain, timestamp, frames, io, &changed);
+}
+
+OSStatus VibeFXChainRenderReportingChanges(VibeFXChain *chain, const AudioTimeStamp *timestamp, UInt32 frames, AudioBufferList *io, BOOL *changed) CA_REALTIME_API {
+    *changed = NO;
     if (!chain || frames == 0 || frames > chain->maxFrames || io->mNumberBuffers < 2) {
         return noErr;
     }
@@ -271,6 +277,7 @@ OSStatus VibeFXChainRender(VibeFXChain *chain, const AudioTimeStamp *timestamp, 
     // once: a failed return holds stale scratch, which would play as the
     // current audio.
     if (atomic_load_explicit(&chain->stages[VibeFXStageLowKill].active, memory_order_seq_cst)) {
+        *changed = YES;
         VibeFXUnit *eq = &chain->units[VibeFXUnitEQ];
         eq->source[0] = out[0];
         eq->source[1] = out[1];
@@ -331,6 +338,7 @@ OSStatus VibeFXChainRender(VibeFXChain *chain, const AudioTimeStamp *timestamp, 
         }
     }
     if (returns) {
+        *changed = YES;
         VibeFXAdd(out, chain->returns, frames);
     }
     return status;

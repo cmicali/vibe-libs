@@ -14,7 +14,7 @@ Dither: it rounds float samples to an output's integer depth with a tiny random 
 
 **A host creates a stage, sets its depth from any thread, and renders slices through it in place on the audio thread.** The render reads the depth once a slice. A host frees a stage only with no render inside it. `audio/Player` is the one host today, and its AGENTS.md says where it runs the stage and how it finds the depth.
 
-**The host says whether the samples changed.** It passes `changed` with each slice: YES when anything since the file changed a sample, such as a volume, a gain, an effect, or a conversion. Without it the render touches nothing, so a bit-perfect stream stays bit-perfect.
+**The host marks the frames it changed.** The player runs dither after the fader and linked peak protection. A fader below unity still requests dither under bit-perfect output. A settled mute stays silent and reports zero applied bits. It can mark an entire slice or supply a byte per frame for a splice or a partial fill. A frame left unmarked passes through exactly. When rounding, a nonfinite input produces zero on that channel.
 
 **It reports what it did.** `VibeDitherAppliedBits` is the depth the last slice was rounded to, or 0 when it passed through. `VibeDitherRenders` counts the slices it rounded.
 

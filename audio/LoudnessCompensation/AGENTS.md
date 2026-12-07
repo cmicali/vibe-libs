@@ -4,36 +4,38 @@ Loudness compensation: at a lower listening level, ears hear less bass and trebl
 
 ## The boost
 
-**Full volume is taken as 83 phon**, and the level heard is 83 phon less the attenuation the host reports, in dB. The host adds up the attenuation: its own volume's cut and the device's.
+**Full volume is taken as 83 phon**, and the level heard is 83 phon less the attenuation the host reports, in dB. The host takes the negative of `60 × log10(volume) + deviceVolumeDB`. The cube-law fader supplies the first term. The second is the device’s level relative to its reported maximum. A device without a dB control contributes zero.
 
 **The boost is ISO 226:2003's difference, matched at 1 kHz.** At each of the standard's 29 frequencies, from 20 Hz to 12.5 kHz, it is the contour at the level heard less the contour at 83 phon, each taken relative to its level at 1 kHz. The contours come from the standard's equation 1 and its Table 1. Between the frequencies it is interpolated on a log scale. Under 20 Hz it is 20 Hz's, and over 12.5 kHz, where the standard stops, it holds 12.5 kHz's. `VibeLoudnessCompensationISOBoostDB` gives it.
 
-**The boost is held under +12 dB or the attenuation, whichever is smaller.** So a boost never brings a sample back past where full volume had it. It may cut: ISO's contours ask for up to 3 dB less from 1 to 5 kHz. `VibeLoudnessCompensationTargetDB` is the held boost. The attenuation is held to 60 dB, and a deeper one plays 60 dB's boost.
+**The target gain is capped** at +12 dB or the attenuation, whichever is smaller. Cuts follow the contour. At 83 dB down the level reaches zero phon. Deeper attenuation uses that contour.
 
 ## The fit
 
-**Four RBJ biquads play the boost**: low shelves at 90.3 Hz, Q 0.626, and 278.2 Hz, Q 0.572, a peak at 2737 Hz, Q 0.515, and a high shelf at 10142.2 Hz, Q 0.877. The shapes were searched once, offline, to hold the worst error lowest across the attenuations and the rates, with a response past the cap counted as a large error. Only the gains are fitted, at the stage's rate, so the solve is four unknowns. A band at 0.4 of the rate or higher stays at 0 dB, since it has too little room to shape and its gain runs away.
+**Fifteen biquads shape the contour.** Two low shelves sit at 90.3 and 278.2 Hz and a high shelf at 10,142.2 Hz. Twelve peaks sit at 95, 185, 580, 1,600, 2,080, 2,500, 2,737, 3,300, 4,800, 7,050, 9,600, and 12,500 Hz. Each section has unity magnitude at 1 kHz. The high shelf moves below Nyquist at lower rates, and peaks outside the usable band stay neutral.
 
-**The fit is Gauss-Newton on the gains**, over 120 points spaced on a log scale from 20 Hz to 16 kHz, or to 0.45 of the rate when that is lower. Eight steps make a round, and each round reweights the points by their error, so the worst error comes down, not only the mean. Six rounds make a fit. A fit ripples around a capped target, so where its response rises past the cap, the capped part of the target comes down by as much and it fits again, up to four times. A fit takes about 0.6 ms.
+**Gauss-Newton fits** the gains at the ISO frequencies and on a logarithmic grid up to 16 kHz or Nyquist. The grid includes DC and Nyquist. Each round gives more weight to the largest errors. Regularization keeps neighbouring bands from trading large, opposing gains. When the response approaches the cap, the fitter lowers the target ceiling and continues from the last gains. It multiplies the individual bands’ powers and takes the logarithm once per point and solves only one triangle of the symmetric normal matrix.
 
-**It holds within 1.12 dB of the target** from 20 Hz to 16 kHz, at every attenuation from 0 to 60 dB, at rates of 32 kHz and up, and it never passes the cap there. Under 32 kHz the high shelf stays at 0 dB, so the treble isn't matched: at 22.05 kHz the error reaches 3 dB near the top. `VibeLoudnessCompensationResponseDB` is the fitted response, so an app can draw what plays.
+**Accuracy and cost.** The rendered impulse stays within 1.5 dB of the independent ISO calculation between 20 Hz and 16 kHz or Nyquist. The sweep covers 8, 11.025, 16, 22.05, 24, 32, 44.1, 48, 96, 192, and 384 kHz. At 44.1, 96, and 192 kHz a full 0.25–83 dB sweep took about 1–2 ms at the median and 2–3 ms at p95 on Apple silicon with `-O3`. PR #246 records the wall-time maxima and machine load. The tests measure a low-level impulse so that peak protection stays idle. `VibeLoudnessCompensationResponseDB` gives the settled small-signal response.
 
 ## The stage
 
 **A host creates a stage at its output's rate and channels**, publishes an attenuation from one thread at a time, and renders slices through it in place on the audio thread. A change of rate or channels needs a new stage. A host frees a stage only with no render inside it. `audio/Player` is the one host today, and its AGENTS.md says where it runs the stage.
 
-**At no attenuation it is a bit-perfect pass-through.** An attenuation under 0.001 dB builds a neutral program. Once the fade to it is over, the render reads one flag and returns, so it touches no sample and counts no render.
+**At no attenuation** the stage passes through exactly once both the fade and any peak reduction have ended. Attenuation below 0.001 dB builds a neutral program.
 
-**An attenuation becomes a program on the publisher's thread**: the four biquads at the stage's rate. The stage publishes it by pointer. A program the render never took is freed at the next publish.
+**An attenuation becomes a filter bank** on the publisher's thread. The render takes the newest published pointer. The publisher frees a superseded bank that the render never took.
 
 **The render crossfades to a new program over 10 ms**, linearly, frame by frame, with `audio/DSP`'s `VibeFadeGainAtFrame`. It runs both programs over the fade, the old one on a copy of the input with its own filter state. The new one starts from a copy of the old one's state, since only the gains moved, or at rest when the old one was neutral, where filters at 0 dB hold theirs. A program that arrives during a fade waits until it ends, so a volume drag plays the newest one each time. When a fade ends, the render pushes the old program onto a lock-free retired list, and the next publish frees it.
 
 **The biquads are transposed direct form II**, with the state in double, per channel and band. A state under 1e-25 is flushed to zero after each chunk. The render works in chunks of at most 512 frames, its scratch's length.
 
-**It reports what it plays.** `VibeLoudnessCompensationEngaged` is true while a boost or a fade changes samples, including the slice a fade to neutral ends in. `VibeLoudnessCompensationBassBoostDB` is the last published boost at 50 Hz, as the filters play it, and 0 at no attenuation. `VibeLoudnessCompensationAttenuationDB` is the last attenuation published, as held.
+**Peak protection follows the host’s fader.** The master bus calls `VibeLoudnessCompensationProtectOutput` between the volume ramp and dither. It links the channels. It takes gain off immediately, holds for 50 ms, and returns to unity over at most 100 ms. This protects the software output for device attenuation, a shared cut, or a rapid return to unity. Loud bass that fits after the fader leaves the midrange alone. The meter reads the filters before the fader. Nonfinite input is silenced on the affected channel before the filters see it.
+
+**The stage reports the published attenuation** and the settled 50 Hz boost separately from the last rendered boost. During a fade the rendered report blends the filters' complex responses at 50 Hz. The player shows the published curve when paused. The bass figure describes the filter relative to 1 kHz. The linked protector changes both frequencies by the same gain. It reports processing to dither even while the filters are dry.
 
 **TRAP: Clang drops a memset(0) after calloc, and turns malloc and memset into calloc.** Every allocation the render writes takes a volatile write per page on the publisher's thread, so the audio thread takes no page fault.
 
 ## Tests
 
-`Tests/audio/LoudnessCompensation/VibeLoudnessCompensationTests.m` holds the boost to its own copy of ISO 226:2003's table: the stage's measured response is within 1.5 dB of it from 20 Hz to 16 kHz at 10, 20, 30, 40, and 60 dB down, at 44.1 and 48 kHz. It also covers the cap at every attenuation, no attenuation as a bit-perfect pass-through, the bass boost's report, a volume ramp with no click, a fade back to a pass-through, and every channel count. `audio/Player`'s tests drive the stage through the master bus.
+The tests measure the rendered filter bank against an independent copy of the ISO table. They cover unity at 1 kHz, the cap, rates from 8 to 384 kHz, deep attenuation, neutral output, ramps, and all channel counts. They also cover six measured response frequencies, the worst CPU time over 332 consecutive fits, and linked peak reduction through release. A render runs concurrently with 900 publications under both sanitizers. The player tests cover peak protection and recovery from a nonfinite sample through the whole chain.

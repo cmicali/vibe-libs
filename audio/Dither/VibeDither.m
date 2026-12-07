@@ -80,6 +80,11 @@ double VibeDitherNoise(uint64_t *state) CA_REALTIME_API {
 
 void VibeDitherRender(VibeDither *stage, float *const *buffers, uint32_t channels, uint32_t frames,
                       BOOL changed) CA_REALTIME_API {
+    VibeDitherRenderMarked(stage, buffers, channels, frames, changed, NULL);
+}
+
+void VibeDitherRenderMarked(VibeDither *stage, float *const *buffers, uint32_t channels, uint32_t frames,
+                      BOOL changed, const uint8_t * _Nullable mask) CA_REALTIME_API {
     uint32_t bits = atomic_load_explicit(&stage->bits, memory_order_relaxed);
     if (!changed || !(bits == 16 || bits == 24)) {
         atomic_store_explicit(&stage->appliedBits, 0, memory_order_relaxed);
@@ -92,9 +97,9 @@ void VibeDitherRender(VibeDither *stage, float *const *buffers, uint32_t channel
     for (uint32_t c = 0; c < channels; c++) {
         float *samples = buffers[c];
         for (uint32_t f = 0; f < frames; f++) {
+            if (mask && !mask[f]) continue;
             double level = floor((double)samples[f] * scale + VibeDitherNoise(&noise) + 0.5);
-            // fmax first, so a NaN lands on the lowest value rather than passing.
-            level = fmin(fmax(level, lowest), highest);
+            level = isfinite(samples[f]) ? fmin(fmax(level, lowest), highest) : 0;
             samples[f] = (float)(level / scale);
         }
     }

@@ -657,7 +657,9 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
 
 - (void)setOutputBitsOnQueue:(uint32_t)bits deviceVolumeDecibels:(double)decibels {
     _outputBits = bits;
-    _deviceVolumeDecibels = isfinite(decibels) ? MIN(decibels, 0) : 0;
+    if (decibels == -INFINITY) decibels = -kVibeLoudnessCompensationMaxAttenuationDB;
+    _deviceVolumeDecibels = decibels == -INFINITY ? -kVibeLoudnessCompensationMaxAttenuationDB
+            : (isfinite(decibels) ? fmin(0, decibels) : 0);
     [self applyDitherOnQueue];
     [self applyLoudnessCompensationOnQueue];
 }
@@ -880,12 +882,19 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     };
 
     VibeLoudnessCompensation *compensation = atomic_load_explicit(&master->compensation, memory_order_relaxed);
+    // A paused player can publish a new curve with no callback to take it.
+    double bass = 0;
+    if (compensation) {
+        bass = _state == VibePlayerStatePlaying && [self renderingOnQueue]
+                ? VibeLoudnessCompensationRenderedBassBoostDB(compensation) : VibeLoudnessCompensationBassBoostDB(compensation);
+    }
     NSDictionary *compensationStage = @{
         @"stage": @"loudnessCompensation", @"present": @(compensation != NULL),
         @"enabled": @(self.loudnessCompensation),
         @"engaged": @(compensation && VibeLoudnessCompensationEngaged(compensation)),
         @"attenuationDB": @(compensation ? VibeLoudnessCompensationAttenuationDB(compensation) : 0),
-        @"bassBoostDB": @(compensation ? VibeLoudnessCompensationBassBoostDB(compensation) : 0),
+        @"bassBoostDB": @(bass),
+        @"deviceVolumeDB": @(_deviceVolumeDecibels),
         @"sampleRate": @(compensation ? VibeLoudnessCompensationSampleRate(compensation) : 0),
         @"renders": @(compensation ? VibeLoudnessCompensationRenders(compensation) : 0),
     };

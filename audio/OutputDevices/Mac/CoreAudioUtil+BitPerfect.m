@@ -200,11 +200,9 @@ static BOOL VibeReadOutputControl(AudioDeviceID deviceID, AudioObjectPropertySel
     return read && validVolume && validBalance && validPan;
 }
 
-+ (BOOL)readOutputVolumeDecibels:(Float32 *)decibels forDeviceID:(AudioDeviceID)deviceID {
+BOOL VibeReadRelativeOutputLevel(AudioDeviceID deviceID, Float32 *decibels, VibeOutputPropertyRead read) {
     *decibels = 0;
-    if (deviceID == kAudioObjectUnknown) {
-        return NO;
-    }
+    if (deviceID == kAudioObjectUnknown) return NO;
     BOOL found = NO;
     Float32 loudest = -INFINITY;
     AudioObjectPropertyElement elements[] = { kAudioObjectPropertyElementMain, 1, 2 };
@@ -212,25 +210,33 @@ static BOOL VibeReadOutputControl(AudioDeviceID deviceID, AudioObjectPropertySel
         AudioObjectPropertyAddress address = {
             kAudioDevicePropertyVolumeDecibels, kAudioObjectPropertyScopeOutput, elements[i]
         };
-        if (!AudioObjectHasProperty(deviceID, &address)) {
-            continue;
-        }
         Float32 value = 0;
         UInt32 size = sizeof(value);
-        if (AudioObjectGetPropertyData(deviceID, &address, 0, NULL, &size, &value) != noErr
-                || size != sizeof(value) || isnan(value)) {
-            return NO;
+        OSStatus status = read(deviceID, &address, 0, NULL, &size, &value);
+        if (status == kAudioHardwareUnknownPropertyError) continue;
+        if (status != noErr || size != sizeof(value) || isnan(value) || value == INFINITY) return NO;
+
+        address.mSelector = kAudioDevicePropertyVolumeRangeDecibels;
+        AudioValueRange range = {0};
+        size = sizeof(range);
+        status = read(deviceID, &address, 0, NULL, &size, &range);
+        // Some controls report a level without a range. Use unity as their reference.
+        double maximum = 0;
+        if (status != kAudioHardwareUnknownPropertyError) {
+            if (status != noErr || size != sizeof(range) || !isfinite(range.mMaximum)
+                    || !(range.mMinimum <= range.mMaximum)) return NO;
+            maximum = range.mMaximum;
         }
+        loudest = fmaxf(loudest, (float)fmin(0, value - maximum));
         found = YES;
-        loudest = MAX(loudest, value);
-        if (elements[i] == kAudioObjectPropertyElementMain) {
-            break;
-        }
+        if (elements[i] == kAudioObjectPropertyElementMain) break;
     }
-    if (found) {
-        *decibels = MIN(loudest, 0.0f);
-    }
+    if (found) *decibels = loudest;
     return found;
+}
+
++ (BOOL)readOutputVolumeDecibels:(Float32 *)decibels forDeviceID:(AudioDeviceID)deviceID {
+    return VibeReadRelativeOutputLevel(deviceID, decibels, AudioObjectGetPropertyData);
 }
 
 // One registration and lifetime, including devices with only some controls.

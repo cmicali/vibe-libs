@@ -101,7 +101,8 @@ NS_ASSUME_NONNULL_BEGIN
             forDeviceID:(AudioDeviceID)deviceID;
 // The device's output volume in dB, 0 at full: the main element's
 // kAudioDevicePropertyVolumeDecibels, or else the louder of the first two
-// channels'. NO when the device has neither, or a read fails.
+// channels', relative to each control's range maximum (0 if no range is reported).
+// NO when the device has no level control, or a read fails.
 + (BOOL)readOutputVolumeDecibels:(Float32 *)decibels forDeviceID:(AudioDeviceID)deviceID;
 // One listener for all output elements and the device's nominal rate,
 // delivered on queue. The caller filters addresses for volume/balance/mute and

@@ -51,6 +51,7 @@ static const NSTimeInterval kDeviceReadWaitSeconds = 0.5;
     AudioObjectPropertyListenerBlock _outputFactsListener;
     AudioDeviceID           _outputFactsDeviceID;
     AudioStreamID           _outputFactsStreamID;
+    uint64_t                _outputFactsRead; // the most recent request on the player queue
     // The launch preference awaiting a successful HAL snapshot and bind.
     // Queue-confined. Until binding succeeds the output honestly follows
     // System Output (-1).

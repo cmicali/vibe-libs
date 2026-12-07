@@ -73,7 +73,8 @@ uint64_t VibeLoudnessEqualizerRenders(const VibeLoudnessEqualizer *stage);  // s
 // Off and settled, it returns at once. Turning on, it plays the input as it
 // is until the stage holds a full analysis frame and look-ahead, then
 // crossfades to the leveled signal. Turning off, it crossfades back.
-void VibeLoudnessEqualizerRender(VibeLoudnessEqualizer *stage, float *_Nonnull const *_Nonnull channels,
+// Returns whether the output included processed audio in this call.
+BOOL VibeLoudnessEqualizerRender(VibeLoudnessEqualizer *stage, float *_Nonnull const *_Nonnull channels,
                                  uint32_t frames) CA_REALTIME_API;
 
 #ifdef __cplusplus

@@ -115,6 +115,7 @@ struct VibeVarispeed {
     // an engage is prepared, then the source pulled ahead while the converter
     // is in the chain. Written only then.
     float *ring[2];
+    uint8_t *marks;
     uint32_t mask;
     uint64_t written;
     uint32_t recorded;                    // frames recorded for the engage; 0 when not preparing one
@@ -142,7 +143,7 @@ VibeVarispeed *VibeVarispeedCreate(uint32_t channels, uint32_t maxFrames) {
     while (capacity < reach) {
         capacity <<= 1;
     }
-    stage->ring[0] = calloc((size_t)capacity * 2, sizeof(float));
+    stage->ring[0] = calloc(capacity, 2 * sizeof(float) + 1);
     if (!stage->ring[0]) {
         free(stage);
         return NULL;
@@ -150,6 +151,8 @@ VibeVarispeed *VibeVarispeedCreate(uint32_t channels, uint32_t maxFrames) {
     // TRAP: vDSP_vclr, not memset: clang drops a memset(0) after calloc (audio/Player's voice bus's pre-touch).
     vDSP_vclr(stage->ring[0], 1, (vDSP_Length)capacity * 2);
     stage->ring[1] = stage->ring[0] + capacity;
+    stage->marks = (uint8_t *)(stage->ring[1] + capacity);
+    for (uint32_t i = 0; i < capacity; i += 4096) ((volatile uint8_t *)stage->marks)[i] = 0;
     stage->mask = capacity - 1;
     return stage;
 }
@@ -310,9 +313,16 @@ static void VibeVarispeedConvert(VibeVarispeed *stage, const VibeVarispeedTable 
 // `frames` between the ring from frame `at` and `outside`, into the ring or
 // out of it. The ring holds more than a slice.
 static void VibeVarispeedRingCopy(VibeVarispeed *stage, uint64_t at, float *const outside[2], UInt32 frames,
-                                  BOOL intoRing) CA_REALTIME_API {
+                                  BOOL intoRing, uint8_t *marks) CA_REALTIME_API {
     uint32_t capacity = stage->mask + 1, start = (uint32_t)at & stage->mask;
     UInt32 first = frames < capacity - start ? frames : capacity - start;
+    if (marks && intoRing) {
+        memcpy(stage->marks + start, marks, first);
+        memcpy(stage->marks, marks + first, frames - first);
+    } else if (marks) {
+        memcpy(marks, stage->marks + start, first);
+        memcpy(marks + first, stage->marks, frames - first);
+    }
     for (uint32_t c = 0; c < stage->channels; c++) {
         if (intoRing) {
             memcpy(stage->ring[c] + start, outside[c], first * sizeof(float));
@@ -326,7 +336,7 @@ static void VibeVarispeedRingCopy(VibeVarispeed *stage, uint64_t at, float *cons
 }
 
 // The source into the ring up to `until`, in ring frames: the converter's input.
-static OSStatus VibeVarispeedPull(VibeVarispeed *stage, VibeVarispeedInputProc input, void *context, const AudioTimeStamp *stamp,
+static OSStatus VibeVarispeedPull(VibeVarispeed *stage, VibeVarispeedMarkedInputProc input, void *context, const AudioTimeStamp *stamp,
                                   uint64_t until) CA_REALTIME_API {
     uint32_t capacity = stage->mask + 1;
     OSStatus status = noErr;
@@ -335,7 +345,7 @@ static OSStatus VibeVarispeedPull(VibeVarispeed *stage, VibeVarispeedInputProc i
         UInt32 count = until - stage->written < capacity - at ? (UInt32)(until - stage->written) : capacity - at;
         UInt32 bytes = count * (UInt32)sizeof(float);
         VibeStereoBufferList span = { stage->channels, {{ 1, bytes, stage->ring[0] + at }, { 1, bytes, stage->ring[1] + at }} };
-        OSStatus pulled = input(context, stamp, count, (AudioBufferList *)&span);
+        OSStatus pulled = input(context, stamp, count, (AudioBufferList *)&span, stage->marks + at);
         if (pulled != noErr) {
             status = pulled;
         }
@@ -351,7 +361,7 @@ static OSStatus VibeVarispeedPull(VibeVarispeed *stage, VibeVarispeedInputProc i
 // stretched for where the ramp starts; the target's would let that start
 // fold back. Up, a ratio the table has not caught up with waits for the next
 // slice. The source is pulled into the ring first, as far as the slice reads.
-static OSStatus VibeVarispeedConvertSlice(VibeVarispeed *stage, VibeVarispeedInputProc input, void *context,
+static OSStatus VibeVarispeedConvertSlice(VibeVarispeed *stage, VibeVarispeedMarkedInputProc input, void *context,
                                           const AudioTimeStamp *stamp, UInt32 frames, float *const out[2]) CA_REALTIME_API {
     VibeVarispeedTable *table = atomic_load_explicit(&stage->table, memory_order_acquire);
     double from = stage->applied, to = atomic_load_explicit(&stage->ratio, memory_order_relaxed);
@@ -370,8 +380,26 @@ static OSStatus VibeVarispeedConvertSlice(VibeVarispeed *stage, VibeVarispeedInp
     return status;
 }
 
+typedef struct {
+    VibeVarispeedInputProc input;
+    void *context;
+} VibeVarispeedSource;
+
+static OSStatus VibeVarispeedRead(void *context, const AudioTimeStamp *stamp, UInt32 frames,
+                                  AudioBufferList *into, uint8_t *marks) CA_REALTIME_API {
+    VibeVarispeedSource *source = context;
+    if (marks) memset(marks, 0, frames);
+    return source->input(source->context, stamp, frames, into);
+}
+
 OSStatus VibeVarispeedRender(VibeVarispeed *stage, VibeVarispeedInputProc input, void *context, const AudioTimeStamp *stamp,
                              UInt32 frames, AudioBufferList *out) CA_REALTIME_API {
+    VibeVarispeedSource source = {input, context};
+    return VibeVarispeedRenderMarked(stage, VibeVarispeedRead, &source, stamp, frames, out, NULL);
+}
+
+OSStatus VibeVarispeedRenderMarked(VibeVarispeed *stage, VibeVarispeedMarkedInputProc input, void *context, const AudioTimeStamp *stamp,
+                             UInt32 frames, AudioBufferList *out, uint8_t * _Nullable marks) CA_REALTIME_API {
     // The caller checked the buffers; the analyzer cannot see that.
     float *channels[2] = { out->mBuffers[0].mData, out->mBuffers[stage->channels - 1].mData };
     if (!channels[0] || !channels[1]) {
@@ -387,18 +415,19 @@ OSStatus VibeVarispeedRender(VibeVarispeed *stage, VibeVarispeedInputProc input,
         atomic_store_explicit(&stage->engaged, 0, memory_order_release);
     }
     if (atomic_load_explicit(&stage->engaged, memory_order_relaxed)) {
+        if (marks) memset(marks, 1, frames);
         return VibeVarispeedConvertSlice(stage, input, context, stamp, frames, channels);
     }
     UInt32 replay = stage->replayRemaining < frames ? stage->replayRemaining : frames;
     OSStatus status = noErr;
     if (replay) {
-        VibeVarispeedRingCopy(stage, stage->index, channels, replay, NO);
+        VibeVarispeedRingCopy(stage, stage->index, channels, replay, NO, marks);
         stage->index += replay;
         stage->replayRemaining -= replay;
     }
     if (replay < frames) {
         VibeStereoBufferList rest = VibeStereoBufferListSpan(out, stage->channels, replay, frames - replay);
-        status = input(context, stamp, frames - replay, (AudioBufferList *)&rest);
+        status = input(context, stamp, frames - replay, (AudioBufferList *)&rest, marks ? marks + replay : NULL);
     }
     if (!wanted) {
         stage->recorded = 0;
@@ -407,7 +436,7 @@ OSStatus VibeVarispeedRender(VibeVarispeed *stage, VibeVarispeedInputProc input,
     // Preparing the engage: what was heard is the kernel's past. Not while a
     // replay is left, since the source is already past its frames. Then the
     // converter joins at the next source frame, its ratio ramped from 1.
-    VibeVarispeedRingCopy(stage, stage->written, channels, frames, YES);
+    VibeVarispeedRingCopy(stage, stage->written, channels, frames, YES, marks);
     stage->written += frames;
     stage->recorded += frames;
     atomic_fetch_add_explicit(&stage->historyWrites, 1, memory_order_relaxed);
