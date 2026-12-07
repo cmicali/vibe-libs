@@ -211,4 +211,21 @@ static float VibeTestAnalyze(const std::vector<float> &audio, const std::vector<
     XCTAssertEqual([AudioBPMAnalyzer tempo:0.0f atOctaveForGenre:@"Drum & Bass"], 0.0f);
 }
 
+// Each genre's parse is kept, and the kept one never changes an answer: not
+// for a string changed after its call, and not once more genres than the
+// cache keeps have passed through it.
+- (void)testAKeptGenreGivesTheSameAnswer {
+    NSMutableString *genre = [NSMutableString stringWithString:@"Hip-Hop"];
+    XCTAssertEqual([AudioBPMAnalyzer tempo:184.0f atOctaveForGenre:genre], 92.0f);
+    [genre setString:@"Pop"];
+    XCTAssertEqual([AudioBPMAnalyzer tempo:184.0f atOctaveForGenre:genre], 184.0f);
+    XCTAssertEqual([AudioBPMAnalyzer tempo:184.0f atOctaveForGenre:@"Hip-Hop"], 92.0f);
+    for (NSUInteger i = 0; i < 5000; i++) {
+        NSString *other = [NSString stringWithFormat:@"Genre %lu", (unsigned long)i];
+        XCTAssertEqual([AudioBPMAnalyzer tempo:70.0f atOctaveForGenre:other], 70.0f);
+    }
+    XCTAssertEqual([AudioBPMAnalyzer tempo:87.0f atOctaveForGenre:@"Drum & Bass"], 174.0f);
+    XCTAssertEqual([AudioBPMAnalyzer tempo:184.0f atOctaveForGenre:@"Hip-Hop"], 92.0f);
+}
+
 @end

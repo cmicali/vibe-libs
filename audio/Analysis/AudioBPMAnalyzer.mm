@@ -6,6 +6,7 @@
 #import "AudioBPMAnalyzer.h"
 #import "AnalysisFramerMath.h"
 #import <Accelerate/Accelerate.h>
+#import <os/lock.h>
 #include <vector>
 #include <cmath>
 #include <algorithm>
@@ -818,8 +819,38 @@ static VibeGenreTempoBounds VibeGenreTempoBoundsForGenre(NSString *genre) {
     return kVibeGenreAnyTempo;
 }
 
+// Each genre's bounds, parsed once. An app can apply the rule to every row
+// of a sort, where a library holds a few hundred genres, and the parse costs
+// about 10 µs. Emptied when full, so odd tags can't grow it.
+static VibeGenreTempoBounds VibeCachedGenreTempoBounds(NSString *genre) {
+    static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
+    static NSMutableDictionary<NSString *, NSValue *> *cache;
+    static const NSUInteger kMostGenres = 4096;
+    VibeGenreTempoBounds bounds;
+    os_unfair_lock_lock(&lock);
+    NSValue *known = cache[genre];
+    os_unfair_lock_unlock(&lock);
+    if (known) {
+        [known getValue:&bounds size:sizeof bounds];
+        return bounds;
+    }
+    bounds = VibeGenreTempoBoundsForGenre(genre);
+    NSValue *value = [NSValue valueWithBytes:&bounds objCType:@encode(VibeGenreTempoBounds)];
+    NSString *key = [genre copy];
+    os_unfair_lock_lock(&lock);
+    if (!cache || cache.count >= kMostGenres) {
+        cache = [NSMutableDictionary dictionary];
+    }
+    cache[key] = value;
+    os_unfair_lock_unlock(&lock);
+    return bounds;
+}
+
 + (float)tempo:(float)tempo atOctaveForGenre:(NSString *)genre {
-    VibeGenreTempoBounds bounds = VibeGenreTempoBoundsForGenre(genre);
+    if (genre.length == 0) {
+        return tempo;
+    }
+    VibeGenreTempoBounds bounds = VibeCachedGenreTempoBounds(genre);
     if (tempo > bounds.fastest) {
         return tempo / 2;
     }
