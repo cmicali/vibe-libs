@@ -303,9 +303,10 @@ static void RenderStereo(VibeLoudnessCompensation *stage, NSMutableData *left, N
 - (void)testWorstFitAcrossTheFullAttenuationSweep {
     // Per-thread CPU time excludes scheduling stalls on a busy build machine.
     // Instrumented builds have higher cost. The release comparison uses wall time.
-    uint64_t budgetMS = 12;
+    // A fit takes about 2 ms on Apple silicon. A hosted CI Mac once took 14.3 ms.
+    uint64_t budgetMS = 40;
 #if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
-    budgetMS = 100;
+    budgetMS = 300;
 #endif
     for (NSNumber *rate in @[@44100, @96000, @192000]) {
         VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(2, rate.doubleValue);
