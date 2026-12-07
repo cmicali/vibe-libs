@@ -45,6 +45,12 @@ static const NSTimeInterval kDeviceReadWaitSeconds = 0.5;
     AudioObjectPropertyListenerBlock _boundDeviceListener;
     AudioDeviceID           _boundDeviceListenerDeviceID;
     BOOL                    _boundDeviceHeldElsewhere;
+    // The bound device's output volume and its stream's physical format,
+    // watched in every mode for dither's depth and loudness compensation's
+    // level. One block on the device's output controls and on the stream.
+    AudioObjectPropertyListenerBlock _outputFactsListener;
+    AudioDeviceID           _outputFactsDeviceID;
+    AudioStreamID           _outputFactsStreamID;
     // The launch preference awaiting a successful HAL snapshot and bind.
     // Queue-confined. Until binding succeeds the output honestly follows
     // System Output (-1).

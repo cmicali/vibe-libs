@@ -149,6 +149,28 @@ targetTemplates:
       base:
         HEADER_SEARCH_PATHS: ["$(inherited)", "$(VIBE_LIBS_ROOT)/audio/Listening"]
 
+  # Loudness compensation by the equal-loudness contours, a realtime stage with
+  # a C API. It lists Listening for its biquads and DSP for the fades.
+  VibeLibsLoudnessCompensation:
+    templates: [VibeLibsCommon, VibeLibsDSP, VibeLibsListening]
+    sources:
+      - path: audio/LoudnessCompensation
+        excludes: ["**/*.md", "${excludedPlatform}/**"]
+    settings:
+      base:
+        HEADER_SEARCH_PATHS: ["$(inherited)", "$(VIBE_LIBS_ROOT)/audio/LoudnessCompensation"]
+
+  # TPDF dither to an output's integer depth, a realtime stage with a C API.
+  # It lists Common for the realtime macros only.
+  VibeLibsDither:
+    templates: [VibeLibsCommon]
+    sources:
+      - path: audio/Dither
+        excludes: ["**/*.md", "${excludedPlatform}/**"]
+    settings:
+      base:
+        HEADER_SEARCH_PATHS: ["$(inherited)", "$(VIBE_LIBS_ROOT)/audio/Dither"]
+
   # EQ presets over the listening settings: the built-ins, Equalizer APO's
   # parametric text, and a search over headphone presets.
   VibeLibsEQPresets:
@@ -269,7 +291,8 @@ targetTemplates:
   # it would VibeLibsDecode, which this one lists.
   VibeLibsPlayer:
     templates: [VibeLibsCommon, VibeLibsAudioTypes, VibeLibsDSP, VibeLibsDecode, VibeLibsFX, VibeLibsMeter,
-                VibeLibsListening, VibeLibsLoudnessEqualizer, VibeLibsOutputDevices, VibeLibsFileLoading]
+                VibeLibsListening, VibeLibsLoudnessEqualizer, VibeLibsLoudnessCompensation, VibeLibsDither,
+                VibeLibsOutputDevices, VibeLibsFileLoading]
     sources:
       - path: audio/Player
         excludes: ["**/*.md", "${excludedPlatform}/**"]

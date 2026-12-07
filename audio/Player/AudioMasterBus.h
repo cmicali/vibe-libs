@@ -3,7 +3,8 @@
 //  vibe-libs
 //
 //  The render: voice bus -> [varispeed] -> [FX] -> [listening] -> [loudness] ->
-//  [meter] -> [volume] -> the output unit's buffers. AudioPlayer+Pipeline is its player-queue side.
+//  [loudness compensation] -> [meter] -> [volume] -> [dither] -> the output
+//  unit's buffers. AudioPlayer+Pipeline is its player-queue side.
 //  AudioMasterBusInternal.h is its layout.
 //
 
@@ -22,14 +23,16 @@ typedef struct VibeMasterBus VibeMasterBus;
 OSStatus VibeMasterBusRender(void *context, const AudioTimeStamp * _Nullable timestamp,
                             UInt32 frames, AudioBufferList *data) CA_REALTIME_API;
 
-// Gate closed, nothing hosted. Lives from the player's init to its dealloc,
-// so no queue-side reader finds it absent.
+// Gate closed, nothing hosted but dither, which passes through until the
+// queue sets its depth. Lives from the player's init to its dealloc, so no
+// queue-side reader finds it absent.
 VibeMasterBus *VibeMasterBusCreate(void);
 // The output volume's gain, 0..1, from any thread; the render ramps to it
 // across its next slice, or lands on it at the next output start. 1, the
 // default, leaves every sample untouched.
 void VibeMasterBusSetVolume(VibeMasterBus *master, float gain);
-// Frees the varispeed, the listening and loudness stages, and the master bus; the output
+// Frees the varispeed, the listening, loudness, compensation, and dither
+// stages, and the master bus; the output
 // unit is stopped and no render is inside. The player's dealloc.
 void VibeMasterBusFree(VibeMasterBus *master);
 

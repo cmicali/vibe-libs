@@ -255,10 +255,16 @@ OSStatus VibeVoiceBusRender(VibeVoiceMix *mix, BOOL *isSilence, const AudioTimeS
                 ending = (uint32_t)(boundary - consumed);
             }
             VibeVoiceMixFrames(mix, s, slot, output, channels, consumed, 0, ending, ramping, gain, fileGain);
+            BOOL changed = ramping || mixed || gain * fileGain != kVibeFileGainUnity
+                    || atomic_load_explicit(&slot->converted, memory_order_relaxed);
             if (ending < frames) {
                 fileGain = atomic_load_explicit(&slot->successorGain, memory_order_relaxed);
                 atomic_store_explicit(&slot->fileGain, fileGain, memory_order_relaxed);
                 VibeVoiceMixFrames(mix, s, slot, output, channels, consumed, ending, frames - ending, ramping, gain, fileGain);
+                changed = changed || gain * fileGain != kVibeFileGainUnity;
+            }
+            if (changed) {
+                mix->changed = YES;
             }
             if (!slot->consuming) {
                 slot->consuming = 1;
@@ -304,5 +310,11 @@ OSStatus VibeVoiceBusRender(VibeVoiceMix *mix, BOOL *isSilence, const AudioTimeS
     atomic_store_explicit(&mix->renderSequence, renderSequence + 1, memory_order_release);
     atomic_store_explicit(&mix->inRender, 0, memory_order_release);
     return noErr;
+}
+
+BOOL VibeVoiceBusTakeChanged(VibeVoiceMix *mix) CA_REALTIME_API {
+    BOOL changed = mix->changed;
+    mix->changed = NO;
+    return changed;
 }
 VIBE_REALTIME_END

@@ -325,4 +325,10 @@ static const uint32_t kVibeVoiceBusMaxRenderFrames = 4096;
 OSStatus VibeVoiceBusRender(VibeVoiceMix *mix, BOOL *isSilence, const AudioTimeStamp *timestamp,
                             AVAudioFrameCount frameCount, AudioBufferList *output) CA_REALTIME_API;
 
+// Whether a render since the last call mixed a sample that isn't its file's:
+// a voice at a gain other than 1, its file's included, a fade, a converted
+// stream, or two voices at once. Clears it. The audio thread, after the
+// renders of one slice, so dither knows whether the slice is still the file.
+BOOL VibeVoiceBusTakeChanged(VibeVoiceMix *mix) CA_REALTIME_API;
+
 NS_ASSUME_NONNULL_END

@@ -10,7 +10,9 @@
 #import "AudioFX+Pipeline.h"
 #import "AudioLevelMeter.h"
 #import "AudioVarispeed.h"
+#import "VibeDither.h"
 #import "VibeListeningStage.h"
+#import "VibeLoudnessCompensation.h"
 #import "VibeLoudnessEqualizer.h"
 #import "VibeMacros.h"
 #include <stdatomic.h>
@@ -61,6 +63,14 @@ struct VibeMasterBus {
     // loudness is. Neutral, it is a bit-perfect pass-through
     // (VibeListeningStage.h).
     _Atomic(VibeListeningStage *) listening; // NULL without one
+    // Loudness compensation, after loudness and before the meter: hosted
+    // where loudness is, and never under bit-perfect output. At full volume
+    // it is a bit-perfect pass-through (VibeLoudnessCompensation.h).
+    _Atomic(VibeLoudnessCompensation *) compensation; // NULL without one
+    // Dither, the last stage, after the volume. It lives with the master bus
+    // and passes through at depth 0, which the queue sets off the Mac, with
+    // the setting off, and for a float or unsupported output (VibeDither.h).
+    VibeDither *dither;
     // Debug builds only. A test's stuck render: while set, a render blocks
     // inside the pipeline after reading the bus; rendersHeld counts them.
     _Atomic int32_t holdRenderInside;

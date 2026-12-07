@@ -291,6 +291,50 @@ targets:
     templateAttributes:
       excludedPlatform: Mac
 
+  # audio/LoudnessCompensation, tested on macOS.
+  LoudnessCompensationTests:
+    type: bundle.unit-test
+    platform: macOS
+    templates: [VibeLibsLoudnessCompensation]
+    templateAttributes:
+      excludedPlatform: iOS
+    sources:
+      - path: Tests/audio/LoudnessCompensation
+        excludes: ["**/*.md"]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+
+  # audio/LoudnessCompensation built for iOS, so an AppKit leak fails here.
+  LoudnessCompensation-iOS:
+    type: library.static
+    platform: iOS
+    templates: [VibeLibsLoudnessCompensation]
+    templateAttributes:
+      excludedPlatform: Mac
+
+  # audio/Dither, tested on macOS.
+  DitherTests:
+    type: bundle.unit-test
+    platform: macOS
+    templates: [VibeLibsDither]
+    templateAttributes:
+      excludedPlatform: iOS
+    sources:
+      - path: Tests/audio/Dither
+        excludes: ["**/*.md"]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+
+  # audio/Dither built for iOS, so an AppKit leak fails here.
+  Dither-iOS:
+    type: library.static
+    platform: iOS
+    templates: [VibeLibsDither]
+    templateAttributes:
+      excludedPlatform: Mac
+
   # audio/EQPresets, tested on macOS.
   EQPresetsTests:
     type: bundle.unit-test
@@ -1332,6 +1376,10 @@ schemes:
         LoudnessEqualizer-iOS: all
         ListeningTests: [test]
         Listening-iOS: all
+        LoudnessCompensationTests: [test]
+        LoudnessCompensation-iOS: all
+        DitherTests: [test]
+        Dither-iOS: all
         EQPresetsTests: [test]
         EQPresets-iOS: all
         FileLoadingTests: [test]
@@ -1413,7 +1461,8 @@ schemes:
         SparkleTests: [test]
     test:
       targets: [CommonTests, GraphicsTests, AudioTypesTests, DSPTests, AnalysisTests, OutputDevicesTests,
-                FXTests, MeterTests, LoudnessEqualizerTests, ListeningTests, EQPresetsTests, FileLoadingTests, DiskCacheTests,
+                FXTests, MeterTests, LoudnessEqualizerTests, ListeningTests, LoudnessCompensationTests, DitherTests,
+                EQPresetsTests, FileLoadingTests, DiskCacheTests,
                 HTTPTests, RemoteFilesTests, DropboxTests, ShareLinksTests, DecodeTests, PlayerTests, TagsTests,
                 MetadataTests, PlayQueueTests, PlaylistsTests, FolderScanTests, WaveformTests, WaveformLoadingTests,
                 WaveformStylesTests, WaveformViewTests, ControlsTests, SettingsWindowTests, ShortcutsTests, DropWellsTests,

@@ -99,6 +99,10 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)readOutputVolume:(Float32 *)volume balance:(Float32 *)balance mute:(BOOL *)muted
                channels:(UInt32)channels inStream:(AudioStreamID)stream
             forDeviceID:(AudioDeviceID)deviceID;
+// The device's output volume in dB, 0 at full: the main element's
+// kAudioDevicePropertyVolumeDecibels, or else the louder of the first two
+// channels'. NO when the device has neither, or a read fails.
++ (BOOL)readOutputVolumeDecibels:(Float32 *)decibels forDeviceID:(AudioDeviceID)deviceID;
 // One listener for all output elements and the device's nominal rate,
 // delivered on queue. The caller filters addresses for volume/balance/mute and
 // the rate. The block is the handle: removal must use the same block object,
@@ -117,6 +121,14 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)removeBoundDeviceListener:(AudioObjectPropertyListenerBlock)listener
                            queue:(dispatch_queue_t)queue
                      forDeviceID:(AudioDeviceID)deviceID;
+// The stream's physical format, delivered on queue; the block is the handle,
+// as above.
++ (BOOL)addPhysicalFormatListener:(AudioObjectPropertyListenerBlock)listener
+                            queue:(dispatch_queue_t)queue
+                        forStream:(AudioStreamID)stream;
++ (BOOL)removePhysicalFormatListener:(AudioObjectPropertyListenerBlock)listener
+                               queue:(dispatch_queue_t)queue
+                           forStream:(AudioStreamID)stream;
 
 // Another process holds the device in hog mode. TRAP: an output unit running
 // on it when the hog is taken reports running and gets no IO cycle until the

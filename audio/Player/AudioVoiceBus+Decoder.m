@@ -145,10 +145,18 @@ static void VibeApplyMixMap(const float *map, AVAudioPCMBuffer *source, AVAudioP
 }
 
 // conversionOfVoice: reads under the table lock, so prepare writes there too.
+// The slot's `converted` follows it, for dither. It changes when the decoder
+// reaches a file, which runs ahead of the render by what the ring holds.
 - (void)setConversion:(NSDictionary *)conversion forRecord:(AudioVoiceRecord *)record {
     os_unfair_lock_lock(&_tableLock);
     record->conversion = conversion;
     os_unfair_lock_unlock(&_tableLock);
+    int32_t converted = [conversion[@"mixed"] boolValue] || [conversion[@"resampled"] boolValue];
+    for (NSUInteger s = 0; s < kVoiceSlots; s++) {
+        if (_records[s] == record) {
+            atomic_store_explicit(&_mix->slots[s].converted, converted, memory_order_relaxed);
+        }
+    }
 }
 
 #pragma mark - Failures

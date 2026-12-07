@@ -45,11 +45,18 @@ static OSStatus VibeMasterBusSource(void *context, const AudioTimeStamp *stamp, 
     return VibeVoiceBusRender(context, &silence, stamp, frames, into);
 }
 
+// What the volume did to a slice, for dither.
+typedef enum {
+    VibeMasterBusVolumeUnity,   // untouched
+    VibeMasterBusVolumeScaled,  // scaled, or ramped
+    VibeMasterBusVolumeZeroed,  // settled at 0: silence, which dither leaves silent
+} VibeMasterBusVolumeEffect;
+
 // After the meter, so a level display shows the signal whatever the volume. A
 // change ramps linearly across one slice, so a drag cannot zipper. Settled at
 // 0 it writes zeros rather than a product, which a NaN would survive.
-static void VibeMasterBusApplyVolume(VibeMasterBus *master, AudioBufferList *list, uint32_t channels,
-                                     UInt32 frames) CA_REALTIME_API {
+static VibeMasterBusVolumeEffect VibeMasterBusApplyVolume(VibeMasterBus *master, AudioBufferList *list,
+                                                          uint32_t channels, UInt32 frames) CA_REALTIME_API {
     float target = atomic_load_explicit(&master->silent, memory_order_relaxed)
             ? 0.0f : atomic_load_explicit(&master->volume, memory_order_relaxed);
     if (atomic_exchange_explicit(&master->volumeSnap, 0, memory_order_acquire)) {
@@ -57,17 +64,18 @@ static void VibeMasterBusApplyVolume(VibeMasterBus *master, AudioBufferList *lis
     }
     float from = master->volumeApplied;
     if (from == target && target == 1.0f) {
-        return;
+        return VibeMasterBusVolumeUnity;
     }
     if (from == target && target == 0.0f) {
         VibeMasterBusZero(list, 0, frames);
-        return;
+        return VibeMasterBusVolumeZeroed;
     }
     float step = (target - from) / (float)frames;
     for (uint32_t c = 0; c < channels; c++) {
         VibeMasterBusRamp(list->mBuffers[c].mData, from, step, frames);
     }
     master->volumeApplied = target;
+    return VibeMasterBusVolumeScaled;
 }
 
 // One slice, no larger than a hosted unit accepts, straight into `data` at
@@ -105,6 +113,7 @@ static OSStatus VibeMasterBusRenderSlice(VibeMasterBus *master, const AudioTimeS
         atomic_fetch_sub_explicit(&master->rendersHeld, 1, memory_order_seq_cst);
     }
 #endif
+    VibeVarispeed *varispeed = NULL;
     if (!mix) {
         // No bus is published only with the output stopped, around a segment
         // rebuild that replaces the varispeed too.
@@ -113,7 +122,7 @@ static OSStatus VibeMasterBusRenderSlice(VibeMasterBus *master, const AudioTimeS
     else {
         // Read once: a re-host swaps the pointer, and this render finishes
         // inside the stage it read.
-        VibeVarispeed *varispeed = atomic_load_explicit(&master->varispeed, memory_order_seq_cst);
+        varispeed = atomic_load_explicit(&master->varispeed, memory_order_seq_cst);
         status = varispeed ? VibeVarispeedRender(varispeed, VibeMasterBusSource, mix, &stamp, frames, list)
                            : VibeMasterBusSource(mix, &stamp, frames, list);
     }
@@ -138,12 +147,30 @@ static OSStatus VibeMasterBusRenderSlice(VibeMasterBus *master, const AudioTimeS
         float *buffers[2] = { list->mBuffers[0].mData, list->mBuffers[channels - 1].mData };
         VibeLoudnessEqualizerRender(loudness, buffers, frames);
     }
+    VibeLoudnessCompensation *compensation = atomic_load_explicit(&master->compensation, memory_order_seq_cst);
+    if (compensation && VibeLoudnessCompensationChannels(compensation) == channels) {
+        float *buffers[2] = { list->mBuffers[0].mData, list->mBuffers[channels - 1].mData };
+        VibeLoudnessCompensationRender(compensation, buffers, frames);
+    }
     VibeLevelMeter *meter = atomic_load_explicit(&master->meter, memory_order_seq_cst);
     if (meter) {
         float *feed[2] = { list->mBuffers[0].mData, list->mBuffers[channels - 1].mData };
         VibeLevelMeterRender(meter, feed, channels, frames, &stamp);
     }
-    VibeMasterBusApplyVolume(master, list, channels, frames);
+    VibeMasterBusVolumeEffect volume = VibeMasterBusApplyVolume(master, list, channels, frames);
+    // Dither only a slice something changed, so a file played as it is stays
+    // bit-identical. The bus's flag is taken every slice, so it never carries
+    // over to the next.
+    BOOL changed = mix && VibeVoiceBusTakeChanged(mix);
+    changed = changed || volume == VibeMasterBusVolumeScaled || chain
+            || (varispeed && VibeVarispeedEngaged(varispeed))
+            || (listening && VibeListeningStageEngaged(listening))
+            || (loudness && VibeLoudnessEqualizerEngaged(loudness))
+            || (compensation && VibeLoudnessCompensationEngaged(compensation));
+    if (master->dither && volume != VibeMasterBusVolumeZeroed) {
+        float *buffers[2] = { list->mBuffers[0].mData, list->mBuffers[channels - 1].mData };
+        VibeDitherRender(master->dither, buffers, channels, frames, changed);
+    }
     atomic_store_explicit(&master->frames, rendered + frames, memory_order_release);
     atomic_store_explicit(&master->pendingFrames, 0, memory_order_release);
     return status;
@@ -205,6 +232,7 @@ VibeMasterBus *VibeMasterBusCreate(void) {
     atomic_init(&master->volume, 1.0f);
     master->volumeApplied = 1.0f;
     atomic_init(&master->volumeSnap, 1);
+    master->dither = VibeDitherCreate(arc4random() | ((uint64_t)arc4random() << 32));
     return master;
 }
 
@@ -216,5 +244,7 @@ void VibeMasterBusFree(VibeMasterBus *master) {
     VibeVarispeedFree(atomic_exchange_explicit(&master->varispeed, NULL, memory_order_seq_cst));
     VibeLoudnessEqualizerFree(atomic_exchange_explicit(&master->loudness, NULL, memory_order_seq_cst));
     VibeListeningStageFree(atomic_exchange_explicit(&master->listening, NULL, memory_order_seq_cst));
+    VibeLoudnessCompensationFree(atomic_exchange_explicit(&master->compensation, NULL, memory_order_seq_cst));
+    VibeDitherFree(master->dither);
     free(master);
 }

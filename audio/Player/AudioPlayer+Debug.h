@@ -51,6 +51,10 @@ NS_ASSUME_NONNULL_BEGIN
 // output unit; the pipeline follows, keeping the track at its position and
 // state. NO when it could not.
 - (BOOL)debugSetOutputRate:(double)rate;
+// Stands in for the bound device's reading under the pump: its integer
+// depth, 0 for float, and its volume in dB, 0 without a control. The next
+// bind or device change reads the real ones again.
+- (void)debugSetOutputBits:(uint32_t)bits deviceVolumeDecibels:(double)decibels;
 
 // For a debug report's comparison against the file loader's and a metadata
 // cache's copies. Nothing else reads it back.

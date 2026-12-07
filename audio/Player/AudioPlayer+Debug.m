@@ -120,6 +120,7 @@ static BOOL VibeDebugSilentOutput;
         NSDictionary *render = [self pipelineRenderSnapshotOnQueue];
         NSDictionary *varispeed = render[@"varispeed"], *loudness = render[@"loudness"];
         NSDictionary *listening = render[@"listening"];
+        NSDictionary *compensation = render[@"loudnessCompensation"], *dither = render[@"dither"];
         counts = @{@"hostedUnits": @(self.fx.hostedUnitCount),
                    @"unitRenders": @(self.fx.unitRenders),
                    @"outputDropouts": unit[@"dropouts"],
@@ -155,6 +156,15 @@ static BOOL VibeDebugSilentOutput;
                    @"loudnessRenders": loudness[@"renders"],
                    @"loudnessGain": loudness[@"gain"],
                    @"loudnessLatency": loudness[@"latencySeconds"],
+                   @"loudnessCompensation": compensation[@"present"],
+                   @"loudnessCompensationEngaged": compensation[@"engaged"],
+                   @"loudnessCompensationRenders": compensation[@"renders"],
+                   @"loudnessCompensationAttenuation": compensation[@"attenuationDB"],
+                   @"loudnessCompensationBassBoost": compensation[@"bassBoostDB"],
+                   @"dither": dither[@"enabled"],
+                   @"ditherBits": dither[@"bits"],
+                   @"ditherOutputBits": dither[@"outputBits"],
+                   @"ditherRenders": dither[@"renders"],
                    @"outputRate": @([self masterBusFormatOnQueue].sampleRate)};
     }];
     return counts;
@@ -169,6 +179,10 @@ static BOOL VibeDebugSilentOutput;
         followed = [self followOutputFormatOnQueue:format];
     }];
     return followed;
+}
+
+- (void)debugSetOutputBits:(uint32_t)bits deviceVolumeDecibels:(double)decibels {
+    [self runSyncOnQueue:^{ [self setOutputBitsOnQueue:bits deviceVolumeDecibels:decibels]; }];
 }
 
 - (NSDictionary<NSString *, id> *)debugCurrentConversion {

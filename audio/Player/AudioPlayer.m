@@ -217,6 +217,12 @@ VibeAudioFileOpener const VibePlayerFileOpener =
     if (_boundDeviceListener) {
         [CoreAudioUtil removeBoundDeviceListener:_boundDeviceListener queue:_queue forDeviceID:_boundDeviceListenerDeviceID];
     }
+    if (_outputFactsListener) {
+        [CoreAudioUtil removeOutputLevelListener:_outputFactsListener queue:_queue forDeviceID:_outputFactsDeviceID];
+        if (_outputFactsStreamID != kAudioObjectUnknown) {
+            [CoreAudioUtil removePhysicalFormatListener:_outputFactsListener queue:_queue forStream:_outputFactsStreamID];
+        }
+    }
     [[AudioDeviceManager sharedInstance] removeObserver:self];
 #endif
 #if VIBE_VERBOSE_LOGGING
@@ -1398,11 +1404,12 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
         return;
     }
     VibeMasterBusSetVolume(_masterBus, volume * volume * volume);
-#if TARGET_OS_OSX
     dispatch_async(_queue, ^{
+        [self applyLoudnessCompensationOnQueue];
+#if TARGET_OS_OSX
         [self refoldBitPerfectReportForPlayerVolumeOnQueue:volume];
-    });
 #endif
+    });
 }
 
 - (float)pitch {
@@ -1455,6 +1462,38 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
     os_unfair_lock_unlock(&_stateLock);
     dispatch_async(_queue, ^{
         [self applyLoudnessOnQueue];
+    });
+}
+
+- (BOOL)loudnessCompensation {
+    os_unfair_lock_lock(&_stateLock);
+    BOOL enabled = _loudnessCompensation;
+    os_unfair_lock_unlock(&_stateLock);
+    return enabled;
+}
+
+- (void)setLoudnessCompensation:(BOOL)loudnessCompensation {
+    os_unfair_lock_lock(&_stateLock);
+    _loudnessCompensation = loudnessCompensation;
+    os_unfair_lock_unlock(&_stateLock);
+    dispatch_async(_queue, ^{
+        [self applyLoudnessCompensationOnQueue];
+    });
+}
+
+- (BOOL)dither {
+    os_unfair_lock_lock(&_stateLock);
+    BOOL enabled = _dither;
+    os_unfair_lock_unlock(&_stateLock);
+    return enabled;
+}
+
+- (void)setDither:(BOOL)dither {
+    os_unfair_lock_lock(&_stateLock);
+    _dither = dither;
+    os_unfair_lock_unlock(&_stateLock);
+    dispatch_async(_queue, ^{
+        [self applyDitherOnQueue];
     });
 }
 
