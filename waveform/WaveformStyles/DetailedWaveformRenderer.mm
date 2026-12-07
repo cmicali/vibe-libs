@@ -336,22 +336,16 @@ static void VibeFillSpans(float *bottoms, float *tops, const float *samples, siz
     }
 }
 
-// The oversampled types' columns a pixel, but none finer than a pixel once
-// they are finer than a bin. There a column is a slice of the stream's own
-// line, and a pixel holding several draws the mean of their slices, so the
-// line went faint. Over the bins every column holds its whole bin. The floor
-// rises with the zoom, so the step moves continuously.
+// Short files can have single-frame bins. Their sample trace needs a column
+// a pixel just as the trace read from a longer file's detail does.
+static constexpr double kTraceFrames = 16;
+
 - (double)columnsPerPixelForWaveform:(AudioWaveform *)waveform width:(CGFloat)width {
-    double columnsPerPixel = [self columnsPerPoint] / _pixels.scale;
-    double pixels = width * _pixels.scale;
-    if (waveform && pixels > 0 && columnsPerPixel > 1) {
-        double framesPerPixel = (double)waveform->totalFrames() / pixels;
-        double framesPerColumn = framesPerPixel / columnsPerPixel, bin = waveform->binFrames();
-        if (framesPerColumn < bin) {
-            columnsPerPixel = framesPerPixel / fmax(framesPerColumn, fmin(bin, framesPerPixel));
-        }
-    }
-    return columnsPerPixel;
+    double density = [self columnsPerPoint] / _pixels.scale;
+    if (!waveform || waveform->totalFrames() <= 0 || width <= 0) return density;
+    double framesPerPixel = (double)waveform->totalFrames() / (width * _pixels.scale);
+    double framesPerColumn = fmin(fmax(waveform->binFrames(), kTraceFrames), framesPerPixel);
+    return fmin(density, framesPerPixel / framesPerColumn);
 }
 
 - (double)minimumFramesPerPointForWaveform:(AudioWaveform *)waveform {
@@ -379,9 +373,13 @@ static void VibeFillSpans(float *bottoms, float *tops, const float *samples, siz
     // level is the loudest window of each column on a coarser grid, read
     // linearly between that grid's centers, so no edge of it shows when
     // zoomed in.
-    _columns.resize(count);
-    waveform->columns(frames, first, count, _columns.data());
     double total = (double)waveform->totalFrames();
+    // Read past the visible window so the same trace draws through a scroll.
+    float reach = [self columnsPerPoint] > 0 ? (float)std::clamp(kTraceFrames / frames - 1, 0.0, 1.0) : 0;
+    size_t before = reach > 0 && first > 0 ? 1 : 0;
+    size_t after = reach > 0 && (first + (int64_t)count) * frames < total ? 1 : 0;
+    _columns.resize(before + count + after);
+    waveform->columns(frames, first - (int64_t)before, _columns.size(), _columns.data());
     double levelFrames = fmax(frames * [self levelColumnsPerColumn], total / kVibeWaveformLevelColumns);
     double firstLevel = fmax(0, floor(((double)first + 0.5) * frames / levelFrames - 0.5));
     double endLevel = fmin(ceil(total / levelFrames),
@@ -395,7 +393,7 @@ static void VibeFillSpans(float *bottoms, float *tops, const float *samples, siz
     [self fillLevels:_levels.data() stride:1 framesPerColumn:levelFrames first:(int64_t)firstLevel count:levelCount
             waveform:waveform];
     const float *levels = _levels.data();
-    const wavecore::Column *levelColumns = _fillColumns.data(), *columns = _columns.data();
+    const wavecore::Column *levelColumns = _fillColumns.data();
     for (NSUInteger i = 0; i < count; i++) {
         wavecore::ColumnPair pair = wavecore::ColumnPairAroundFrame(((double)first + i + 0.5) * frames, levelFrames,
                                                                     (int64_t)firstLevel, levelCount);
@@ -415,11 +413,23 @@ static void VibeFillSpans(float *bottoms, float *tops, const float *samples, siz
         // holding a transient then draws the transient's level, and the quiet
         // columns beside it stay quiet. Scaled to the level directly, they
         // would be drawn up to the transient's.
-        float extent = columns[i].extent();
+        size_t index = before + i;
+        float lo = _columns[index].lo, hi = _columns[index].hi;
+        if (reach > 0) {
+            // Widen toward the trace on each side. A centered transient's
+            // neighbours keep their heights because its midpoint is zero.
+            const auto &previous = _columns[index > 0 ? index - 1 : 0];
+            const auto &next = _columns[std::min(index + 1, _columns.size() - 1)];
+            float a = (previous.lo + previous.hi) * 0.5f;
+            float b = (next.lo + next.hi) * 0.5f;
+            lo += reach * (std::min({lo, a, b}) - lo);
+            hi += reach * (std::max({hi, a, b}) - hi);
+        }
+        float extent = fmaxf(fabsf(lo), fabsf(hi));
         float gain = leftGain + (rightGain - leftGain) * toRight;
         float scale = extent > 0 ? fminf(gain, fmaxf(levels[left], levels[right]) / extent) : 0;
-        out[i * 2] = columns[i].lo * scale;
-        out[i * 2 + 1] = columns[i].hi * scale;
+        out[i * 2] = lo * scale;
+        out[i * 2 + 1] = hi * scale;
     }
 }
 
