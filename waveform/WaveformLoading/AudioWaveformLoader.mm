@@ -227,9 +227,15 @@ static inline uint64_t VibeLoadClockNow(void) {
     NSArray<AudioWaveformObserver *> *observers = self.analysis.observers;
     NSMutableArray<id<AudioWaveformSink>> *sinks = [NSMutableArray arrayWithCapacity:observers.count];
     std::vector<uint64_t> appendNanos(observers.count);
+    // A pass for its observers alone builds no summary.
+    const BOOL observersOnly = self.observersOnly;
+    BOOL started = NO;
     for (;;) {
-        if (!builder) {
-            builder = [self builderForPass:&pass sampleRate:file.processingFormat.sampleRate];
+        if (!started) {
+            started = YES;
+            if (!observersOnly) {
+                builder = [self builderForPass:&pass sampleRate:file.processingFormat.sampleRate];
+            }
             // The observers share the waveform's mono blocks, so none needs a
             // second read of the window. One the request did not list leaves
             // no result, and a later request that lists it misses on the
@@ -281,6 +287,7 @@ static inline uint64_t VibeLoadClockNow(void) {
             AVAudioFramePosition sized = pass.totalFrames;
             pass = {};
             builder = nullptr;
+            started = NO;
             if (![self sizePass:&pass forFile:file filename:filename]) {
                 return nil;
             }
@@ -289,18 +296,25 @@ static inline uint64_t VibeLoadClockNow(void) {
             continue;
         }
         pass.totalFrames = (AVAudioFramePosition)window.length;
-        builder->setExpectedFrames(pass.totalFrames);
+        if (builder) {
+            builder->setExpectedFrames(pass.totalFrames);
+        }
         if (pass.framesRead >= pass.totalFrames || pass.reachedEnd) {
             break;
         }
     }
 
     self.isComplete = [self isDecodeComplete:&pass filename:filename];
-    CodableAudioWaveform *result = [[CodableAudioWaveform alloc] initWithWaveform:builder->finish(self.isComplete)];
+    // A pass for its observers alone carries their results on an empty
+    // summary, which nothing files or draws.
+    CodableAudioWaveform *result = [[CodableAudioWaveform alloc] initWithWaveform:builder
+            ? builder->finish(self.isComplete)
+            : std::make_unique<AudioWaveform>(256, false, file.processingFormat.sampleRate)];
 
     // Only a complete decode's sinks finish, so an entry never holds a
     // result read from part of its window.
     NSMutableDictionary<NSString *, id> *results = [NSMutableDictionary dictionaryWithCapacity:sinks.count];
+    NSMutableDictionary<NSString *, id> *unfiledResults = nil;
     std::vector<uint64_t> finishNanos(sinks.count);
     for (NSUInteger i = 0; self.isComplete && i < sinks.count; i++) {
         uint64_t phaseStart = VibeLoadClockNow();
@@ -315,9 +329,16 @@ static inline uint64_t VibeLoadClockNow(void) {
             LogWarn(@"Waveform observer %@ gave a result that is not a property list; dropped", observers[i].identifier);
             continue;
         }
-        results[observers[i].identifier] = observed;
+        if (observers[i].filesResult) {
+            results[observers[i].identifier] = observed;
+        }
+        else {
+            unfiledResults = unfiledResults ?: [NSMutableDictionary dictionary];
+            unfiledResults[observers[i].identifier] = observed;
+        }
     }
     result.results = results;
+    result.unfiledResults = unfiledResults;
     nanos.total = VibeLoadClockNow() - loadStart;
 #if DEBUG
     NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *observerNanos = [NSMutableDictionary dictionary];
@@ -573,9 +594,12 @@ static inline uint64_t VibeLoadClockNow(void) {
             }
 
             // The summary slices the block into its bins, and splits the
-            // bands from the mono when it keeps them.
+            // bands from the mono when it keeps them. A pass for its
+            // observers alone has none, and shows nothing.
             procStart = VibeLoadClockNow();
-            builder->append(mono, numFrames);
+            if (builder) {
+                builder->append(mono, numFrames);
+            }
             procNanos.chunk += VibeLoadClockNow() - procStart;
             framesProcessed += numFrames;
 
@@ -584,7 +608,7 @@ static inline uint64_t VibeLoadClockNow(void) {
             // AudioWaveformCache delivers the final completion callback
             // separately. A detached decode still persists its final result,
             // but its UI-only snapshot copies and main-queue blocks are waste.
-            if (!self.isCancelled && !self.isDetached) {
+            if (builder && !self.isCancelled && !self.isDetached) {
                 CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
                 if (now - lastProgressTime >= 0.1 && !snapshotWaiting->load()) {
                     lastProgressTime = now;

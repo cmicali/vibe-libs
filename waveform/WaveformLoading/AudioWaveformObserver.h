@@ -36,10 +36,22 @@ typedef id<AudioWaveformSink> _Nonnull (^AudioWaveformSinkFactory)(double sample
 // results uncovered and nothing else needs a bump. The block makes one sink
 // per decode, given the file's rate and the window's frames.
 - (instancetype)initWithIdentifier:(NSString *)identifier
+                       sinkFactory:(AudioWaveformSinkFactory)sinkFactory;
+
+// filesResult NO makes an observer whose result is delivered but never
+// filed: for a result too large to keep, or one the app keeps elsewhere. No
+// entry holds it, so it never makes a lookup miss, never cancels a decode a
+// request would join, and never adds a decode of its own to a load or a
+// waveform scan. It rides the decodes those run anyway. A scan for results
+// alone (scanResultsForTrack:) is how an app asks for it on a file whose
+// entry is filed: that decode runs it and nothing the entry already holds.
+- (instancetype)initWithIdentifier:(NSString *)identifier
+                       filesResult:(BOOL)filesResult
                        sinkFactory:(AudioWaveformSinkFactory)sinkFactory NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 
 @property (nonatomic, readonly, copy) NSString *identifier;
+@property (nonatomic, readonly) BOOL filesResult;
 
 - (id<AudioWaveformSink>)sinkForSampleRate:(double)sampleRate window:(NSRange)window;
 

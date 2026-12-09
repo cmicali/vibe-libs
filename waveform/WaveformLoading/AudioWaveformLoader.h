@@ -25,13 +25,14 @@ typedef struct {
 } VibeWaveformAnalysis;
 
 // Whether what a decode runs, or an entry holds, answers everything a request
-// asks for: the bands, and a result for every observer it lists.
+// asks for: the bands, and a result for every observer it lists whose result
+// is filed. One that files none never makes a request miss or cancel.
 static inline BOOL VibeWaveformAnalysisCovers(BOOL bands, NSArray<NSString *> *identifiers, VibeWaveformAnalysis want) {
     if (want.bands && !bands) {
         return NO;
     }
     for (AudioWaveformObserver *observer in want.observers) {
-        if (![identifiers containsObject:observer.identifier]) {
+        if (observer.filesResult && ![identifiers containsObject:observer.identifier]) {
             return NO;
         }
     }
@@ -75,6 +76,11 @@ static inline NSArray<NSString *> *VibeWaveformObserverIdentifiers(VibeWaveformA
 // A scan for results alone: the cache files nothing this loader decodes. Set
 // before load:.
 @property (atomic) BOOL resultsOnly;
+
+// A decode for its observers alone, beside an entry that holds the summary:
+// it feeds the sinks and builds no summary, so the waveform it returns holds
+// only their results. Set before load:.
+@property (atomic) BOOL observersOnly;
 
 // Reads blocks of the window into the waveform's detail at full resolution,
 // as the mix, for deep zoom (the summary's Detail). Skips blocks already

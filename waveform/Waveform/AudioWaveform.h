@@ -54,6 +54,11 @@ extern const int kCodableAudioWaveformVersion;
 // that lists it misses and decodes again.
 @property (nonatomic, copy) NSDictionary<NSString *, id> *results;
 
+// The results of observers whose results are never filed, as a decode gave
+// them. Held in memory only, never archived, and nil unless a decode ran
+// such an observer.
+@property (nonatomic, copy) NSDictionary<NSString *, id> *unfiledResults;
+
 // The cache's entry key it was read or decoded under, so its results name
 // the version of the file they hold (VibeWaveformEntryKey). Set by
 // AudioWaveformCache, held in memory only, and never archived. nil

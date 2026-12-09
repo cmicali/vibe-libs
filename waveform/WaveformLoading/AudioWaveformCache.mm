@@ -634,8 +634,23 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
   completion:(void (^)(CodableAudioWaveform *waveform, BOOL wasCached))completion
      settled:(void (^)(BOOL filed))settled {
     VibeWaveformStore *cache = [self store];
+    // A scan for results alone takes any entry, and decodes only for the
+    // results it lacks.
     CodableAudioWaveform *cachedWaveform = [self waveformInStore:cache forKey:cacheKey url:track.url
-                                                        analysis:loader.analysis];
+                                                        analysis:loader.resultsOnly ? (VibeWaveformAnalysis){}
+                                                                                    : loader.analysis];
+    CodableAudioWaveform *topUp = nil;
+    if (cachedWaveform && loader.resultsOnly) {
+        NSArray<AudioWaveformObserver *> *lacking = [self observersOf:loader.analysis lackedBy:cachedWaveform];
+        if (lacking.count) {
+            // TRAP: set before the decode below starts, and never on a
+            // loader a load's claim holds, whose analysis a join reads.
+            topUp = cachedWaveform;
+            cachedWaveform = nil;
+            loader.analysis = (VibeWaveformAnalysis){.bands = NO, .observers = lacking};
+            loader.observersOnly = YES;
+        }
+    }
     if (cachedWaveform) {
         // A hit finishes this loader as surely as a decode does; without the
         // mark, a detach pools it and a same-file re-request reattaches a
@@ -683,6 +698,15 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
             completion(nil, NO); // cancelled, failed, partial, or stale
             settled(NO);
             return;
+        }
+        if (topUp) {
+            // The entry's results, with what this decode added. Nothing is
+            // filed: the entry on disk stays as it was.
+            NSMutableDictionary<NSString *, id> *results = [topUp.results mutableCopy];
+            [results addEntriesFromDictionary:waveform.results];
+            topUp.results = results;
+            topUp.unfiledResults = waveform.unfiledResults;
+            waveform = topUp;
         }
         waveform.entryKey = cacheKey;
         // Delivered before persisting, so UI delivery never queues behind
@@ -752,17 +776,36 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
     }
 }
 
+// The observers the analysis lists that the entry holds no result for. An
+// observer whose result is never filed is always among them.
+- (NSArray<AudioWaveformObserver *> *)observersOf:(VibeWaveformAnalysis)analysis
+                                         lackedBy:(CodableAudioWaveform *)entry {
+    NSMutableArray<AudioWaveformObserver *> *lacking = [NSMutableArray array];
+    for (AudioWaveformObserver *observer in analysis.observers) {
+        if (!observer.filesResult || !entry.results[observer.identifier]) {
+            [lacking addObject:observer];
+        }
+    }
+    return lacking;
+}
+
 - (void)deliverResults:(CodableAudioWaveform *)waveform forTrack:(id<VibePlayableItem>)track {
-    if (!waveform.results.count) {
+    NSDictionary<NSString *, id> *results = waveform.results;
+    if (waveform.unfiledResults.count) {
+        NSMutableDictionary<NSString *, id> *all = [results mutableCopy] ?: [NSMutableDictionary dictionary];
+        [all addEntriesFromDictionary:waveform.unfiledResults];
+        results = all;
+    }
+    if (!results.count) {
         return;
     }
     if (waveform.entryKey &&
         [self.delegate respondsToSelector:@selector(audioWaveformCache:didLoadResults:forTrack:entryKey:)]) {
-        [self.delegate audioWaveformCache:self didLoadResults:waveform.results forTrack:track
+        [self.delegate audioWaveformCache:self didLoadResults:results forTrack:track
                                  entryKey:(NSString *)waveform.entryKey];
     }
     else if ([self.delegate respondsToSelector:@selector(audioWaveformCache:didLoadResults:forTrack:)]) {
-        [self.delegate audioWaveformCache:self didLoadResults:waveform.results forTrack:track];
+        [self.delegate audioWaveformCache:self didLoadResults:results forTrack:track];
     }
 }
 
