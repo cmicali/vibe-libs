@@ -30,6 +30,9 @@
 @property (atomic, strong, nullable) AudioWorkToken *workToken;
 // Whether the decode wrote its entry. Set by the worker before it settles.
 @property (atomic) BOOL filed;
+// Whether a complete decode, not a hit, gave the delivery, so it carried
+// its observers' unfiled results. Set before it settles.
+@property (atomic) BOOL decoded;
 // loadWaveformForTrack:filed:'s waiters, run when the claim settles.
 // Main-confined.
 @property (nonatomic, strong) NSMutableArray<void (^)(BOOL)> *filedWaiters;
@@ -344,6 +347,7 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
                                    lookups:_lookupScheduler decodes:_decodeScheduler
                                 completion:^(CodableAudioWaveform *waveform, BOOL wasCached) {
         if (waveform) {
+            claim.decoded = !wasCached;
             [self deliverCompleteWaveform:waveform loader:loader claim:claim];
         }
         else if (!loader.isCancelled) {
@@ -426,10 +430,12 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
         cachedWaveform = nil;
     }
     cachedWaveform.entryKey = cacheKey;
-    // An entry decoded without the bands, or without a result for an
+    // An entry decoded without the bands, or without a filed result for an
     // observer this request lists, is a miss for it, and that decode replaces
     // it with one that has them. Every other request takes it, so no entry is
-    // ever invalidated for what it lacks.
+    // ever invalidated for what it lacks. An unfiled result never makes a
+    // miss. A scan for results alone asks with no analysis, and tops up what
+    // the entry lacks.
     if (cachedWaveform && !VibeWaveformAnalysisCovers(cachedWaveform.waveform->hasBands(),
                                                       cachedWaveform.results.allKeys, analysis)) {
         cachedWaveform = nil;
@@ -634,8 +640,22 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
   completion:(void (^)(CodableAudioWaveform *waveform, BOOL wasCached))completion
      settled:(void (^)(BOOL filed))settled {
     VibeWaveformStore *cache = [self store];
+    // A scan for results alone takes any entry, and decodes only for the
+    // results it lacks.
     CodableAudioWaveform *cachedWaveform = [self waveformInStore:cache forKey:cacheKey url:track.url
-                                                        analysis:loader.analysis];
+                                                        analysis:loader.resultsOnly ? (VibeWaveformAnalysis){}
+                                                                                    : loader.analysis];
+    CodableAudioWaveform *topUp = nil;
+    if (cachedWaveform && loader.resultsOnly) {
+        NSArray<AudioWaveformObserver *> *lacking = [self observersOf:loader.analysis lackedBy:cachedWaveform];
+        if (lacking.count) {
+            // TRAP: set before the decode below starts, and never on a
+            // loader a load's claim holds, whose analysis a join reads.
+            topUp = cachedWaveform;
+            cachedWaveform = nil;
+            loader.analysis = (VibeWaveformAnalysis){.bands = NO, .observers = lacking};
+        }
+    }
     if (cachedWaveform) {
         // A hit finishes this loader as surely as a decode does; without the
         // mark, a detach pools it and a same-file re-request reattaches a
@@ -683,6 +703,15 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
             completion(nil, NO); // cancelled, failed, partial, or stale
             settled(NO);
             return;
+        }
+        if (topUp) {
+            // The entry's results, with what this decode added. Nothing is
+            // filed: the entry on disk stays as it was.
+            NSMutableDictionary<NSString *, id> *results = [topUp.results mutableCopy];
+            [results addEntriesFromDictionary:waveform.results];
+            topUp.results = results;
+            topUp.unfiledResults = waveform.unfiledResults;
+            waveform = topUp;
         }
         waveform.entryKey = cacheKey;
         // Delivered before persisting, so UI delivery never queues behind
@@ -739,6 +768,9 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
         // Completed results remain valid for their window after cancellation.
         // The receiver matches playlist rows by sourceKey before installing them.
         [self deliverResults:waveform forTrack:track];
+        // Delivered once. A view keeps the waveform, and an unfiled result
+        // can be megabytes.
+        waveform.unfiledResults = nil;
     });
 }
 
@@ -752,17 +784,36 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
     }
 }
 
+// The observers the analysis lists that the entry holds no result for. An
+// observer whose result is never filed is always among them.
+- (NSArray<AudioWaveformObserver *> *)observersOf:(VibeWaveformAnalysis)analysis
+                                         lackedBy:(CodableAudioWaveform *)entry {
+    NSMutableArray<AudioWaveformObserver *> *lacking = [NSMutableArray array];
+    for (AudioWaveformObserver *observer in analysis.observers) {
+        if (!observer.filesResult || !entry.results[observer.identifier]) {
+            [lacking addObject:observer];
+        }
+    }
+    return lacking;
+}
+
 - (void)deliverResults:(CodableAudioWaveform *)waveform forTrack:(id<VibePlayableItem>)track {
-    if (!waveform.results.count) {
+    NSDictionary<NSString *, id> *results = waveform.results;
+    if (waveform.unfiledResults.count) {
+        NSMutableDictionary<NSString *, id> *all = [results mutableCopy] ?: [NSMutableDictionary dictionary];
+        [all addEntriesFromDictionary:waveform.unfiledResults];
+        results = all;
+    }
+    if (!results.count) {
         return;
     }
     if (waveform.entryKey &&
         [self.delegate respondsToSelector:@selector(audioWaveformCache:didLoadResults:forTrack:entryKey:)]) {
-        [self.delegate audioWaveformCache:self didLoadResults:waveform.results forTrack:track
+        [self.delegate audioWaveformCache:self didLoadResults:results forTrack:track
                                  entryKey:(NSString *)waveform.entryKey];
     }
     else if ([self.delegate respondsToSelector:@selector(audioWaveformCache:didLoadResults:forTrack:)]) {
-        [self.delegate audioWaveformCache:self didLoadResults:waveform.results forTrack:track];
+        [self.delegate audioWaveformCache:self didLoadResults:results forTrack:track];
     }
 }
 
@@ -894,10 +945,25 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
     run_on_main_thread({
         VibeWaveformLoadClaim *claim = self->_claimsByKey[scan.key];
         VibeWaveformAnalysis running = claim.loader.analysis;
-        if (claim && !claim.loader.isCancelled
-                && VibeWaveformAnalysisCovers(running.bands, VibeWaveformObserverIdentifiers(running), scan.analysis)) {
+        NSArray<NSString *> *runs = VibeWaveformObserverIdentifiers(running);
+        if (claim && !claim.loader.isCancelled && VibeWaveformAnalysisCovers(running.bands, runs, scan.analysis)) {
+            // No entry holds an unfiled result, so a scan for results alone
+            // that asks for one would decode again once the load files. A
+            // load whose decode runs every one it asks for delivers them
+            // itself, so the scan ends with its filing. A load that hit its
+            // entry ran none, and the scan looks again.
+            BOOL unfiled = NO;
+            BOOL delivers = YES;
+            for (AudioWaveformObserver *observer in scan.analysis.observers) {
+                if (!observer.filesResult) {
+                    unfiled = YES;
+                    delivers = delivers && [runs containsObject:observer.identifier];
+                }
+            }
+            const BOOL answered = scan.resultsOnly && unfiled && delivers;
             [claim.filedWaiters addObject:^(BOOL filed) {
-                [self finishScan:scan yielded:YES waveform:nil filed:NO];
+                const BOOL done = answered && filed && claim.decoded;
+                [self finishScan:scan yielded:!done waveform:nil filed:done];
             }];
             return;
         }
@@ -943,9 +1009,9 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
                     [self deliverResults:waveform forTrack:scan.track];
                 }
                 if (completion) {
-                    // Results alone are done once they came, from an entry
-                    // or a decode.
-                    completion(scan.resultsOnly ? waveform != nil : filed);
+                    // Results alone are done once they came, from an entry,
+                    // a decode, or a load that delivered them and filed.
+                    completion(scan.resultsOnly ? waveform != nil || filed : filed);
                 }
             });
         }

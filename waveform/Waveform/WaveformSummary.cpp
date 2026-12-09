@@ -5,6 +5,7 @@
 
 #include "WaveformSummary.hpp"
 #include "WaveformBandSplit.hpp"
+#include "WaveformMeasure.hpp"
 
 #include <Accelerate/Accelerate.h>
 #include <compression.h>
@@ -807,13 +808,6 @@ SummaryBuilder::~SummaryBuilder() = default;
 
 namespace {
 
-// A slice's extremes and sum of squares in one pass, which costs a 256-frame
-// bin a quarter fewer instructions than three vDSP calls. TRAP: named
-// accumulators, not arrays of them: at -Os the arrays spill, and the pass
-// costs twice the three calls.
-struct Slice {
-    float lo, hi, squares;
-};
 // Four samples into one set of accumulators.
 inline void Take(const float *samples, simd_float4 &lo, simd_float4 &hi, simd_float4 &squares) {
     simd_float4 x;
@@ -822,6 +816,12 @@ inline void Take(const float *samples, simd_float4 &lo, simd_float4 &hi, simd_fl
     hi = simd_max(hi, x);
     squares = simd_muladd(x, x, squares);
 }
+
+}  // namespace
+
+// One pass costs a 256-frame bin a quarter fewer instructions than three
+// vDSP calls. TRAP: named accumulators, not arrays of them: at -Os the
+// arrays spill, and the pass costs twice the three calls.
 Slice MeasureSlice(const float *samples, size_t count) {
     simd_float4 lo0 = INFINITY, lo1 = INFINITY, lo2 = INFINITY, lo3 = INFINITY;
     simd_float4 hi0 = -INFINITY, hi1 = -INFINITY, hi2 = -INFINITY, hi3 = -INFINITY;
@@ -857,8 +857,6 @@ Slice MeasureSlice(const float *samples, size_t count) {
     }
     return slice;
 }
-
-}  // namespace
 
 void SummaryBuilder::append(const float *mono, size_t frames) {
     uint32_t binFrames = summary_->binFrames();

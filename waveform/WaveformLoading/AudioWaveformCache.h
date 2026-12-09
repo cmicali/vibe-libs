@@ -122,9 +122,11 @@ typedef VibeWaveformAnalysis (^VibeWaveformAnalysisProvider)(void);
                                      completion:(void (^)(BOOL filed))completion;
 
 // A scan for its observers' results alone, in the same line as the scans
-// above. A decode files no entry and splits no bands. A file whose entry is
-// filed answers from it, with no decode. The results reach the delegate as a
-// scan's do. analyzed says whether they came, from an entry or a decode.
+// above. A decode files no entry, builds no summary, and splits no bands. A
+// file whose entry holds every result asked for answers from it, with no
+// decode. Otherwise a decode runs only the observers it lacks, and an unfiled
+// observer is always lacked (AudioWaveformObserver.h). The results reach the
+// delegate as a scan's do. analyzed says whether they came.
 - (VibeWaveformScanToken *)scanResultsForTrack:(id<VibePlayableItem>)track
                                     completion:(void (^)(BOOL analyzed))completion;
 

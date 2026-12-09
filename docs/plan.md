@@ -131,9 +131,9 @@ vibe-libs/
 │   └── FolderScan ●     walk folders and links into files and CUE rows, and scan a catalog
 │
 ├── waveform/
-│   ├── Waveform ●       the summary, pyramid, deep zoom, raster, and archive, in C++;
-│   │                    beside them, in Objective-C++, the AudioWaveform name, the mono
-│   │                    mix, and CodableAudioWaveform
+│   ├── Waveform ●       the summary, pyramid, deep zoom, raster, archive, and fixed-rate
+│   │                    columns, in C++; beside them, in Objective-C++, the AudioWaveform
+│   │                    name, the mono mix, CodableAudioWaveform, and the columns' face
 │   ├── WaveformStyles ● each style's look: its columns, levels, colors, zoom math, and the
 │   │                    morph engine that eases between them
 │   ├── WaveformLoading ● a file decoded into a summary, with observers on the same pass,

@@ -50,9 +50,15 @@ extern const int kCodableAudioWaveformVersion;
 
 // Each observer's result, a property-list object, by its identifier
 // (AudioWaveformObserver.h). They share the summary's decode, key and
-// lifecycle. An observer the decode did not run has no result, so a request
-// that lists it misses and decodes again.
+// lifecycle. A filed observer the decode did not run has no result here. A
+// load that lists it misses and decodes again, and a scan for results alone
+// decodes for it alone.
 @property (nonatomic, copy) NSDictionary<NSString *, id> *results;
+
+// The results of observers whose results are never filed, as a decode gave
+// them. Held in memory only, never archived, and nil unless a decode ran
+// such an observer.
+@property (nonatomic, copy) NSDictionary<NSString *, id> *unfiledResults;
 
 // The cache's entry key it was read or decoded under, so its results name
 // the version of the file they hold (VibeWaveformEntryKey). Set by

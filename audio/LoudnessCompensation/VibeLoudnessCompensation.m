@@ -538,11 +538,11 @@ static inline BOOL VibeCompensationPasses(const VibeCompensationProgram *program
 // The program's filters over `frames` of each channel in place, in transposed
 // direct form II, with the state of `bank`.
 static void VibeCompensationRun(VibeLoudnessCompensation *stage, const VibeCompensationProgram *program, int bank,
-                                float *const *buffers, uint32_t frames) CA_REALTIME_API {
+                                float *const *buffers, uint32_t channels, uint32_t frames) CA_REALTIME_API {
     if (VibeCompensationPasses(program)) {
         return;
     }
-    for (uint32_t c = 0; c < stage->channels; c++) {
+    for (uint32_t c = 0; c < channels; c++) {
         float *samples = buffers[c];
         for (int b = 0; b < kVibeLoudnessCompensationBands; b++) {
             VibeListeningBiquad f = program->bands[b];
@@ -596,7 +596,7 @@ static uint32_t VibeCompensationChunk(VibeLoudnessCompensation *stage, float *co
     }
     if (!stage->fading) {
         *changed = *changed || !VibeCompensationPasses(stage->current);
-        VibeCompensationRun(stage, stage->current, stage->bank, buffers, frames);
+        VibeCompensationRun(stage, stage->current, stage->bank, buffers, channels, frames);
         return frames;
     }
     *changed = YES;
@@ -609,8 +609,8 @@ static uint32_t VibeCompensationChunk(VibeLoudnessCompensation *stage, float *co
         memcpy(stage->scratch[c], buffers[c], count * sizeof(float));
         old[c] = stage->scratch[c];
     }
-    VibeCompensationRun(stage, stage->previous, 1 - stage->bank, old, count);
-    VibeCompensationRun(stage, stage->current, stage->bank, buffers, count);
+    VibeCompensationRun(stage, stage->previous, 1 - stage->bank, old, channels, count);
+    VibeCompensationRun(stage, stage->current, stage->bank, buffers, channels, count);
     for (uint32_t c = 0; c < channels; c++) {
         float *out = buffers[c];
         const float *from = old[c];
