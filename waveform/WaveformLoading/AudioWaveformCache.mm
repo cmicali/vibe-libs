@@ -33,10 +33,18 @@
 // Whether a complete decode, not a hit, gave the delivery, so it carried
 // its observers' unfiled results. Set before it settles.
 @property (atomic) BOOL decoded;
-// loadWaveformForTrack:filed:'s waiters, run when the claim settles.
+// loadWaveformForTrack:filed:'s waiters and a joined scan's, run with the
+// claim that settles. A version-change retry moves them to its own claim,
+// so a waiter reads the claim it is given, never the one it joined.
 // Main-confined.
-@property (nonatomic, strong) NSMutableArray<void (^)(BOOL)> *filedWaiters;
+@property (nonatomic, strong) NSMutableArray<void (^)(VibeWaveformLoadClaim *)> *filedWaiters;
 @end
+
+static void (^VibeFiledWaiter(void (^filed)(BOOL)))(VibeWaveformLoadClaim *) {
+    return ^(VibeWaveformLoadClaim *settled) {
+        filed(settled.filed);
+    };
+}
 
 @implementation VibeWaveformLoadClaim
 @end
@@ -291,7 +299,7 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
     VibeWaveformLoadClaim *existing = _claimsByKey[key];
     if (existing) {
         if (filed) {
-            [existing.filedWaiters addObject:filed];
+            [existing.filedWaiters addObject:VibeFiledWaiter(filed)];
         }
         existing.deliveryTrack = track;
         _currentLoadTrack = track;
@@ -331,7 +339,7 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
     claim.key = key;
     claim.loader = loader;
     claim.deliveryTrack = track;
-    claim.filedWaiters = filed ? [NSMutableArray arrayWithObject:filed] : [NSMutableArray array];
+    claim.filedWaiters = filed ? [NSMutableArray arrayWithObject:VibeFiledWaiter(filed)] : [NSMutableArray array];
     _claimsByKey[key] = claim;
     _currentLoader = loader;
     // A scan decoding this window turns back, and its retry waits on this.
@@ -596,8 +604,8 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
             [self->_claimsByKey[claim.key].filedWaiters addObjectsFromArray:claim.filedWaiters];
             return;
         }
-        for (void (^waiter)(BOOL) in claim.filedWaiters) {
-            waiter(claim.filed);
+        for (void (^waiter)(VibeWaveformLoadClaim *) in claim.filedWaiters) {
+            waiter(claim);
         }
     });
 }
@@ -928,6 +936,26 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
 // asks, is waited on instead: the scan then looks again, and hits. A scan
 // holds no claim, so no load reattaches its loader, and its pause never
 // touches the track on screen.
+// Whether a decode with this analysis delivered everything a scan for
+// results alone asks for that no entry holds: it asks for an unfiled
+// result, and the decode ran every unfiled observer it asks for.
+static BOOL VibeWaveformLoadDelivers(VibeWaveformAnalysis running, VibeWaveformScanToken *scan) {
+    if (!scan.resultsOnly) {
+        return NO;
+    }
+    NSArray<NSString *> *runs = VibeWaveformObserverIdentifiers(running);
+    BOOL unfiled = NO;
+    for (AudioWaveformObserver *observer in scan.analysis.observers) {
+        if (!observer.filesResult) {
+            unfiled = YES;
+            if (![runs containsObject:observer.identifier]) {
+                return NO;
+            }
+        }
+    }
+    return unfiled;
+}
+
 - (void)startScan:(VibeWaveformScanToken *)scan {
     AudioWaveformLoader *loader = [[AudioWaveformLoader alloc] init];
     loader.analysis = scan.analysis;
@@ -951,18 +979,12 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
             // that asks for one would decode again once the load files. A
             // load whose decode runs every one it asks for delivers them
             // itself, so the scan ends with its filing. A load that hit its
-            // entry ran none, and the scan looks again.
-            BOOL unfiled = NO;
-            BOOL delivers = YES;
-            for (AudioWaveformObserver *observer in scan.analysis.observers) {
-                if (!observer.filesResult) {
-                    unfiled = YES;
-                    delivers = delivers && [runs containsObject:observer.identifier];
-                }
-            }
-            const BOOL answered = scan.resultsOnly && unfiled && delivers;
-            [claim.filedWaiters addObject:^(BOOL filed) {
-                const BOOL done = answered && filed && claim.decoded;
+            // entry ran none, and the scan looks again. The claim that
+            // settles may be a version-change retry's, with an analysis of
+            // its own, so the scan judges that one.
+            [claim.filedWaiters addObject:^(VibeWaveformLoadClaim *settled) {
+                const BOOL done = settled.filed && settled.decoded
+                        && VibeWaveformLoadDelivers(settled.loader.analysis, scan);
                 [self finishScan:scan yielded:!done waveform:nil filed:done];
             }];
             return;

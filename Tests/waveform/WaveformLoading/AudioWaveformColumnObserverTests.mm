@@ -17,6 +17,8 @@
 #import "AudioWaveformCache.h"
 #import "AudioWaveformLoader+Debug.h"
 #import "AudioWaveformObserver.h"
+#import "NSURL+Hash.h"
+#import "VibeTestNegativeWindow.h"
 #import "VibeTestTrack.h"
 #import "VibeWaveformColumns.h"
 #import "WaveformLoadingTestSupport.h"
@@ -279,6 +281,56 @@ static BOOL SameColumns(VibeWaveformColumns *a, VibeWaveformColumns *b) {
     XCTAssertTrue(loaded);
     XCTAssertEqual(sColumnSinks.load(), 1u, @"one decode");
     XCTAssertEqual([self columnDeliveries], 1u, @"one delivery");
+}
+
+// Replaces a track's file with another version, as a download would.
+- (void)replace:(VibeTestTrack *)track seconds:(double)seconds {
+    NSURL *next = VibeWriteNoiseWAV([_directory URLByAppendingPathComponent:@"next.wav"], seconds, 6);
+    XCTAssertEqual(rename(next.fileSystemRepresentation, track.url.fileSystemRepresentation), 0);
+    [NSURL invalidateMemoizedCacheKeys];
+}
+
+// A load whose file changes under it retries under the new version, and the
+// scan beside it moves to the retry's claim. A retry that runs the columns
+// delivers them, so the scan ends with it: the stale decode, then the
+// retry's, and no third.
+- (void)testAScanBesideALoadThatRetriesTakesTheRetrysDelivery {
+    [self want:@[_filed.observer, _columns]];
+    VibeTestTrack *track = [self trackNamed:@"retried.wav" seconds:3];
+    [_filed holdNextDecode];
+    [_cache loadWaveformForTrack:track];
+    XCTAssertTrue([_filed awaitHeld]);
+    __block NSNumber *answer = nil;
+    [_cache scanResultsForTrack:[VibeTestTrack withURL:track.url] completion:^(BOOL ok) { answer = @(ok); }];
+    WaveformSpinFor(0.5);
+    [self replace:track seconds:4];
+    [_filed resume];
+    XCTAssertTrue(WaveformSpinUntil(^BOOL { return answer != nil; }));
+    XCTAssertTrue(answer.boolValue);
+    WaveformSpinFor(kVibeTestNegativeWindow);
+    XCTAssertEqual(sColumnSinks.load(), 2u, @"the stale decode, then the retry's");
+    XCTAssertEqual([self columnDeliveries], 1u, @"the retry's alone");
+}
+
+// A retry that no longer runs the columns can't deliver them, so the scan
+// decodes them itself once the retry files.
+- (void)testAScanBesideARetryWithoutTheColumnsDecodesThemAfter {
+    [self want:@[_filed.observer, _columns]];
+    VibeTestTrack *track = [self trackNamed:@"dropped.wav" seconds:3];
+    [_filed holdNextDecode];
+    [_cache loadWaveformForTrack:track];
+    XCTAssertTrue([_filed awaitHeld]);
+    __block NSNumber *answer = nil;
+    [_cache scanResultsForTrack:[VibeTestTrack withURL:track.url] completion:^(BOOL ok) { answer = @(ok); }];
+    WaveformSpinFor(0.5);
+    [self want:@[_filed.observer]];
+    [self replace:track seconds:4];
+    [_filed resume];
+    XCTAssertTrue(WaveformSpinUntil(^BOOL { return answer != nil; }));
+    XCTAssertTrue(answer.boolValue);
+    WaveformSpinFor(kVibeTestNegativeWindow);
+    XCTAssertEqual(sColumnSinks.load(), 2u, @"the stale decode, then the scan's");
+    XCTAssertEqual([self columnDeliveries], 1u, @"the scan's");
 }
 
 // A load that doesn't run the columns can't deliver them, so the scan

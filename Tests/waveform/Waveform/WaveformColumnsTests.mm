@@ -44,6 +44,20 @@ std::vector<float> Noise(size_t frames, uint32_t seed) {
     return samples;
 }
 
+// Seconds of tones, a swell, and noise, at any rate.
+std::vector<float> Mix(double sampleRate, size_t seconds = 4) {
+    std::vector<float> samples((size_t)sampleRate * seconds);
+    std::vector<float> noise = Noise(samples.size(), 5);
+    for (size_t i = 0; i < samples.size(); i++) {
+        const double t = (double)i / sampleRate;
+        const double swell = 0.5 + 0.5 * std::sin(2 * M_PI * 0.7 * t);
+        samples[i] = (float)(0.3 * std::sin(2 * M_PI * 80 * t) + 0.2 * swell * std::sin(2 * M_PI * 440 * t)
+                             + 0.15 * std::sin(2 * M_PI * 2500 * t) + 0.1 * swell * std::sin(2 * M_PI * 6000 * t)
+                             + 0.1 * noise[i]);
+    }
+    return samples;
+}
+
 // Below 300 Hz, 250 Hz to 1.2 kHz, and 3 to 9 kHz: bands that overlap and
 // leave a gap.
 std::vector<ColumnBand> ThreeBands() {
@@ -463,20 +477,12 @@ ReferenceColumns Reference(const ColumnSpec &spec, double sampleRate, const std:
     }
 }
 
-// Float filters, four bands to a vector, stay within 5e-4 of full scale of
-// the double filters run one band at a time, about -66 dB. A lead moves only
+// Float filters, four bands to a vector, stay within 3e-4 of full scale of
+// the double filters run one band at a time at 44.1 kHz. A lead moves only
 // where two bands are within float's rounding of each other. A set of five
 // bands spans two vectors and counts its lead the same way.
 - (void)testTheColumnsStayCloseToDoubleFilters {
-    std::vector<float> samples(44100 * 4);
-    std::vector<float> noise = Noise(samples.size(), 5);
-    for (size_t i = 0; i < samples.size(); i++) {
-        const double t = (double)i / 44100;
-        const double swell = 0.5 + 0.5 * std::sin(2 * M_PI * 0.7 * t);
-        samples[i] = (float)(0.3 * std::sin(2 * M_PI * 80 * t) + 0.2 * swell * std::sin(2 * M_PI * 440 * t)
-                             + 0.15 * std::sin(2 * M_PI * 2500 * t) + 0.1 * swell * std::sin(2 * M_PI * 6000 * t)
-                             + 0.1 * noise[i]);
-    }
+    std::vector<float> samples = Mix(44100);
     ColumnSpec spec;
     spec.columnsPerSecond = 1000;
     spec.bandSets = {ThreeBands(), {{0, 400, 1}}, MeetingBands(), {{0, 100, 1}, {300, 3000, 1}, {1500, 0, 1}},
@@ -493,8 +499,76 @@ ReferenceColumns Reference(const ColumnSpec &spec, double sampleRate, const std:
         }
     }
     NSLog(@"columns against double filters: peak %.3g, lead %.0f frames", peakError, leadError);
-    XCTAssertLessThan(peakError, 5e-4);
+    XCTAssertLessThan(peakError, 3e-4);
     XCTAssertLessThanOrEqual(leadError, 1);
+}
+
+// The float error grows with the sample rate and the order, and is worst at
+// a low-pass edge near 100 Hz, whose poles sit closest to 1. Edges from 100
+// to 300 Hz, orders 2 and 4, high-pass, low-pass, and band, stay within the
+// bounds the guide gives: 3e-4 of full scale at 44.1 and 48 kHz, 1.5e-3 at
+// 96 kHz, and 5e-3 at 192 kHz. A second of audio is enough, since the edges
+// settle in tens of milliseconds.
+- (void)testTheFloatErrorStaysInItsBoundAtEachRate {
+    std::vector<ColumnBand> bands;
+    for (int order : {2, 4}) {
+        for (double hz : {100.0, 200.0, 300.0}) {
+            bands.push_back({hz, 0, order});
+            bands.push_back({0, hz, order});
+            bands.push_back({hz, hz * 4, order});
+        }
+    }
+    ColumnSpec spec;
+    spec.columnsPerSecond = 1000;
+    for (const ColumnBand &band : bands) {
+        spec.bandSets.push_back({band});
+    }
+    struct Case { double rate, bound; };
+    for (Case c : {Case{44100, 3e-4}, Case{48000, 3e-4}, Case{96000, 1.5e-3}, Case{192000, 5e-3}}) {
+        std::vector<float> samples = Mix(c.rate, 1);
+        ColumnPlanes planes = Build(spec, c.rate, samples, {1024});
+        ReferenceColumns reference = Reference(spec, c.rate, samples);
+        double worst = 0;
+        for (size_t b = 0; b < planes.bands.size(); b++) {
+            for (size_t k = 0; k < planes.count(); k++) {
+                worst = std::max(worst, (double)std::fabs(planes.bands[b].peak[k] - reference.peak[b][k]));
+            }
+        }
+        NSLog(@"float error at %.0f Hz: %.3g", c.rate, worst);
+        XCTAssertLessThan(worst, c.bound, @"at %.0f Hz", c.rate);
+    }
+}
+
+// A high-pass edge at or past Nyquist passes nothing, so its band measures
+// silence and never leads. A low-pass edge there passes everything.
+- (void)testAnEdgePastNyquist {
+    ColumnSpec spec = At150();
+    spec.bandSets = {{{8000, 0, 2}, {0, 2000, 1}}, {{0, 9000, 1}}};
+    std::vector<float> samples = Noise(16000, 4);
+    ColumnPlanes planes = Build(spec, 16000, samples);
+    std::vector<float> zeros(planes.count(), 0.0f);
+    XCTAssertTrue(SameBits(planes.bands[0].peak, zeros));
+    XCTAssertTrue(SameBits(planes.bands[0].lead, zeros));
+    XCTAssertGreaterThan(MaxFrom(planes.bands[1].lead, 0), 0.9f, @"the other band leads every frame it isn't silent");
+    for (size_t k = 0; k < planes.count(); k++) {
+        XCTAssertEqual(planes.bands[2].peak[k], std::max(planes.mixHigh[k], -planes.mixLow[k]),
+                       @"a low-pass past Nyquist passes the mix, column %zu", k);
+    }
+}
+
+// A frame where every band is NaN leads for none, whether the set fits one
+// vector, counted four frames at a time, or spans two, counted one at a time.
+- (void)testAFrameOfNaNLeadsForNoBand {
+    ColumnSpec spec;
+    spec.columnsPerSecond = 1000;
+    spec.bandSets = {ThreeBands(), {{0, 150, 1}, {150, 600, 1}, {600, 2400, 2}, {2400, 8000, 1}, {8000, 0, 3}}};
+    std::vector<float> samples = Noise(44100, 6);
+    samples[441] = NAN;  // the first frame of column 10, so all of it is NaN
+    ColumnPlanes planes = Build(spec, 44100, samples);
+    for (size_t b = 0; b < planes.bands.size(); b++) {
+        XCTAssertEqual(planes.bands[b].lead[10], 0.0f, @"band %zu", b);
+        XCTAssertEqual(planes.bands[b].peak[10], 0.0f, @"band %zu", b);
+    }
 }
 
 #pragma mark - The Objective-C face

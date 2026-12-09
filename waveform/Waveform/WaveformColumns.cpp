@@ -46,8 +46,14 @@ ColumnBuilder::ColumnBuilder(const ColumnSpec &spec, double sampleRate) {
     columnsPerSecond_ = (uint32_t)std::clamp<int64_t>(spec.columnsPerSecond, 1, sampleRate_);
     const double nyquist = sampleRate_ / 2.0;
     auto edge = [&](std::vector<Coefficients> &stages, double hz, bool lowPass, int order) {
-        // An edge at 0 or past Nyquist passes everything.
-        if (hz <= 0 || hz >= nyquist) {
+        // An edge at 0 is left out. A low-pass at or past Nyquist passes
+        // everything, and a high-pass there passes nothing, so its band
+        // measures silence: one stage that gives zeros.
+        if (hz <= 0 || (lowPass && hz >= nyquist)) {
+            return;
+        }
+        if (hz >= nyquist) {
+            stages.push_back({0, 0, 0, 0, 0});
             return;
         }
         for (int i = 0; i < std::clamp(order, 1, kMaxOrder); i++) {
@@ -364,8 +370,10 @@ void ColumnBuilder::countLead(size_t frames) {
         const size_t n = set.bands.size();
         if (!set.oneGroup) {
             for (size_t i = 0; i < frames; i++) {
+                // No band leads until one is larger than -1, so a frame of
+                // NaN credits none, as the grouped count's does.
                 float most = -1;
-                int tied = 0;
+                int tied = 1;
                 size_t leader = 0;
                 for (size_t k = 0; k < n; k++) {
                     const BandSlot &slot = bands_[set.bands[k]];
@@ -454,9 +462,11 @@ void ColumnBuilder::closeColumn() {
         record[1 + 2 * g + 1] /= span;
     }
     // A long silence decays the state toward denormals, which Intel computes
-    // slowly. A state under 1e-30 is zeroed about every 20 ms, at a column's
-    // edge, which is the same for any block size. A 100 Hz pole takes about
-    // 40 ms to decay from there into denormals.
+    // slowly. A state under 1e-30 is zeroed at a column's edge, which is the
+    // same for any block size: about every 20 ms, or at every edge below 50
+    // columns a second. A 100 Hz pole takes about 40 ms to decay from there
+    // into denormals, so below 25 columns a second a long silence can reach
+    // them before the next edge.
     const bool flush = column_ % std::max<uint32_t>(1, columnsPerSecond_ / 50) == 0;
     for (Group &group : groups_) {
         group.peak = 0;
