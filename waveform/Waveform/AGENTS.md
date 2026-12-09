@@ -77,7 +77,7 @@ Rows are written from the top with a signed stride. So a caller whose layer show
 
 **It reads the decode's mono mix, the mean of the channels.** A format whose mix takes the louder channel when the two are nearly equal differs only where the channels cancel, as in out-of-phase content. That is a known place to look if columns disagree. **It carries no release.** A follower that restarts a window before each point, as rbxport describes the three-band detail's, can't be a running state. The caller runs it over columns at 1,000 a second.
 
-**Measured** on an M4 Max: TODO.
+**Measured** on 2026-12-09 on an M4 Max, at a load of 12 to 18, with Vibe's `vibe-perf` benchmarks `waveform+columns` and `columns-only`. They bind two observers: ten bands in four sets at 1,000 columns a second, and a 150 Hz low-pass at 150 a second. That is 19 biquads a sample. **The columns cost about five times the plain decode**: a three-minute MP3 at 320 kb/s took 6,074 million instructions and 572 ms of CPU, against 1,130 million and 179 ms without them, about 300 times realtime. FLAC, AAC, and a 48 kHz MP3 were alike, and an hour-long MP3 took 12.7 s of CPU. Run alone, the columns cost the same, since the decode is the small part. With nothing listed, Vibe's waveform, tempo, key, band, and chunker benchmarks retired the same instructions within 0.5%. The filters dominate. Running each band set's stages side by side in SIMD lanes is the next step if the cost matters.
 
 ## The archive
 

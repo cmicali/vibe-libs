@@ -111,7 +111,9 @@ static NSData *PlaneData(const std::vector<T> &plane) {
 
 template <typename T>
 static BOOL ReadPlane(id data, size_t count, std::vector<T> &plane) {
-    if (![data isKindOfClass:NSData.class] || [(NSData *)data length] != count * sizeof(T)) {
+    // Compared by division, so a huge count can't wrap the product.
+    if (![data isKindOfClass:NSData.class] || [(NSData *)data length] % sizeof(T) != 0
+            || [(NSData *)data length] / sizeof(T) != count) {
         return NO;
     }
     plane.resize(count);

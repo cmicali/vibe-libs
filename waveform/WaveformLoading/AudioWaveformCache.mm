@@ -763,6 +763,9 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
         // Completed results remain valid for their window after cancellation.
         // The receiver matches playlist rows by sourceKey before installing them.
         [self deliverResults:waveform forTrack:track];
+        // Delivered once. A view keeps the waveform, and an unfiled result
+        // can be megabytes.
+        waveform.unfiledResults = nil;
     });
 }
 

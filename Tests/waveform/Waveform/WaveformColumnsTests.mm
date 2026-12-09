@@ -376,6 +376,14 @@ float MeanFrom(const std::vector<float> &plane, size_t from) {
     XCTAssertNil([[VibeWaveformColumns alloc] initWithPropertyList:broken]);
     broken[@"format"] = @2;
     XCTAssertNil([[VibeWaveformColumns alloc] initWithPropertyList:broken]);
+    // A count whose bytes would wrap to the empty planes' length.
+    NSMutableDictionary *huge = [list mutableCopy];
+    huge[@"count"] = @(1ULL << 62);
+    for (NSString *plane in @[@"frames", @"mixHigh", @"mixLow", @"lowPass"]) {
+        huge[plane] = [NSData data];
+    }
+    huge[@"sets"] = @[];
+    XCTAssertNil([[VibeWaveformColumns alloc] initWithPropertyList:huge]);
 
     VibeWaveformColumnBuilder *plain = [[VibeWaveformColumnBuilder alloc] initWithSampleRate:48000 columnsPerSecond:150
                                                                                    lowPassHz:0 bandSets:@[]];
