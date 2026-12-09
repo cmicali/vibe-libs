@@ -35,6 +35,12 @@ FOUNDATION_EXPORT BOOL WaveformEventuallyCached(AudioWaveformCache *cache, id<Vi
 // decode ran. A miss decodes and files it.
 FOUNDATION_EXPORT BOOL WaveformWasCached(AudioWaveformCache *cache, id<VibePlayableItem> track);
 
+// The track's filed entry, read through the lane that never decodes, or nil.
+// The cache's delegate hears none of the lookup's deliveries.
+@class CodableAudioWaveform;
+FOUNDATION_EXPORT CodableAudioWaveform *_Nullable WaveformFiledEntry(AudioWaveformCache *cache,
+                                                                     id<VibePlayableItem> track);
+
 // An item that memoizes its disk key, as an app's row may, stamped with the
 // generation NSURL+Hash bumps when a file is replaced by another version.
 @interface WaveformMemoizingTrack : VibeTestTrack

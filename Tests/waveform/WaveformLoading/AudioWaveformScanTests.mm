@@ -165,16 +165,7 @@ static const double kThrottledSeconds = 8;
 }
 
 - (CodableAudioWaveform *)filedWaveform:(id<VibePlayableItem>)track {
-    __block BOOL answered = NO;
-    __block CodableAudioWaveform *found = nil;
-    _cache.delegate = nil;
-    [_cache cachedWaveformForTrack:track completion:^(CodableAudioWaveform *waveform) {
-        found = waveform;
-        answered = YES;
-    }];
-    XCTAssertTrue(WaveformSpinUntil(^BOOL { return answered; }));
-    _cache.delegate = _recorder;
-    return found;
+    return WaveformFiledEntry(_cache, track);
 }
 
 #pragma mark - The request

@@ -67,6 +67,20 @@ BOOL WaveformWasCached(AudioWaveformCache *cache, id<VibePlayableItem> track) {
     return cached;
 }
 
+CodableAudioWaveform *WaveformFiledEntry(AudioWaveformCache *cache, id<VibePlayableItem> track) {
+    id<AudioWaveformCacheDelegate> delegate = cache.delegate;
+    cache.delegate = nil;
+    __block BOOL answered = NO;
+    __block CodableAudioWaveform *found = nil;
+    [cache cachedWaveformForTrack:track completion:^(CodableAudioWaveform *waveform) {
+        found = waveform;
+        answered = YES;
+    }];
+    WaveformSpinUntil(^BOOL { return answered; });
+    cache.delegate = delegate;
+    return found;
+}
+
 @implementation WaveformMemoizingTrack {
     NSString *_memo;
     uint64_t _memoGeneration;
