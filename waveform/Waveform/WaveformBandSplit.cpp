@@ -4,6 +4,7 @@
 //
 
 #include "WaveformBandSplit.hpp"
+#include "WaveformMeasure.hpp"
 
 #include <cmath>
 #include <cstring>
@@ -15,24 +16,6 @@ namespace wavecore {
 // the high one's lowpass.
 static const double kLowCrossoverHz = 300;
 static const double kHighCrossoverHz = 2500;
-
-namespace {
-
-// The RBJ cookbook's 2nd-order Butterworth (Q = 1/√2), normalized by a0. Its
-// poles are A(z) = 1 - a1 z^-1 - a2 z^-2. Its numerators are lowpass times
-// (1, 2, 1) and highpass times (1, -2, 1).
-struct Butterworth {
-    double a1, a2, lowpass, highpass;
-};
-Butterworth ButterworthAt(double cutoffHz, double sampleRate) {
-    double w = 2 * M_PI * cutoffHz / sampleRate;
-    double cosw = std::cos(w);
-    double alpha = std::sin(w) / (2 * M_SQRT1_2);
-    double a0 = 1 + alpha;
-    return {2 * cosw / a0, -(1 - alpha) / a0, (1 - cosw) / 2 / a0, (1 + cosw) / 2 / a0};
-}
-
-}  // namespace
 
 // Each crossover's poles run once, as w = x / A(z). Every band is then a few
 // taps of those two recursions. Low is (1, 2, 1) of the low one's, and high
