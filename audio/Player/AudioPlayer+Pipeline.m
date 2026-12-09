@@ -371,6 +371,13 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
             && (![self drivesOutputDeviceOnQueue] || _outputUnit.running);
 }
 
+// TRAP: the gate is read before the door. A render that takes the door after
+// the door reads empty reads the gate after it, and finds it shut.
+- (BOOL)renderStoppedOnQueue {
+    return atomic_load_explicit(&_masterBus->gate, memory_order_seq_cst) == 0
+            && !VibeMasterBusRenderInside(_masterBus);
+}
+
 - (uint64_t)renderedFramesOnQueue {
     return atomic_load_explicit(&_masterBus->frames, memory_order_acquire)
             + atomic_load_explicit(&_masterBus->pendingFrames, memory_order_acquire);
@@ -780,8 +787,9 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     [_outputUnit stop];
     atomic_store_explicit(&_masterBus->gate, 0, memory_order_seq_cst);
     [self waitForRenderToLeaveOnQueue]; // the join a stop offers its callers; a stuck render's teardowns defer themselves
+    BOOL renderStopped = [self renderStoppedOnQueue];
     for (NSNumber *voice in _retiringVoices) {
-        [_voiceBus killVoice:voice.unsignedLongLongValue];
+        [_voiceBus killVoice:voice.unsignedLongLongValue renderStopped:renderStopped];
     }
     [self refreshOutputAudioActiveOnQueue];
     [self updateDrainTimerOnQueue];

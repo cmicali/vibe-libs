@@ -82,6 +82,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSDictionary<NSString *, id> *)pipelineRenderSnapshotOnQueueIncludingCurves:(BOOL)includeCurves;
 // The shared gate and output unit state; under the pump, the gate alone.
 - (BOOL)renderingOnQueue;
+// The gate is shut and no render is inside. Only this queue opens the gate,
+// and a render reads it inside the door, so none can reach a voice until the
+// queue opens it again. The voice bus's renderStopped.
+- (BOOL)renderStoppedOnQueue;
 // Frames rendered plus the block in flight: the signal probe's clock and the
 // render-clock check's count.
 - (uint64_t)renderedFramesOnQueue;

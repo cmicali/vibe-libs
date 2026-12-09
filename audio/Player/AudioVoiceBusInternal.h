@@ -93,7 +93,8 @@ typedef struct {
     _Atomic uint64_t armedWritten;
     _Atomic uint64_t armedConsumed;
     // A VibeVoiceState, None while the slot is free. Queue: free→armed,
-    // armed→dead. Decoder: armed→live or armed→dead. Audio thread: live→dead.
+    // armed→dead, and live→dead only with the render stopped. Decoder:
+    // armed→live or armed→dead. Audio thread: live→dead.
     _Atomic int32_t state;
     // Decoder. `written` is the ring's producer index, absolute for the slot's
     // life; `endOfStream` and `boundary` are absolute too, kUnset until known.
