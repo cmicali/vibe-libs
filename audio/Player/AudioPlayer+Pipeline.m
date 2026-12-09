@@ -937,7 +937,7 @@ static NSArray<NSNumber *> *VibePathResponse(double rate, double (^gainDB)(doubl
         });
         listeningStage = stage;
     }
-    if (includeCurves && bass > 0) {
+    if (includeCurves && compensation && bass > 0) {
         NSMutableDictionary *stage = [compensationStage mutableCopy];
         stage[@"responseDB"] = VibePathResponse(VibeLoudnessCompensationSampleRate(compensation), ^double(double hz) {
             return VibeLoudnessCompensationPublishedResponseDB(compensation, hz);
