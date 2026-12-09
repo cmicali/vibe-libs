@@ -34,7 +34,9 @@
 //  free→armed and armed→dead; the decoder does armed→live or armed→dead;
 //  ONLY the audio
 //  thread does live→dead, when the stream ends or a retire ramp lands (a kill
-//  is a retire of zero frames, applied before any mixing). dead→free runs on
+//  is a retire of zero frames, applied before any mixing). The one exception
+//  is a kill the queue makes while no render is inside the bus and none can
+//  enter it (killVoice:renderStopped:). dead→free runs on
 //  the decode queue after the audio thread has completed a render past the
 //  death, so no reader or writer can be inside the slot when it is recycled.
 //  Slot memory is allocated once and owned by the bus for its life; the
@@ -273,6 +275,10 @@ typedef struct VibeVoiceMix VibeVoiceMix;
 // Every started voice ends exactly once through the drain, a pending one
 // killed before it had a slot included.
 - (void)killVoice:(VibeVoiceID)voice;
+// renderStopped is the caller's proof that no render is inside the bus and
+// none can enter it until the caller opens the output again. A live voice
+// then dies at once, and a drain is asked for, since no render will come.
+- (void)killVoice:(VibeVoiceID)voice renderStopped:(BOOL)renderStopped;
 
 // Any thread. Attempts a coherent stamp up to three times. A detected recycled
 // or unknown id answers None. A

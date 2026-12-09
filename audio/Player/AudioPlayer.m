@@ -547,7 +547,7 @@ submittedPlayIdentifier:(uint64_t)submittedPlayIdentifier {
     else {
         NSError *startError = nil;
         if (![self startOutputOnQueue:&startError]) {
-            [_voiceBus killVoice:voice];
+            [_voiceBus killVoice:voice renderStopped:[self renderStoppedOnQueue]];
             [self resetToStoppedStateOnQueue];
             [self sendDelegateError:[self error:VibeAudioErrorForTrack(VibeAudioErrorEngineStartFailed,
                     @"Could not start audio engine", startError, track.url)
@@ -1344,7 +1344,9 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
     VibeVoiceRamp ramp = [self rampOnQueueToGain:0 milliseconds:milliseconds action:VibeVoiceActionRetire];
     BOOL audible = snapshot.state == VibeVoiceStateLive && !snapshot.paused && [self renderingOnQueue] && ramp.frames > 0;
     if (!audible) {
-        [_voiceBus killVoice:voice];
+        // A stopped output may render nothing again, and the voice holds its
+        // file until its slot frees.
+        [_voiceBus killVoice:voice renderStopped:[self renderStoppedOnQueue]];
     }
     else {
         [_voiceBus setRamp:ramp forVoice:voice];

@@ -685,6 +685,10 @@
 }
 
 - (void)killVoice:(VibeVoiceID)voice {
+    [self killVoice:voice renderStopped:NO];
+}
+
+- (void)killVoice:(VibeVoiceID)voice renderStopped:(BOOL)renderStopped {
     _promptDrainDue = YES;
     AudioVoiceRecord *pending = [self pendingRecordForIdentifier:voice];
     if (pending) {
@@ -707,7 +711,24 @@
         atomic_store_explicit(&s->diedAtRender, 0, memory_order_release);
         return;
     }
-    [self setRamp:VibeVoiceRampMake(0, 0, VibeFadeCurveLinear, VibeVoiceActionRetire) forVoice:voice];
+    if (!renderStopped) {
+        [self setRamp:VibeVoiceRampMake(0, 0, VibeFadeCurveLinear, VibeVoiceActionRetire) forVoice:voice];
+        return;
+    }
+    // No render is inside the slot or can enter it, so the queue lands the
+    // death the render would have. No render may ever come to retire it, so
+    // the slot and its file would stay held. A reason the decoder set stays.
+    int32_t none = VibeVoiceEndNone;
+    atomic_compare_exchange_strong_explicit(&s->endedReason, &none, VibeVoiceEndRetired,
+                                            memory_order_relaxed, memory_order_relaxed);
+    atomic_store_explicit(&s->diedAtRender, 0, memory_order_relaxed);
+    int32_t live = VibeVoiceStateLive;
+    atomic_compare_exchange_strong_explicit(&s->state, &live, VibeVoiceStateDead,
+                                            memory_order_acq_rel, memory_order_relaxed);
+    // Under the pump too, since no render will come to drain after.
+    if (_needsDrain) {
+        dispatch_async(_queue, _needsDrain);
+    }
 }
 
 #pragma mark - Reading
