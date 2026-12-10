@@ -212,10 +212,12 @@ struct VibeBPMComb {
 
 // The passes, declared so finish: can read top-down. Every one of them is
 // pure: state in, numbers out, no ivar written.
-// A candidate's period after the phase comb, and the picker's score for it.
+// A candidate's period after the phase comb, the picker's score for it, and
+// its grid's phase in the comb's window.
 struct VibeScoredLag {
     double score;
     double lag;
+    size_t phase;
 };
 
 // How many tempos finishRanked answers, and how far apart they must be.
@@ -245,6 +247,7 @@ static const double kRankedTempoSpacing = 0.04;
 
 @implementation AudioBPMAnalyzer {
     NSMutableArray<NSArray<NSNumber *> *> *_weighedCandidates;
+    double _firstBeatTime;
     double _sampleRate;  // the analyzed rate, after any decimation
     FFTSetup _fftSetup;
 
@@ -276,6 +279,7 @@ static const double kRankedTempoSpacing = 0.04;
 - (instancetype)initWithSampleRate:(double)sampleRate {
     self = [super init];
     if (self) {
+        _firstBeatTime = -1;
         _decimation = 1;
         while (sampleRate / (double)(_decimation * 2) >= kDecimatedMinRate) {
             _decimation *= 2;
@@ -401,8 +405,21 @@ static const double kRankedTempoSpacing = 0.04;
     return [_weighedCandidates copy] ?: @[];
 }
 
+// The beat at envelope sample `index`, in seconds of the input, carried back
+// by whole periods of `lag` envelope samples to within one beat of 0. An
+// envelope sample is timed at its frame's center, where the flux between two
+// frames peaks. A decimated file's samples are late by the filter's center.
+- (double)firstBeatTimeOfPhase:(size_t)index lag:(double)lag {
+    const double inputRate = _sampleRate * (double)_decimation;
+    const double filterDelay = _decimation > 1 ? (double)(_decimationFilter.size() - 1) / 2.0 / inputRate : 0.0;
+    const double beat = ((double)index * kHopSize + kFrameSize / 2) / _sampleRate + filterDelay;
+    const double period = lag * kHopSize / _sampleRate;
+    return beat - std::floor(beat / period) * period;
+}
+
 - (NSArray<NSNumber *> *)finishRanked {
     _weighedCandidates = [NSMutableArray array];
+    _firstBeatTime = -1;
     const double fps = _sampleRate / (double)kHopSize; // envelope samples/sec
     const size_t n = _onsetEnvelope.size();
     if (_sampleRate <= 0 || n < (size_t)(kMinAnalysisSeconds * fps)) {
@@ -448,6 +465,9 @@ static const double kRankedTempoSpacing = 0.04;
         kept.push_back(candidate.lag);
         double lag = [self refinedLag:candidate.lag withExactEnvelope:envExact winLength:winLen];
         [ranked addObject:@((float)(60.0 * fps / lag))];
+        if (kept.size() == 1) {
+            _firstBeatTime = [self firstBeatTimeOfPhase:(n - winLen) / 2 + candidate.phase lag:lag];
+        }
         if (kept.size() == kMaxRankedTempos) {
             break;
         }
@@ -716,7 +736,7 @@ static const double kRankedTempoSpacing = 0.04;
             [weighed addObject:@(features[i])];
         }
         [_weighedCandidates addObject:weighed];
-        scored.push_back({picked, bestLagF});
+        scored.push_back({picked, bestLagF, bestPhase});
     }
     // Stable, so a tie goes to the earlier candidate, the stronger comb peak.
     std::stable_sort(scored.begin(), scored.end(),

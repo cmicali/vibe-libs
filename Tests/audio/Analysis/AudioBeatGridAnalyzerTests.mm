@@ -1,0 +1,276 @@
+//
+//  AudioBeatGridAnalyzerTests.mm
+//  vibe-libs
+//
+
+#import <XCTest/XCTest.h>
+#import "AudioBeatGridAnalyzer.h"
+#import "AudioBPMAnalyzer.h"
+#include <vector>
+#include <cmath>
+
+static const double kTestRate = 44100.0;
+
+// A drum track. On each beat from `first`, a kick, a low 60 Hz thump, and a
+// click, a short 5 kHz burst. Between the beats, a hat, a 7 kHz burst. Each
+// at its own level, 0 for none. The kick plays every `kickEvery` beats from
+// beat `kickFrom`. Nothing sounds before `silentUntil`.
+struct VibeTestDrums {
+    double bpm = 128;
+    double first = 0.237;
+    double seconds = 60;
+    double rate = kTestRate;
+    double kick = 0.8;
+    double click = 0.5;
+    double hat = 0;
+    long kickEvery = 1;
+    long kickFrom = 0;
+    double silentUntil = 0;
+
+    double period() const { return 60.0 / bpm; }
+
+    std::vector<float> render() const {
+        const size_t total = (size_t)(rate * seconds);
+        std::vector<float> out(total, 0.0f);
+        const double p = period();
+        for (long n = 0;; n++) {
+            const double beat = first + (double)n * p;
+            if (beat >= seconds) {
+                break;
+            }
+            if (beat < silentUntil) {
+                continue;
+            }
+            const bool kicks = n >= kickFrom && (n - kickFrom) % kickEvery == 0;
+            add(out, beat, kicks ? kick : 0, 60.0, 0.08);
+            add(out, beat, click, 5000.0, 0.004);
+            add(out, beat + p / 2, hat, 7000.0, 0.004);
+        }
+        return out;
+    }
+
+    void add(std::vector<float> &out, double at, double level, double hz, double decay) const {
+        if (level == 0) {
+            return;
+        }
+        const size_t start = (size_t)std::ceil(at * rate);
+        const size_t end = std::min(out.size(), start + (size_t)(decay * 8 * rate));
+        for (size_t i = start; i < end; i++) {
+            const double t = (double)i / rate - at;
+            out[i] += (float)(level * std::exp(-t / decay) * std::sin(2.0 * M_PI * hz * t));
+        }
+    }
+};
+
+static NSArray<AudioBeatGrid *> *VibeTestGrids(const std::vector<float> &audio, const std::vector<size_t> &chunks,
+                                               double rate = kTestRate, float *tempo = nullptr) {
+    AudioBeatGridAnalyzer *analyzer = [[AudioBeatGridAnalyzer alloc] initWithSampleRate:rate];
+    size_t offset = 0, index = 0;
+    while (offset < audio.size()) {
+        size_t take = std::min(chunks[index++ % chunks.size()], audio.size() - offset);
+        [analyzer appendMonoSamples:audio.data() + offset frameCount:take];
+        offset += take;
+    }
+    NSArray<AudioBeatGrid *> *grids = [analyzer finish];
+    if (tempo) {
+        *tempo = analyzer.tempo;
+    }
+    return grids;
+}
+
+// How far a time is from the nearest beat of a steady grid.
+static double VibeTestMiss(double time, double first, double period) {
+    double off = std::fmod(time - first, period);
+    if (off < 0) {
+        off += period;
+    }
+    return std::min(off, period - off);
+}
+
+@interface AudioBeatGridAnalyzerTests : XCTestCase
+@end
+
+@implementation AudioBeatGridAnalyzerTests
+
+// The grid lands on the beats to the millisecond, from the first beat to the
+// last, and its tempo is the track's.
+- (void)testFindsTheBeatsOfASteadyTrack {
+    VibeTestDrums drums;
+    NSArray<AudioBeatGrid *> *grids = VibeTestGrids(drums.render(), {65536});
+    XCTAssertEqual(grids.count, 3u);
+    AudioBeatGrid *grid = grids.firstObject;
+    XCTAssertEqual(grid.anchors.count, 1u);
+    XCTAssertEqualWithAccuracy(grid.finalTempo, drums.bpm, 0.002);
+    XCTAssertEqualWithAccuracy([grid timeOfBeat:0], drums.first, 0.002);
+    const NSInteger last = (NSInteger)((drums.seconds - drums.first) / drums.period()) - 1;
+    XCTAssertEqualWithAccuracy([grid timeOfBeat:last], drums.first + (double)last * drums.period(), 0.002);
+    XCTAssertGreaterThan(grid.confidence, 0.8);
+}
+
+// Its tempo is exactly what the tempo analyzer answers for the same samples.
+- (void)testTempoIsTheTempoAnalyzers {
+    std::vector<float> audio = VibeTestDrums().render();
+    float tempo = 0;
+    VibeTestGrids(audio, {4096}, kTestRate, &tempo);
+    AudioBPMAnalyzer *bpm = [[AudioBPMAnalyzer alloc] initWithSampleRate:kTestRate];
+    [bpm appendMonoSamples:audio.data() frameCount:audio.size()];
+    XCTAssertEqual(tempo, [bpm finish]);
+}
+
+// Sizes below, around, and above a millisecond's samples and the tempo
+// analyzer's frame. The grids are identical, not merely close.
+- (void)testResultIsIndependentOfBufferSizes {
+    VibeTestDrums drums;
+    drums.seconds = 20;
+    drums.hat = 0.3;
+    std::vector<float> audio = drums.render();
+    NSArray<AudioBeatGrid *> *reference = VibeTestGrids(audio, {audio.size()});
+    XCTAssertEqual(reference.count, 3u);
+    const std::vector<std::vector<size_t>> chunkings = {
+        {1}, {44}, {45}, {255}, {1023}, {1024}, {1025}, {7, 1500, 63, 4096, 1}, {65536},
+    };
+    for (const std::vector<size_t> &chunks : chunkings) {
+        XCTAssertEqualObjects(VibeTestGrids(audio, chunks), reference, @"first chunk size %zu", chunks.front());
+    }
+}
+
+// A loud hat between the beats is as steady as the kick, so a line fits it as
+// well. The low band puts the grid back on the kick.
+- (void)testOffbeatHatsLeaveTheGridOnTheKick {
+    VibeTestDrums drums;
+    drums.click = 0.1;
+    drums.hat = 0.6;
+    AudioBeatGrid *grid = VibeTestGrids(drums.render(), {65536}).firstObject;
+    XCTAssertNotNil(grid);
+    XCTAssertLessThan(VibeTestMiss([grid timeOfBeat:0], drums.first, drums.period()), 0.003);
+    XCTAssertLessThan(VibeTestMiss([grid timeOfBeat:100], drums.first, drums.period()), 0.003);
+}
+
+// Half the tempo keeps the beats the kick lands on. Double adds the beats
+// halfway between. A kick on every other beat may read at the clicks' tempo
+// or at the kicks', so the grid at the kicks' is either the first or half.
+- (void)testHalfAndDoubleKeepTheBeats {
+    VibeTestDrums drums;
+    drums.kickEvery = 2;
+    drums.kickFrom = 1;
+    NSArray<AudioBeatGrid *> *grids = VibeTestGrids(drums.render(), {65536});
+    XCTAssertEqual(grids.count, 3u);
+    AudioBeatGrid *grid = grids[0], *half = grids[1], *twice = grids[2];
+    XCTAssertEqualWithAccuracy(half.finalTempo, grid.finalTempo / 2, 1e-9);
+    XCTAssertEqualWithAccuracy(twice.finalTempo, grid.finalTempo * 2, 1e-9);
+    XCTAssertEqual(half.confidence, grid.confidence);
+    // Every half-tempo beat is a beat, and every beat is a double-tempo beat.
+    const double halfOnGrid = [grid beatAtTime:[half timeOfBeat:0]];
+    const double gridOnTwice = [twice beatAtTime:[grid timeOfBeat:0]];
+    XCTAssertEqualWithAccuracy(halfOnGrid, std::round(halfOnGrid), 1e-6);
+    XCTAssertEqualWithAccuracy(gridOnTwice, std::round(gridOnTwice), 1e-6);
+    // The grid at the kicks' tempo has its beats on the kicks.
+    AudioBeatGrid *kicks = grid.finalTempo < 100 ? grid : half;
+    XCTAssertEqualWithAccuracy(kicks.finalTempo, drums.bpm / 2, 0.01);
+    XCTAssertLessThan(VibeTestMiss([kicks timeOfBeat:0], drums.first + drums.period(), 2 * drums.period()), 0.002);
+}
+
+// The bar's first beat is where the music comes in, and it is marked a guess.
+- (void)testTheBarStartsWhereTheMusicComesIn {
+    VibeTestDrums drums;
+    drums.first = 0.09375;
+    drums.silentUntil = 1.5;
+    AudioBeatGrid *grid = VibeTestGrids(drums.render(), {65536}).firstObject;
+    XCTAssertNotNil(grid);
+    const NSInteger entry = (NSInteger)std::lround([grid beatAtTime:1.5]);
+    XCTAssertEqualWithAccuracy([grid timeOfBeat:entry], 1.5, 0.002);
+    XCTAssertEqual([grid barBeatOfBeat:entry], 0);
+    XCTAssertEqual([grid barBeatOfBeat:entry + 4], 0);
+    XCTAssertEqual([grid barBeatOfBeat:entry + 1], 1);
+    XCTAssertLessThan(grid.barConfidence, 0.5);
+}
+
+// The half and double grids start their bars where the grid at the tempo
+// does, so a switch between them never moves the bar.
+- (void)testTheThreeGridsStartTheirBarsTogether {
+    VibeTestDrums drums;
+    drums.first = 0.09375;
+    drums.silentUntil = 1.5;
+    NSArray<AudioBeatGrid *> *grids = VibeTestGrids(drums.render(), {65536});
+    XCTAssertEqual(grids.count, 3u);
+    for (AudioBeatGrid *grid in grids) {
+        const NSInteger entry = (NSInteger)std::lround([grid beatAtTime:1.5]);
+        XCTAssertEqualWithAccuracy([grid timeOfBeat:entry], 1.5, 0.002, @"%@", grid);
+        XCTAssertEqual([grid barBeatOfBeat:entry], 0, @"%@", grid);
+    }
+}
+
+// One sample far past full scale counts as silence, so the rest of the track
+// still finds its beats.
+- (void)testOneHugeSampleLeavesTheBeats {
+    VibeTestDrums drums;
+    std::vector<float> audio = drums.render();
+    audio[audio.size() / 3] = 1e25f;
+    audio[audio.size() / 2] = NAN;
+    AudioBeatGrid *grid = VibeTestGrids(audio, {65536}).firstObject;
+    XCTAssertNotNil(grid);
+    XCTAssertEqualWithAccuracy([grid timeOfBeat:0], drums.first, 0.002);
+    XCTAssertGreaterThan(grid.confidence, 0.8);
+}
+
+// Below a sample a millisecond, a step could hold none. Such a rate finds
+// nothing, and a second finish answers nothing.
+- (void)testARateUnderAKilohertzOrASecondFinishFindsNothing {
+    std::vector<float> audio(5000, 0.5f);
+    XCTAssertEqual(VibeTestGrids(audio, {512}, 500).count, 0u);
+    AudioBeatGridAnalyzer *analyzer = [[AudioBeatGridAnalyzer alloc] initWithSampleRate:kTestRate];
+    std::vector<float> drums = VibeTestDrums().render();
+    [analyzer appendMonoSamples:drums.data() frameCount:drums.size()];
+    XCTAssertEqual([analyzer finish].count, 3u);
+    XCTAssertEqual([analyzer finish].count, 0u);
+}
+
+// A file at twice the 44.1/48 kHz family or more is timed in its own samples.
+- (void)testHighRatesFindTheSameBeats {
+    VibeTestDrums drums;
+    drums.rate = 96000;
+    drums.seconds = 30;
+    AudioBeatGrid *grid = VibeTestGrids(drums.render(), {65536}, drums.rate).firstObject;
+    XCTAssertEqualWithAccuracy(grid.finalTempo, drums.bpm, 0.005);
+    XCTAssertEqualWithAccuracy([grid timeOfBeat:0], drums.first, 0.002);
+}
+
+// A track too short for a tempo has no grid, and the tempo analyzer keeps no
+// phase.
+- (void)testNoTempoGivesNoGrid {
+    VibeTestDrums drums;
+    drums.seconds = 4;
+    std::vector<float> audio = drums.render();
+    float tempo = -1;
+    XCTAssertEqual(VibeTestGrids(audio, {4096}, kTestRate, &tempo).count, 0u);
+    XCTAssertEqual(tempo, 0.0f);
+    AudioBPMAnalyzer *bpm = [[AudioBPMAnalyzer alloc] initWithSampleRate:kTestRate];
+    [bpm appendMonoSamples:audio.data() frameCount:audio.size()];
+    XCTAssertEqual([bpm finish], 0.0f);
+    XCTAssertLessThan(bpm.firstBeatTime, 0.0);
+    AudioBeatGridAnalyzer *empty = [[AudioBeatGridAnalyzer alloc] initWithSampleRate:kTestRate];
+    XCTAssertEqual([empty finish].count, 0u);
+}
+
+#pragma mark - The tempo analyzer's phase
+
+// The tempo analyzer keeps where its winning grid's beats fall: within about
+// two of its hops of the click, carried back to the track's first beat.
+- (void)testTheTempoAnalyzerKeepsItsPhase {
+    for (double rate : {44100.0, 96000.0}) {
+        VibeTestDrums drums;
+        drums.rate = rate;
+        drums.seconds = 30;
+        std::vector<float> audio = drums.render();
+        AudioBPMAnalyzer *bpm = [[AudioBPMAnalyzer alloc] initWithSampleRate:rate];
+        XCTAssertLessThan(bpm.firstBeatTime, 0.0);
+        [bpm appendMonoSamples:audio.data() frameCount:audio.size()];
+        XCTAssertGreaterThan([bpm finish], 0.0f);
+        XCTAssertGreaterThanOrEqual(bpm.firstBeatTime, 0.0);
+        XCTAssertLessThan(bpm.firstBeatTime, drums.period());
+        XCTAssertLessThan(VibeTestMiss(bpm.firstBeatTime, drums.first, drums.period()), 0.025,
+                          @"at %.0f Hz: %.6f", rate, bpm.firstBeatTime);
+    }
+}
+
+@end
