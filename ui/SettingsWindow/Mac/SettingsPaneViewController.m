@@ -437,7 +437,8 @@ static const CGFloat kWrappingLabelInitialWidth =
     NSTextField *label = [NSTextField wrappingLabelWithString:text];
     label.selectable = NO;
     label.textColor = NSColor.secondaryLabelColor;
-    label.preferredMaxLayoutWidth = kWrappingLabelInitialWidth;
+    label.preferredMaxLayoutWidth =
+            NSWidth([label alignmentRectForFrame:NSMakeRect(0, 0, kWrappingLabelInitialWidth, 0)]);
     [label setContentCompressionResistancePriority:NSLayoutPriorityFittingSizeCompression - 1
                                     forOrientation:NSLayoutConstraintOrientationHorizontal];
     if (!_wrappingLabels) {
@@ -447,10 +448,13 @@ static const CGFloat kWrappingLabelInitialWidth =
     return label;
 }
 
+// TRAP: the text draws in the alignment rect, 4 pt narrower than the frame.
+// Measured at the frame's width, a line that just fits read as one line and
+// drew as two, cut. A row's caption measures the same rect (captionRoom).
 - (void)viewDidLayout {
     [super viewDidLayout];
     for (NSTextField *label in _wrappingLabels) {
-        CGFloat width = NSWidth(label.frame);
+        CGFloat width = NSWidth([label alignmentRectForFrame:label.frame]);
         if (width > 0 && fabs(label.preferredMaxLayoutWidth - width) > 0.5) {
             label.preferredMaxLayoutWidth = width; // invalidates the intrinsic size itself
         }

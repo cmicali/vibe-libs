@@ -79,6 +79,80 @@
     XCTAssertTrue(self.capsule.hidden);
 }
 
+- (VibeAccentCellView *)addCell {
+    VibeAccentCellView *cell = [[VibeAccentCellView alloc] initWithFrame:_row.bounds];
+    NSTextField *name = [NSTextField labelWithString:@"Name"];
+    NSImageView *icon = [[NSImageView alloc] init];
+    [cell addSubview:name];
+    [cell addSubview:icon];
+    cell.textField = name;
+    cell.imageView = icon;
+    [_row addSubview:cell];
+    return cell;
+}
+
+// A light accent, as Graphite is: its selected name is black, and the name
+// leaves black behind when the selection moves on.
+- (void)testTheNameFollowsTheSelectionOnALightAccent {
+    NSColor *light = [NSColor colorWithSRGBRed:0.8 green:0.8 blue:0.82 alpha:1];
+    _row.accentColor = light;
+    _row.emphasized = YES;
+    VibeAccentCellView *cell = [self addCell];
+    XCTAssertEqualObjects(cell.textField.textColor, NSColor.labelColor);
+    XCTAssertEqualObjects(cell.imageView.contentTintColor, light);
+
+    _row.selected = YES;
+    XCTAssertEqualObjects(cell.textField.textColor, NSColor.blackColor);
+    XCTAssertEqualObjects(cell.imageView.contentTintColor, NSColor.blackColor);
+
+    _row.selected = NO;
+    XCTAssertEqualObjects(cell.textField.textColor, NSColor.labelColor);
+    XCTAssertEqualObjects(cell.imageView.contentTintColor, light);
+}
+
+- (void)testTheNameContrastsOnlyOnTheEmphasizedCapsule {
+    _row.accentColor = _accent;
+    _row.selected = YES;
+    _row.emphasized = NO;
+    VibeAccentCellView *cell = [self addCell];
+    XCTAssertEqualObjects(cell.textField.textColor, NSColor.labelColor);
+    _row.emphasized = YES;
+    XCTAssertEqualObjects(cell.textField.textColor, NSColor.whiteColor);
+}
+
+- (void)testADimmedCellKeepsTheTertiaryColor {
+    _row.accentColor = _accent;
+    _row.emphasized = YES;
+    _row.selected = YES;
+    VibeAccentCellView *cell = [self addCell];
+    cell.dimmed = YES;
+    XCTAssertEqualObjects(cell.textField.textColor, NSColor.tertiaryLabelColor);
+    XCTAssertNil(cell.imageView.contentTintColor);
+}
+
+// A reused cell joins with its last row's colors, and takes the new row's.
+- (void)testACellJoiningARowTakesItsColors {
+    VibeAccentCellView *cell = [self addCell];
+    [cell removeFromSuperview];
+    cell.textField.textColor = NSColor.blackColor;
+    [_row addSubview:cell];
+    XCTAssertEqualObjects(cell.textField.textColor, NSColor.labelColor);
+}
+
+// Cleared, the table's selection takes over, so the cell gets the row's
+// emphasized style and a white icon on it.
+- (void)testClearingTheAccentGivesTheCellsTheTablesStyle {
+    _row.accentColor = _accent;
+    _row.emphasized = YES;
+    _row.selected = YES;
+    VibeAccentCellView *cell = [self addCell];
+    XCTAssertEqual(cell.backgroundStyle, NSBackgroundStyleNormal);
+    _row.accentColor = nil;
+    XCTAssertEqual(cell.backgroundStyle, NSBackgroundStyleEmphasized);
+    XCTAssertEqualObjects(cell.textField.textColor, NSColor.labelColor);
+    XCTAssertEqualObjects(cell.imageView.contentTintColor, NSColor.whiteColor);
+}
+
 - (void)testEveryChangeRunsTheSubclassHook {
     NSUInteger before = _row.updates;
     _row.accentColor = _accent;

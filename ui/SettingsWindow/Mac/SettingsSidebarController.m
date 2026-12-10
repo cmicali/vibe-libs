@@ -7,61 +7,20 @@
 #import "SettingsPaneViewController.h"
 #import "SettingsPanesWindowController.h"
 #import "SettingsFormViews.h"
-#import "PlatformColor.h"
 #import "VibeAccentRowView.h"
 
 static const CGFloat kSidebarSpacerHeight = 12;
 
+// Its cells are VibeAccentCellViews, which the row re-colors. The accent's
+// capsule stays while the window is unfocused, as the system's selection
+// does.
 @interface SettingsSidebarRowView : VibeAccentRowView
 @end
 
-// Tinted through backgroundStyle, which the row view pushes on mouse-down;
-// tableViewSelectionDidChange: waits for mouse-up. With the row's accent,
-// the icon takes the accent, and on the selection the name and the icon
-// contrast with it.
-@interface SettingsSidebarCellView : NSTableCellView
-@end
-
-@implementation SettingsSidebarCellView
-
-- (void)setBackgroundStyle:(NSBackgroundStyle)backgroundStyle {
-    [super setBackgroundStyle:backgroundStyle];
-    [self updateColors];
-}
-
-- (void)updateColors {
-    SettingsSidebarRowView *row = (SettingsSidebarRowView *)self.superview;
-    NSColor *accent = [row isKindOfClass:SettingsSidebarRowView.class] ? row.accentColor : nil;
-    NSColor *text = NSColor.labelColor;
-    NSColor *icon = self.backgroundStyle == NSBackgroundStyleEmphasized ? NSColor.whiteColor : nil;
-    if (accent) {
-        icon = accent;
-        if (row.selected) text = icon = VibeContrastingTextColor(accent);
-    }
-    if (![self.textField.textColor isEqual:text]) self.textField.textColor = text;
-    if (self.imageView.contentTintColor != icon && ![self.imageView.contentTintColor isEqual:icon]) {
-        self.imageView.contentTintColor = icon;
-    }
-}
-
-@end
-
-// The accent's capsule stays while the window is unfocused, as the system's
-// selection does.
 @implementation SettingsSidebarRowView
 
 - (BOOL)isEmphasized {
     return YES;
-}
-
-- (void)updateAccent {
-    [super updateAccent];
-    // The style re-colors the cell, and leaves accent mode cleanly.
-    for (NSView *view in self.subviews) {
-        if ([view isKindOfClass:SettingsSidebarCellView.class]) {
-            ((NSTableCellView *)view).backgroundStyle = self.interiorBackgroundStyle;
-        }
-    }
 }
 
 @end
@@ -239,9 +198,9 @@ static const CGFloat kSidebarSpacerHeight = 12;
     if (_rows[(NSUInteger)row] == NSNull.null) {
         return nil;
     }
-    SettingsSidebarCellView *cell = [tableView makeViewWithIdentifier:@"pane" owner:nil];
+    VibeAccentCellView *cell = [tableView makeViewWithIdentifier:@"pane" owner:nil];
     if (!cell) {
-        cell = [[SettingsSidebarCellView alloc] initWithFrame:NSZeroRect];
+        cell = [[VibeAccentCellView alloc] initWithFrame:NSZeroRect];
         cell.identifier = @"pane";
         NSImageView *icon = [[NSImageView alloc] initWithFrame:NSZeroRect];
         icon.translatesAutoresizingMaskIntoConstraints = NO;
