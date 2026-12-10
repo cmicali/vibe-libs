@@ -14,9 +14,11 @@ namespace wavecore {
 // One band: a high-pass at lowHz into a low-pass at highHz. Each edge is
 // `order` RBJ cookbook biquads in series, each a 2nd-order Butterworth
 // (Q = 1/√2). 0 at either edge leaves that edge out, so a band of 0 to 0 is
-// the mix itself. Bands may overlap or leave gaps. An order above 4 is taken
-// as 4. The filters run in float, within about 1.3e-4 of full scale of the
-// same filters in double.
+// the mix itself. A low-pass edge at or past Nyquist passes everything, and
+// a high-pass edge there passes nothing. Bands may overlap or leave gaps. An
+// order above 4 is taken as 4. The filters run in float, within 3e-4 of full
+// scale of the same filters in double at 48 kHz and below, 1.5e-3 at 96 kHz,
+// and 5e-3 at 192 kHz (the guide has the measures).
 struct ColumnBand {
     double lowHz = 0;
     double highHz = 0;
