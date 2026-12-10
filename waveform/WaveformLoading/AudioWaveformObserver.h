@@ -39,6 +39,25 @@ NS_ASSUME_NONNULL_BEGIN
 
 typedef id<AudioWaveformSink> _Nonnull (^AudioWaveformSinkFactory)(double sampleRate, NSRange window);
 
+// Where the decode's frame 0 sits in its file, as the decoder states it when
+// it opens the file: AudioFileHandle's leadingFrames, headerFrameLength, and
+// headerFrameEncoder. An observer that lines its result up with another
+// program's time, one that counts the encoder's priming, reads it. It
+// describes the file's start, whatever window the decode reads.
+@interface AudioWaveformDecodeStart : NSObject
+- (instancetype)initWithLeadingFrames:(int64_t)leadingFrames
+                    headerFrameLength:(uint32_t)headerFrameLength
+                   headerFrameEncoder:(nullable NSString *)headerFrameEncoder NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
+@property (nonatomic, readonly) int64_t leadingFrames;
+@property (nonatomic, readonly) uint32_t headerFrameLength;
+@property (nonatomic, readonly, nullable, copy) NSString *headerFrameEncoder;
+@end
+
+// A sink factory that also gets the decode's start.
+typedef id<AudioWaveformSink> _Nonnull (^AudioWaveformStartSinkFactory)(double sampleRate, NSRange window,
+                                                                       AudioWaveformDecodeStart *start);
+
 @interface AudioWaveformObserver : NSObject
 
 // The identifier names the result in the archive. An app versions an
@@ -60,12 +79,23 @@ typedef id<AudioWaveformSink> _Nonnull (^AudioWaveformSinkFactory)(double sample
 // app lists it only on the requests that want it.
 - (instancetype)initWithIdentifier:(NSString *)identifier
                        filesResult:(BOOL)filesResult
-                       sinkFactory:(AudioWaveformSinkFactory)sinkFactory NS_DESIGNATED_INITIALIZER;
+                       sinkFactory:(AudioWaveformSinkFactory)sinkFactory;
+
+// The same, for a sink that needs the decode's start.
+- (instancetype)initWithIdentifier:(NSString *)identifier
+                       filesResult:(BOOL)filesResult
+                  startSinkFactory:(AudioWaveformStartSinkFactory)sinkFactory NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 
 @property (nonatomic, readonly, copy) NSString *identifier;
 @property (nonatomic, readonly) BOOL filesResult;
 
+- (id<AudioWaveformSink>)sinkForSampleRate:(double)sampleRate
+                                    window:(NSRange)window
+                                     start:(AudioWaveformDecodeStart *)start;
+
+// A sink for samples that are the file's from its first frame, as a PCM
+// file's are, so the start is empty.
 - (id<AudioWaveformSink>)sinkForSampleRate:(double)sampleRate window:(NSRange)window;
 
 @end

@@ -139,11 +139,12 @@ CodableAudioWaveform *WaveformFiledEntry(AudioWaveformCache *cache, id<VibePlaya
         _sinks = [NSMutableArray array];
         _closed = [NSMutableArray array];
         __weak WaveformRecordingObserver *weakSelf = self;
-        _observer = [[AudioWaveformObserver alloc] initWithIdentifier:identifier
-                sinkFactory:^id<AudioWaveformSink>(double sampleRate, NSRange window) {
+        _observer = [[AudioWaveformObserver alloc] initWithIdentifier:identifier filesResult:YES
+                startSinkFactory:^id<AudioWaveformSink>(double sampleRate, NSRange window, AudioWaveformDecodeStart *start) {
             WaveformRecordingSink *sink = [WaveformRecordingSink new];
             sink.sampleRate = sampleRate;
             sink.window = window;
+            sink.start = start;
             WaveformRecordingObserver *strongSelf = weakSelf;
             @synchronized (strongSelf) {
                 sink.gate = strongSelf->_gate;

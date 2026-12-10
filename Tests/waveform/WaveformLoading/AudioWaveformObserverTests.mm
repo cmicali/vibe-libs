@@ -119,6 +119,36 @@
     XCTAssertEqual(_recorder.failures, 0u);
 }
 
+// The sink gets where the decode's frame 0 sits in its file: nothing for a
+// WAV, and the packet table's priming for AAC, the same the handle states.
+- (void)testASinkGetsTheDecodesStart {
+    NSURL *wav = [self writeWAVNamed:@"start.wav" seconds:1.0];
+    [_cache loadWaveformForTrack:[VibeTestTrack withURL:wav]];
+    XCTAssertTrue([self eventually:^BOOL { return self->_recorder.results.count == 1; }]);
+    AudioWaveformDecodeStart *start = _frames.sinks.firstObject.start;
+    XCTAssertNotNil(start);
+    XCTAssertEqual(start.leadingFrames, 0);
+    XCTAssertEqual(start.headerFrameLength, 0u);
+    XCTAssertNil(start.headerFrameEncoder);
+
+    NSURL *m4a = [_tempDirectory URLByAppendingPathComponent:@"start.m4a"];
+    NSError *error = nil;
+    @autoreleasepool {
+        AVAudioFile *file = [[AVAudioFile alloc] initForWriting:m4a
+                                                       settings:@{AVFormatIDKey: @(kAudioFormatMPEG4AAC), AVSampleRateKey: @44100,
+                                                                  AVNumberOfChannelsKey: @2}
+                                                   commonFormat:AVAudioPCMFormatInt16 interleaved:YES error:&error];
+        XCTAssertTrue([file writeFromBuffer:VibeToneBuffer(44100, 44100, 2, AVAudioPCMFormatInt16) error:&error], @"%@", error);
+    }
+    AudioFileHandle *handle = [[AudioFileHandle alloc] initForReading:m4a error:&error];
+    XCTAssertGreaterThan(handle.leadingFrames, 0, @"Apple's encoder primes: %@", error);
+    [_cache loadWaveformForTrack:[VibeTestTrack withURL:m4a]];
+    XCTAssertTrue([self eventually:^BOOL { return self->_recorder.results.count == 2; }]);
+    start = _frames.sinks.lastObject.start;
+    XCTAssertEqual(start.leadingFrames, handle.leadingFrames);
+    XCTAssertEqual(start.headerFrameLength, 0u);
+}
+
 #pragma mark - A cache hit
 
 // A hit decodes nothing: no sink is made and no decode is timed, and the

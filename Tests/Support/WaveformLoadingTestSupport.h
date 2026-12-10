@@ -51,6 +51,7 @@ FOUNDATION_EXPORT CodableAudioWaveform *_Nullable WaveformFiledEntry(AudioWavefo
 @interface WaveformRecordingSink : NSObject <AudioWaveformSink>
 @property (atomic) double sampleRate;
 @property (atomic) NSRange window;
+@property (atomic, nullable) AudioWaveformDecodeStart *start;
 @property (atomic) NSUInteger frames;
 @property (atomic) float peak;
 @property (atomic) NSUInteger finishes;
