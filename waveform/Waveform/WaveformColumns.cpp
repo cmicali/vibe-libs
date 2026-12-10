@@ -5,6 +5,7 @@
 
 #include "WaveformColumns.hpp"
 #include "WaveformMeasure.hpp"
+#include "WaveformSummary.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -44,6 +45,8 @@ int64_t ColumnBuilder::ColumnStart(int64_t column, int64_t sampleRate, uint32_t 
 ColumnBuilder::ColumnBuilder(const ColumnSpec &spec, double sampleRate) {
     sampleRate_ = std::max<int64_t>(1, std::llround(sampleRate));
     columnsPerSecond_ = (uint32_t)std::clamp<int64_t>(spec.columnsPerSecond, 1, sampleRate_);
+    signedLead_ = spec.lead == ColumnLead::SignedValue;
+    louderChannelWithin_ = spec.louderChannelWithin;
     const double nyquist = sampleRate_ / 2.0;
     auto edge = [&](std::vector<Coefficients> &stages, double hz, bool lowPass, int order) {
         // An edge at 0 is left out. A low-pass at or past Nyquist passes
@@ -183,6 +186,30 @@ void ColumnBuilder::append(const float *mono, size_t frames) {
     }
 }
 
+void ColumnBuilder::appendInterleaved(const float *samples, size_t frames, uint32_t channels) {
+    if (channels <= 1) {
+        append(samples, frames);
+        return;
+    }
+    mix_.resize(kSpanFrames);
+    const float within = louderChannelWithin_;
+    for (size_t at = 0; at < frames; at += kSpanFrames) {
+        const size_t span = std::min(kSpanFrames, frames - at);
+        const float *in = samples + at * channels;
+        float *out = mix_.data();
+        MixToMono(in, out, span, channels);
+        if (channels == 2 && within > 0) {
+            for (size_t i = 0; i < span; i++) {
+                const float left = in[2 * i], right = in[2 * i + 1];
+                const bool near = std::fabs(std::fabs(left) - std::fabs(right)) < within;
+                const float louder = std::fabs(right) >= std::fabs(left) ? right : left;
+                out[i] = near ? louder : out[i];
+            }
+        }
+        append(out, span);
+    }
+}
+
 namespace {
 
 using Lanes = float __attribute__((ext_vector_type(4)));
@@ -192,8 +219,9 @@ using Lanes = float __attribute__((ext_vector_type(4)));
 // lanes. The groups' recursions are independent, so one loop overlaps them.
 // `Depth` is the deepest group's stages. A shallower group skips the rest by a
 // branch that goes the same way every frame. Both are fixed at compile time,
-// so the states stay in registers.
-template <int Count, int Depth, typename Group>
+// so the states stay in registers. `Signed` keeps each frame's signed value
+// for the lead, rather than its magnitude.
+template <int Count, int Depth, bool Signed, typename Group>
 void FilterGroups(const float *mono, size_t frames, Group *const *groups, Lanes *magnitudes, size_t stride,
                   const uint32_t *columns) {
     Lanes z1[Count][Depth > 0 ? Depth : 1], z2[Count][Depth > 0 ? Depth : 1], peak[Count];
@@ -234,7 +262,7 @@ void FilterGroups(const float *mono, size_t frames, Group *const *groups, Lanes 
             for (int f = 0; f < Frames; f++) {
                 const Lanes magnitude = __builtin_elementwise_abs(y[f]);
                 peak[g] = __builtin_elementwise_max(peak[g], magnitude);
-                magnitudes[(i + f) * stride + columns[g]] = magnitude;
+                magnitudes[(i + f) * stride + columns[g]] = Signed ? y[f] : magnitude;
             }
         }
     };
@@ -254,19 +282,29 @@ void FilterGroups(const float *mono, size_t frames, Group *const *groups, Lanes 
     }
 }
 
-template <int Count, typename Group>
+template <int Count, bool Signed, typename Group>
 void FilterGroupsOfDepth(int depth, const float *mono, size_t frames, Group *const *groups, Lanes *magnitudes,
                          size_t stride, const uint32_t *columns) {
     switch (depth) {
-        case 0: FilterGroups<Count, 0>(mono, frames, groups, magnitudes, stride, columns); break;
-        case 1: FilterGroups<Count, 1>(mono, frames, groups, magnitudes, stride, columns); break;
-        case 2: FilterGroups<Count, 2>(mono, frames, groups, magnitudes, stride, columns); break;
-        case 3: FilterGroups<Count, 3>(mono, frames, groups, magnitudes, stride, columns); break;
-        case 4: FilterGroups<Count, 4>(mono, frames, groups, magnitudes, stride, columns); break;
-        case 5: FilterGroups<Count, 5>(mono, frames, groups, magnitudes, stride, columns); break;
-        case 6: FilterGroups<Count, 6>(mono, frames, groups, magnitudes, stride, columns); break;
-        case 7: FilterGroups<Count, 7>(mono, frames, groups, magnitudes, stride, columns); break;
-        default: FilterGroups<Count, 8>(mono, frames, groups, magnitudes, stride, columns); break;
+        case 0: FilterGroups<Count, 0, Signed>(mono, frames, groups, magnitudes, stride, columns); break;
+        case 1: FilterGroups<Count, 1, Signed>(mono, frames, groups, magnitudes, stride, columns); break;
+        case 2: FilterGroups<Count, 2, Signed>(mono, frames, groups, magnitudes, stride, columns); break;
+        case 3: FilterGroups<Count, 3, Signed>(mono, frames, groups, magnitudes, stride, columns); break;
+        case 4: FilterGroups<Count, 4, Signed>(mono, frames, groups, magnitudes, stride, columns); break;
+        case 5: FilterGroups<Count, 5, Signed>(mono, frames, groups, magnitudes, stride, columns); break;
+        case 6: FilterGroups<Count, 6, Signed>(mono, frames, groups, magnitudes, stride, columns); break;
+        case 7: FilterGroups<Count, 7, Signed>(mono, frames, groups, magnitudes, stride, columns); break;
+        default: FilterGroups<Count, 8, Signed>(mono, frames, groups, magnitudes, stride, columns); break;
+    }
+}
+
+template <int Count, typename Group>
+void FilterGroupsOf(bool signedValues, int depth, const float *mono, size_t frames, Group *const *groups,
+                    Lanes *magnitudes, size_t stride, const uint32_t *columns) {
+    if (signedValues) {
+        FilterGroupsOfDepth<Count, true>(depth, mono, frames, groups, magnitudes, stride, columns);
+    } else {
+        FilterGroupsOfDepth<Count, false>(depth, mono, frames, groups, magnitudes, stride, columns);
     }
 }
 
@@ -331,6 +369,54 @@ void CountLeadInGroup(const Lanes *rows, size_t stride, size_t frames, Counts *c
     }
 }
 
+// Counts the frames each lane of `Mask` leads its set by signed value, four
+// frames at a time, transposed as above. A set's lanes run in its bands'
+// order, so a later lane takes the lead only when it is larger, and a tie
+// stays with the first. Each frame credits exactly one lane.
+template <int Mask>
+void CountSignedLeadInGroup(const Lanes *rows, size_t stride, size_t frames, Counts *counts) {
+    constexpr int kLanes = 4;
+    auto credit = [&](const Lanes *columns, auto lead) {
+        constexpr int kFirst = __builtin_ctz(Mask);
+        Lanes best = columns[kFirst];
+        Counts leader = kFirst;
+        for (int lane = kFirst + 1; lane < kLanes; lane++) {
+            if (Mask & (1 << lane)) {
+                const Counts larger = columns[lane] > best;
+                best = larger ? columns[lane] : best;
+                leader = larger ? lane : leader;
+            }
+        }
+        for (int lane = kFirst; lane < kLanes; lane++) {
+            if (Mask & (1 << lane)) {
+                lead(lane, leader == lane);
+            }
+        }
+    };
+    size_t i = 0;
+    for (; i + kLanes <= frames; i += kLanes) {
+        const Lanes r0 = rows[i * stride], r1 = rows[(i + 1) * stride];
+        const Lanes r2 = rows[(i + 2) * stride], r3 = rows[(i + 3) * stride];
+        const Lanes t0 = __builtin_shufflevector(r0, r1, 0, 4, 1, 5);
+        const Lanes t1 = __builtin_shufflevector(r0, r1, 2, 6, 3, 7);
+        const Lanes t2 = __builtin_shufflevector(r2, r3, 0, 4, 1, 5);
+        const Lanes t3 = __builtin_shufflevector(r2, r3, 2, 6, 3, 7);
+        const Lanes columns[kLanes] = {
+            __builtin_shufflevector(t0, t2, 0, 1, 4, 5), __builtin_shufflevector(t0, t2, 2, 3, 6, 7),
+            __builtin_shufflevector(t1, t3, 0, 1, 4, 5), __builtin_shufflevector(t1, t3, 2, 3, 6, 7)};
+        credit(columns, [&](int lane, Counts led) { counts[lane] -= led; });
+    }
+    for (; i < frames; i++) {
+        const Lanes row = rows[i * stride];
+        Lanes columns[kLanes];
+        for (int lane = 0; lane < kLanes; lane++) {
+            columns[lane] = row[lane];
+        }
+        // Every element of a splatted row agrees, so count one.
+        credit(columns, [&](int lane, Counts led) { counts[lane][0] -= led[0]; });
+    }
+}
+
 }  // namespace
 
 void ColumnBuilder::measure(const float *mono, size_t frames) {
@@ -352,22 +438,39 @@ void ColumnBuilder::measure(const float *mono, size_t frames) {
         }
         const uint32_t *columns = order_.data() + at;
         switch (count) {
-            case 1: FilterGroupsOfDepth<1>(depth, mono, frames, batch, magnitudes_.data(), stride, columns); break;
-            case 2: FilterGroupsOfDepth<2>(depth, mono, frames, batch, magnitudes_.data(), stride, columns); break;
-            case 3: FilterGroupsOfDepth<3>(depth, mono, frames, batch, magnitudes_.data(), stride, columns); break;
-            default: FilterGroupsOfDepth<4>(depth, mono, frames, batch, magnitudes_.data(), stride, columns); break;
+            case 1: FilterGroupsOf<1>(signedLead_, depth, mono, frames, batch, magnitudes_.data(), stride, columns); break;
+            case 2: FilterGroupsOf<2>(signedLead_, depth, mono, frames, batch, magnitudes_.data(), stride, columns); break;
+            case 3: FilterGroupsOf<3>(signedLead_, depth, mono, frames, batch, magnitudes_.data(), stride, columns); break;
+            default: FilterGroupsOf<4>(signedLead_, depth, mono, frames, batch, magnitudes_.data(), stride, columns); break;
         }
         at += count;
     }
     countLead(frames);
 }
 
-// A band leads a frame when it is larger than every other band of its set.
-// Counts are whole numbers, so how frames are grouped changes nothing.
+// A band leads a frame when it is larger than every other band of its set,
+// or, with a signed lead, when no earlier band is as large. Counts are whole
+// numbers, so how frames are grouped changes nothing.
 void ColumnBuilder::countLead(size_t frames) {
     const size_t stride = groups_.size();
     for (LeadSet &set : leadSets_) {
         const size_t n = set.bands.size();
+        if (!set.oneGroup && signedLead_) {
+            for (size_t i = 0; i < frames; i++) {
+                size_t leader = 0;
+                float best = 0;
+                for (size_t k = 0; k < n; k++) {
+                    const BandSlot &slot = bands_[set.bands[k]];
+                    const float value = magnitudes_[i * stride + slot.group][slot.lane];
+                    if (k == 0 || value > best) {
+                        best = value;
+                        leader = k;
+                    }
+                }
+                bands_[set.bands[leader]].led += 1;
+            }
+            continue;
+        }
         if (!set.oneGroup) {
             for (size_t i = 0; i < frames; i++) {
                 // No band leads until one is larger than -1, so a frame of
@@ -394,11 +497,17 @@ void ColumnBuilder::countLead(size_t frames) {
         const Lanes *rows = magnitudes_.data() + set.group;
         switch (set.mask) {
 #define VIBE_COLUMNS_LEAD(mask) \
-            case mask: CountLeadInGroup<mask>(rows, stride, frames, set.counts); break;
+            case mask: \
+                signedLead_ ? CountSignedLeadInGroup<mask>(rows, stride, frames, set.counts) \
+                            : CountLeadInGroup<mask>(rows, stride, frames, set.counts); \
+                break;
             VIBE_COLUMNS_LEAD(3) VIBE_COLUMNS_LEAD(5) VIBE_COLUMNS_LEAD(6) VIBE_COLUMNS_LEAD(7)
             VIBE_COLUMNS_LEAD(9) VIBE_COLUMNS_LEAD(10) VIBE_COLUMNS_LEAD(11) VIBE_COLUMNS_LEAD(12)
             VIBE_COLUMNS_LEAD(13) VIBE_COLUMNS_LEAD(14)
-            default: CountLeadInGroup<15>(rows, stride, frames, set.counts); break;
+            default:
+                signedLead_ ? CountSignedLeadInGroup<15>(rows, stride, frames, set.counts)
+                            : CountLeadInGroup<15>(rows, stride, frames, set.counts);
+                break;
 #undef VIBE_COLUMNS_LEAD
         }
     }

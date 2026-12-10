@@ -5,11 +5,13 @@
 //  The column builder over made-up sounds with known answers: a tone in its
 //  band, a click in one column, silence, a corrupt sample, block sizes,
 //  sample rates, the count, a long stream, band sets run together and alone,
-//  and the Objective-C face.
+//  the lead by signed value, channels and how they mix, and the Objective-C
+//  face.
 //
 
 #import <XCTest/XCTest.h>
 
+#import "AudioWaveform.h"
 #import "VibeWaveformColumns.h"
 #include "WaveformColumns.hpp"
 
@@ -21,6 +23,7 @@
 
 using wavecore::ColumnBand;
 using wavecore::ColumnBuilder;
+using wavecore::ColumnLead;
 using wavecore::ColumnPlanes;
 using wavecore::ColumnSpec;
 
@@ -85,6 +88,26 @@ ColumnPlanes Build(const ColumnSpec &spec, double sampleRate, const std::vector<
         block = std::min(block, samples.size() - at);
         builder.append(samples.data() + at, block);
         at += block;
+    }
+    return builder.finish();
+}
+
+std::vector<float> Interleave(const std::vector<std::vector<float>> &channels) {
+    std::vector<float> samples(channels[0].size() * channels.size());
+    for (size_t i = 0; i < channels[0].size(); i++) {
+        for (size_t c = 0; c < channels.size(); c++) {
+            samples[i * channels.size() + c] = channels[c][i];
+        }
+    }
+    return samples;
+}
+
+ColumnPlanes BuildInterleaved(const ColumnSpec &spec, double sampleRate, const std::vector<float> &samples,
+                              uint32_t channels, size_t block) {
+    ColumnBuilder builder(spec, sampleRate);
+    const size_t frames = samples.size() / channels;
+    for (size_t at = 0; at < frames; at += block) {
+        builder.appendInterleaved(samples.data() + at * channels, std::min(block, frames - at), channels);
     }
     return builder.finish();
 }
@@ -169,7 +192,7 @@ ReferenceColumns Reference(const ColumnSpec &spec, double sampleRate, const std:
     ReferenceColumns out;
     out.peak.resize(n);
     out.lead.resize(n);
-    std::vector<double> peak(n), magnitude(n);
+    std::vector<double> peak(n), magnitude(n), value(n);
     std::vector<uint32_t> led(n);
     int64_t column = 0, start = 0, next = ColumnBuilder::ColumnStart(1, (int64_t)sampleRate, spec.columnsPerSecond);
     auto close = [&](int64_t frame) {
@@ -193,13 +216,20 @@ ReferenceColumns Reference(const ColumnSpec &spec, double sampleRate, const std:
                 s.z1 = s.b1 * x - s.a1 * y + s.z2;
                 s.z2 = s.b2 * x - s.a2 * y;
             }
+            value[b] = y;
             magnitude[b] = std::fabs(y);
             peak[b] = std::max(peak[b], magnitude[b]);
         }
         for (size_t b = 0; b < n; b++) {
             bool larger = true;
             for (size_t o = 0; o < n; o++) {
-                larger = larger && (o == b || setOf[o] != setOf[b] || magnitude[b] > magnitude[o]);
+                if (o == b || setOf[o] != setOf[b]) {
+                    continue;
+                }
+                // By signed value, an earlier band keeps a tie.
+                larger = larger && (spec.lead == ColumnLead::SignedValue
+                                        ? (o < b ? value[b] > value[o] : value[b] >= value[o])
+                                        : magnitude[b] > magnitude[o]);
             }
             led[b] += larger;
         }
@@ -571,6 +601,144 @@ ReferenceColumns Reference(const ColumnSpec &spec, double sampleRate, const std:
     }
 }
 
+#pragma mark - The lead by signed value
+
+// By signed value, the lead matches the double filters within a frame a
+// column, for a set inside one vector and a set across two. The peaks are
+// the same bits as a lead by magnitude gives, since only the lead changes.
+- (void)testASignedLeadStaysCloseToDoubleFilters {
+    std::vector<float> samples = Mix(44100);
+    ColumnSpec spec;
+    spec.columnsPerSecond = 1000;
+    spec.bandSets = {MeetingBands(), {{0, 150, 1}, {150, 600, 1}, {600, 2400, 2}, {2400, 8000, 1}, {8000, 0, 3}},
+                     {{0, 400, 1}}};
+    ColumnPlanes magnitude = Build(spec, 44100, samples, {1024});
+    spec.lead = ColumnLead::SignedValue;
+    ColumnPlanes planes = Build(spec, 44100, samples, {1024});
+    ReferenceColumns reference = Reference(spec, 44100, samples);
+    double leadError = 0;
+    bool changed = false;
+    for (size_t b = 0; b < planes.bands.size(); b++) {
+        XCTAssertTrue(SameBits(planes.bands[b].peak, magnitude.bands[b].peak), @"band %zu", b);
+        changed = changed || !SameBits(planes.bands[b].lead, magnitude.bands[b].lead);
+        for (size_t c = 0; c < planes.count(); c++) {
+            leadError = std::max(leadError, std::round((double)std::fabs(planes.bands[b].lead[c] - reference.lead[b][c])
+                                                       * planes.frames[c]));
+        }
+    }
+    XCTAssertTrue(changed, @"the signed lead differs from the lead by magnitude");
+    XCTAssertLessThanOrEqual(leadError, 1);
+}
+
+// By signed value, every frame leads for exactly one band of a set, so a
+// set's leads sum to 1. Silence, and a column of NaN, lead for the first band.
+- (void)testASignedLeadCreditsEveryFrameOnce {
+    ColumnSpec spec;
+    spec.columnsPerSecond = 1000;
+    spec.lead = ColumnLead::SignedValue;
+    spec.bandSets = {MeetingBands(), {{0, 150, 1}, {150, 600, 1}, {600, 2400, 2}, {2400, 8000, 1}, {8000, 0, 3}}};
+    std::vector<float> samples = Noise(44100, 8);
+    std::fill(samples.begin() + 22050, samples.end(), 0.0f);
+    samples[441] = NAN;  // the first frame of column 10, so all of it is NaN
+    ColumnPlanes planes = Build(spec, 44100, samples, {7, 4096});
+    XCTAssertTrue(SamePlanes(planes, Build(spec, 44100, samples)), @"block sizes change nothing");
+    for (size_t c = 0; c < planes.count(); c++) {
+        const float three = planes.bands[0].lead[c] + planes.bands[1].lead[c] + planes.bands[2].lead[c];
+        float five = 0;
+        for (size_t b = 3; b < 8; b++) {
+            five += planes.bands[b].lead[c];
+        }
+        XCTAssertEqualWithAccuracy(three, 1.0f, 1e-5, @"column %zu", c);
+        XCTAssertEqualWithAccuracy(five, 1.0f, 1e-5, @"column %zu", c);
+    }
+    XCTAssertEqual(planes.bands[0].lead[10], 1.0f, @"a column of NaN leads for the first band");
+    XCTAssertEqual(planes.bands[3].lead[10], 1.0f, @"a column of NaN leads for the first band");
+    // Silence ties every band at exactly 0, in every column.
+    ColumnPlanes silent = Build(spec, 44100, std::vector<float>(4410, 0.0f));
+    XCTAssertEqual(silent.count(), 100u);
+    for (size_t c = 0; c < silent.count(); c++) {
+        XCTAssertEqual(silent.bands[0].lead[c], 1.0f, @"silent column %zu leads for the first band", c);
+        XCTAssertEqual(silent.bands[3].lead[c], 1.0f, @"silent column %zu leads for the first band", c);
+    }
+}
+
+// A band at its most negative never leads by signed value, while by
+// magnitude it does. A tone through one band alone, the others silent, leads
+// for that band only on its upper half-cycles.
+- (void)testASignedLeadPassesOverTheNegativeHalf {
+    ColumnSpec spec;
+    spec.columnsPerSecond = 10;
+    spec.bandSets = {{{0, 200, 2}, {2000, 0, 2}}};
+    std::vector<float> samples = Tone(60, 0.5, 44100, 44100);
+    ColumnPlanes magnitude = Build(spec, 44100, samples);
+    spec.lead = ColumnLead::SignedValue;
+    ColumnPlanes planes = Build(spec, 44100, samples);
+    // Past the filters' settling, by magnitude the low band leads nearly
+    // every frame. By signed value it leads only where it is above the
+    // silent high band's near-zero output: about half.
+    XCTAssertGreaterThan(magnitude.bands[0].lead[5], 0.95f);
+    XCTAssertEqualWithAccuracy(planes.bands[0].lead[5], 0.5f, 0.05f);
+    XCTAssertEqualWithAccuracy(planes.bands[1].lead[5], 0.5f, 0.05f);
+}
+
+#pragma mark - Channels
+
+// By default the channels mix to their mean, the same floats as the decode's
+// mono mix, so the columns are the same bits as from the mono. One channel
+// is the mono itself, and any block sizes give the same columns.
+- (void)testChannelsMixToTheMeanByDefault {
+    ColumnSpec spec;
+    spec.columnsPerSecond = 1000;
+    spec.lowPassHz = 150;
+    spec.bandSets = {ThreeBands(), MeetingBands()};
+    std::vector<float> left = Mix(44100, 1), right = Noise(44100, 12), third = Tone(300, 0.4, 44100, 44100);
+    for (const std::vector<std::vector<float>> &channels :
+         std::vector<std::vector<std::vector<float>>>{{left}, {left, right}, {left, right, third}}) {
+        const uint32_t count = (uint32_t)channels.size();
+        std::vector<float> samples = Interleave(channels), scratch(left.size());
+        const float *mono = AudioWaveformMonoMix(samples.data(), scratch.data(), left.size(), count);
+        ColumnPlanes fromMono = Build(spec, 44100, std::vector<float>(mono, mono + left.size()));
+        for (size_t block : {(size_t)1, (size_t)300, (size_t)65536}) {
+            XCTAssertTrue(SamePlanes(BuildInterleaved(spec, 44100, samples, count, block), fromMono),
+                          @"%u channels in blocks of %zu", count, block);
+        }
+    }
+}
+
+// With louderChannelWithin, channels whose magnitudes nearly match mix to
+// the louder one, the second on a tie. So a channel and its inverse, which
+// the mean cancels, keep their level: the second channel's. Channels far
+// apart still take their mean.
+- (void)testChannelsThatNearlyCancelKeepTheLouder {
+    ColumnSpec spec;
+    spec.columnsPerSecond = 1000;
+    spec.bandSets = {ThreeBands()};
+    spec.louderChannelWithin = 0.001f;
+    std::vector<float> left = Mix(44100, 1), inverse(left.size()), quiet(left.size());
+    for (size_t i = 0; i < left.size(); i++) {
+        inverse[i] = -left[i];
+        quiet[i] = left[i] * 0.25f;
+    }
+    ColumnPlanes cancelled = BuildInterleaved(spec, 44100, Interleave({left, inverse}), 2, 4096);
+    XCTAssertTrue(SamePlanes(cancelled, Build(spec, 44100, inverse)), @"the second channel on a tie");
+    spec.louderChannelWithin = 0;
+    XCTAssertLessThan(MaxFrom(BuildInterleaved(spec, 44100, Interleave({left, inverse}), 2, 4096).mixHigh, 0), 1e-6f,
+                      @"the mean cancels them");
+
+    // Mostly far apart, so mostly the mean. A frame where both are near zero
+    // takes the louder, as the rule says.
+    spec.louderChannelWithin = 0.001f;
+    std::vector<float> expected(left.size());
+    for (size_t i = 0; i < left.size(); i++) {
+        expected[i] = (left[i] + quiet[i]) * 0.5f;
+        if (std::fabs(std::fabs(left[i]) - std::fabs(quiet[i])) < 0.001f) {
+            expected[i] = std::fabs(quiet[i]) >= std::fabs(left[i]) ? quiet[i] : left[i];
+        }
+    }
+    XCTAssertTrue(SamePlanes(BuildInterleaved(spec, 44100, Interleave({left, quiet}), 2, 777),
+                             Build(spec, 44100, expected)));
+}
+
 #pragma mark - The Objective-C face
 
 // The face gives the engine's columns, names each band by its set, and
@@ -617,6 +785,33 @@ ReferenceColumns Reference(const ColumnSpec &spec, double sampleRate, const std:
     XCTAssertEqual(each.count, 640u);
     XCTAssertTrue(each.lowPass == NULL);
     XCTAssertEqual(each.bandSetCount, 0u);
+}
+
+// The face passes the lead and the mix to the engine, and its channels.
+- (void)testTheFaceTakesTheLeadAndTheMix {
+    std::vector<float> left = Noise(44100, 13), right = Noise(44100, 14);
+    std::vector<float> samples = Interleave({left, right});
+    VibeWaveformColumnBuilder *builder = [[VibeWaveformColumnBuilder alloc]
+         initWithSampleRate:44100 columnsPerSecond:1000 lowPassHz:0
+                   bandSets:@[@[[VibeWaveformColumnBand bandFrom:0 to:200 order:2],
+                                [VibeWaveformColumnBand bandFrom:200 to:2000 order:2],
+                                [VibeWaveformColumnBand bandFrom:2000 to:0 order:2]]]
+                       lead:VibeWaveformColumnLeadSignedValue
+        louderChannelWithin:0.001f];
+    [builder appendInterleavedSamples:samples.data() frameCount:left.size() channelCount:2];
+    VibeWaveformColumns *columns = [builder finish];
+
+    ColumnSpec spec;
+    spec.columnsPerSecond = 1000;
+    spec.bandSets = {MeetingBands()};
+    spec.lead = ColumnLead::SignedValue;
+    spec.louderChannelWithin = 0.001f;
+    ColumnPlanes engine = BuildInterleaved(spec, 44100, samples, 2, 65536);
+    XCTAssertEqual(columns.count, engine.count());
+    for (NSUInteger b = 0; b < 3; b++) {
+        XCTAssertEqual(std::memcmp([columns leadOfBand:b inSet:0], engine.bands[b].lead.data(), columns.count * sizeof(float)), 0);
+        XCTAssertEqual(std::memcmp([columns peakOfBand:b inSet:0], engine.bands[b].peak.data(), columns.count * sizeof(float)), 0);
+    }
 }
 
 @end

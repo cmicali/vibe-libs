@@ -18,6 +18,25 @@
 
 namespace wavecore {
 
+const float *MixToMono(const float *samples, float *scratch, size_t frames, uint32_t channels) {
+    if (channels <= 1) {
+        return samples;
+    }
+    // vDSP_vasm rounds the sum before scaling it.
+    const float scale = 1.0f / (float)channels;
+    const vDSP_Stride stride = (vDSP_Stride)channels;
+    if (channels == 2) {
+        vDSP_vasm(samples, 2, samples + 1, 2, &scale, scratch, 1, frames);
+        return scratch;
+    }
+    vDSP_vadd(samples, stride, samples + 1, stride, scratch, 1, frames);
+    for (uint32_t c = 2; c + 1 < channels; c++) {
+        vDSP_vadd(scratch, 1, samples + c, stride, scratch, 1, frames);
+    }
+    vDSP_vasm(scratch, 1, samples + channels - 1, stride, &scale, scratch, 1, frames);
+    return scratch;
+}
+
 // Each pyramid level's bins hold this many of the level below.
 static constexpr size_t kFanout = 4;
 
