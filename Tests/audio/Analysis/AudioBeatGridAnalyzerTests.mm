@@ -15,6 +15,11 @@ static const double kTestRate = 44100.0;
 // click, a short 5 kHz burst. Between the beats, a hat, a 7 kHz burst. Each
 // at its own level, 0 for none. The kick plays every `kickEvery` beats from
 // beat `kickFrom`. Nothing sounds before `silentUntil`.
+//
+// Bars of `beatsPerBar` beats start on beat `barFrom`, and on every
+// `beatsPerBar`th beat either side of it. The first beat of each bar adds
+// `accent` to its kick. The second and fourth add a snare, a burst of noise
+// with a 200 Hz body, at `snare`.
 struct VibeTestDrums {
     double bpm = 128;
     double first = 0.237;
@@ -26,15 +31,21 @@ struct VibeTestDrums {
     long kickEvery = 1;
     long kickFrom = 0;
     double silentUntil = 0;
+    long beatsPerBar = 4;
+    long barFrom = 0;
+    double accent = 0;
+    double snare = 0;
 
     double period() const { return 60.0 / bpm; }
+    double timeOfBeat(long n) const { return first + (double)n * period(); }
+    long placeOfBeat(long n) const { return ((n - barFrom) % beatsPerBar + beatsPerBar) % beatsPerBar; }
 
     std::vector<float> render() const {
         const size_t total = (size_t)(rate * seconds);
         std::vector<float> out(total, 0.0f);
         const double p = period();
         for (long n = 0;; n++) {
-            const double beat = first + (double)n * p;
+            const double beat = timeOfBeat(n);
             if (beat >= seconds) {
                 break;
             }
@@ -42,11 +53,28 @@ struct VibeTestDrums {
                 continue;
             }
             const bool kicks = n >= kickFrom && (n - kickFrom) % kickEvery == 0;
-            add(out, beat, kicks ? kick : 0, 60.0, 0.08);
+            const long place = placeOfBeat(n);
+            add(out, beat, (kicks ? kick : 0) + (place == 0 ? accent : 0), 60.0, 0.08);
+            if (place == 1 || place == 3) {
+                addNoise(out, beat, snare, 0.04);
+                add(out, beat, snare, 200.0, 0.03);
+            }
             add(out, beat, click, 5000.0, 0.004);
             add(out, beat + p / 2, hat, 7000.0, 0.004);
         }
         return out;
+    }
+
+    // Noise from a fixed generator, so every render is the same.
+    void addNoise(std::vector<float> &out, double at, double level, double decay) const {
+        const size_t start = (size_t)std::ceil(at * rate);
+        const size_t end = std::min(out.size(), start + (size_t)(decay * 8 * rate));
+        uint32_t state = 12345u + (uint32_t)start;
+        for (size_t i = start; i < end; i++) {
+            state = state * 1664525u + 1013904223u;
+            const double t = (double)i / rate - at;
+            out[i] += (float)(level * std::exp(-t / decay) * ((double)(state >> 8) / 8388608.0 - 1.0));
+        }
     }
 
     void add(std::vector<float> &out, double at, double level, double hz, double decay) const {
@@ -103,7 +131,7 @@ static double VibeTestMiss(double time, double first, double period) {
     XCTAssertEqualWithAccuracy(grid.finalTempo, drums.bpm, 0.002);
     XCTAssertEqualWithAccuracy([grid timeOfBeat:0], drums.first, 0.002);
     const NSInteger last = (NSInteger)((drums.seconds - drums.first) / drums.period()) - 1;
-    XCTAssertEqualWithAccuracy([grid timeOfBeat:last], drums.first + (double)last * drums.period(), 0.002);
+    XCTAssertEqualWithAccuracy([grid timeOfBeat:last], drums.timeOfBeat(last), 0.002);
     XCTAssertGreaterThan(grid.confidence, 0.8);
 }
 
@@ -170,7 +198,9 @@ static double VibeTestMiss(double time, double first, double period) {
     XCTAssertLessThan(VibeTestMiss([kicks timeOfBeat:0], drums.first + drums.period(), 2 * drums.period()), 0.002);
 }
 
-// The bar's first beat is where the music comes in, and it is marked a guess.
+// Where every beat sounds the same, the bar's first beat is where the music
+// comes in, after silence. The step out of silence is the change a new part
+// makes, so the bar is sure.
 - (void)testTheBarStartsWhereTheMusicComesIn {
     VibeTestDrums drums;
     drums.first = 0.09375;
@@ -182,6 +212,62 @@ static double VibeTestMiss(double time, double first, double period) {
     XCTAssertEqual([grid barBeatOfBeat:entry], 0);
     XCTAssertEqual([grid barBeatOfBeat:entry + 4], 0);
     XCTAssertEqual([grid barBeatOfBeat:entry + 1], 1);
+    XCTAssertGreaterThanOrEqual(grid.barConfidence, 0.5);
+}
+
+static VibeTestDrums VibeTestBackbeat(long barFrom) {
+    VibeTestDrums drums;
+    drums.kick = 0.4;
+    drums.accent = 0.6;
+    drums.snare = 0.3;
+    drums.click = 0.3;
+    drums.hat = 0.1;
+    drums.barFrom = barFrom;
+    return drums;
+}
+
+// A four-on-the-floor bar with a snare on its second and fourth beats, and its
+// first kick louder. The bar starts on the loud kick wherever the track
+// starts in the bar: on its first beat, or one, two, or three beats in.
+- (void)testTheBarStartsOnItsFirstKickWhereverTheTrackStarts {
+    for (long shift = 0; shift < 4; shift++) {
+        const VibeTestDrums drums = VibeTestBackbeat((4 - shift) % 4);
+        AudioBeatGrid *grid = VibeTestGrids(drums.render(), {65536}).firstObject;
+        XCTAssertNotNil(grid);
+        for (long n : {drums.barFrom, drums.barFrom + 4, drums.barFrom + 40}) {
+            const NSInteger beat = (NSInteger)std::lround([grid beatAtTime:drums.timeOfBeat(n)]);
+            XCTAssertEqual([grid barBeatOfBeat:beat], 0, @"%ld beats in, beat %ld", shift, n);
+        }
+        XCTAssertGreaterThanOrEqual(grid.barConfidence, 0.5, @"%ld beats in", shift);
+    }
+}
+
+// A pickup: one snare hit, the bar's last beat, before the first bar. The
+// music comes in on the pickup, but the bar starts on the kick after it.
+- (void)testAPickupBeforeTheFirstBarLeavesTheBarOnItsKick {
+    VibeTestDrums drums = VibeTestBackbeat(4);
+    drums.hat = 0;
+    drums.silentUntil = drums.timeOfBeat(3) - 0.01;
+    drums.kickFrom = 4;
+    AudioBeatGrid *grid = VibeTestGrids(drums.render(), {65536}).firstObject;
+    XCTAssertNotNil(grid);
+    const NSInteger pickup = (NSInteger)std::lround([grid beatAtTime:drums.timeOfBeat(3)]);
+    XCTAssertEqual([grid barBeatOfBeat:pickup], 3);
+    XCTAssertEqual([grid barBeatOfBeat:pickup + 1], 0);
+}
+
+// A waltz: three beats a bar, its first kick louder. A grid of four beats a
+// bar can't hold it, so the bar is marked a guess.
+- (void)testAWaltzMarksTheBarAGuess {
+    VibeTestDrums drums;
+    drums.bpm = 100;
+    drums.kick = 0.3;
+    drums.accent = 0.6;
+    drums.click = 0.3;
+    drums.beatsPerBar = 3;
+    AudioBeatGrid *grid = VibeTestGrids(drums.render(), {65536}).firstObject;
+    XCTAssertNotNil(grid);
+    XCTAssertEqualWithAccuracy(grid.finalTempo, drums.bpm, 0.01);
     XCTAssertLessThan(grid.barConfidence, 0.5);
 }
 
@@ -197,6 +283,29 @@ static double VibeTestMiss(double time, double first, double period) {
         const NSInteger entry = (NSInteger)std::lround([grid beatAtTime:1.5]);
         XCTAssertEqualWithAccuracy([grid timeOfBeat:entry], 1.5, 0.002, @"%@", grid);
         XCTAssertEqual([grid barBeatOfBeat:entry], 0, @"%@", grid);
+    }
+}
+
+// Wherever the music comes in, the half grid's bars, each two of the tempo
+// grid's, start on a tempo grid's bar, or, when its beats skip that one, on
+// the beat before it. So the tempo grid's bar is the half grid's first or
+// third beat.
+- (void)testTheHalfGridsBarIsAtOrJustBeforeTheTempoGrids {
+    for (long shift = 0; shift < 4; shift++) {
+        VibeTestDrums drums;
+        drums.first = 0.09375;
+        drums.silentUntil = drums.timeOfBeat(3 + shift) - 0.01;
+        NSArray<AudioBeatGrid *> *grids = VibeTestGrids(drums.render(), {65536});
+        XCTAssertEqual(grids.count, 3u);
+        AudioBeatGrid *grid = grids[0], *half = grids[1];
+        const NSInteger entry = (NSInteger)std::lround([grid beatAtTime:drums.timeOfBeat(3 + shift)]);
+        XCTAssertEqual([grid barBeatOfBeat:entry], 0, @"%ld beats in", shift);
+        const double barTime = [grid timeOfBeat:entry];
+        double halfBeat = [half beatAtTime:barTime];
+        if (std::fabs(halfBeat - std::round(halfBeat)) > 0.25) {
+            halfBeat = [half beatAtTime:barTime - drums.period()];
+        }
+        XCTAssertEqual([half barBeatOfBeat:(NSInteger)std::lround(halfBeat)] % 2, 0, @"%ld beats in", shift);
     }
 }
 

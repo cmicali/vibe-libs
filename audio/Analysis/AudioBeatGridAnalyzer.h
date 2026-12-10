@@ -13,8 +13,10 @@
 //  attacks at the tempo's beats, across the whole track, and drops the beats
 //  that miss. Then it checks the low band, where a kick is, against the same
 //  grid moved half a beat, and moves the grid when the other side wins
-//  clearly. The bar's first beat is a guess for now: the first beat where the
-//  music comes in.
+//  clearly. Last it finds the bar's first beat, from where the music comes in,
+//  the kick's and the snare's pattern across the bar, and where both bands
+//  change, and says how sure it is in barConfidence. A bar below 0.5 is a
+//  guess. Each grid has four beats a bar.
 //
 
 #import <Foundation/Foundation.h>
