@@ -241,10 +241,14 @@ static inline uint64_t VibeLoadClockNow(void) {
             // no result, and a later request that lists it misses on the
             // entry and decodes again.
             [sinks removeAllObjects];
+            AudioWaveformDecodeStart *start = [[AudioWaveformDecodeStart alloc] initWithLeadingFrames:file.leadingFrames
+                                                                                    headerFrameLength:file.headerFrameLength
+                                                                                   headerFrameEncoder:file.headerFrameEncoder];
             for (AudioWaveformObserver *observer in observers) {
                 [sinks addObject:[observer sinkForSampleRate:file.processingFormat.sampleRate
                                                       window:NSMakeRange((NSUInteger)pass.windowStart,
-                                                                         (NSUInteger)pass.totalFrames)]];
+                                                                         (NSUInteger)pass.totalFrames)
+                                                       start:start]];
             }
         }
 

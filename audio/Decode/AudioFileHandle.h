@@ -159,6 +159,21 @@ FOUNDATION_EXPORT BOOL (^const VibeNeverWaitsForAStream)(void);
 @property (nonatomic, readonly) AVAudioFormat *processingFormat;
 // Logical decoded frames, encoder priming and padding excluded.
 @property (nonatomic, readonly) AVAudioFramePosition length;
+// The frames the decode drops before logical frame 0: the encoder's priming,
+// as the file states it, and an MPEG decoder's delay of 529 frames for Layer
+// III and 241 for Layers I and II. A decoder that keeps every frame it makes
+// puts frame 0 this many frames in. For CoreAudio's decode it is the packet
+// table's priming. 0 for a coding with none, such as PCM or FLAC, and for a
+// file that states none.
+@property (nonatomic, readonly) AVAudioFramePosition leadingFrames;
+// An MPEG file's header frame: a Xing, Info, or VBRI frame before the audio,
+// which holds none. Its length in frames, or 0 when the stream has none. A
+// decoder that took it for audio would put that much silence first.
+@property (nonatomic, readonly) AVAudioFrameCount headerFrameLength;
+// The encoder that the LAME tag in a Xing or Info frame names, such as
+// "LAME3.99r" or "Lavc59.18", when the tag's CRC holds. Nil without a tag,
+// and for a tag whose CRC fails. The decode uses the tag's priming either way.
+@property (nonatomic, readonly, nullable) NSString *headerFrameEncoder;
 // Any thread: YES while length is a guess, a streaming MP3's with no VBR
 // header, constant rate or not, until the decode settles it: at the first
 // read once the download is complete, or where the reads reach the stream's
