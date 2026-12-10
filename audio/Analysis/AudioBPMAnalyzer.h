@@ -47,6 +47,16 @@ NS_ASSUME_NONNULL_BEGIN
 // without the audio. Empty before finish.
 @property (nonatomic, readonly, copy) NSArray<NSArray<NSNumber *> *> *weighedCandidates;
 
+// Where the winning tempo's beats fall: the first of them, in seconds from the
+// first sample fed in, carried back from the grid the phase comb found to the
+// start of the track. It is within one beat of 0. On the middle 40 s, where
+// the phase comb looked, its beats are good to about two envelope hops,
+// 23 ms at 44.1 kHz. Away from there they drift by the tempo's error, which
+// can be most of a beat at the start of a long track. So a beat grid starts
+// from it on the middle and fits the rest. Negative before finish, and where
+// finish answers 0.
+@property (nonatomic, readonly) double firstBeatTime;
+
 // An analyzed tempo moved an octave when a genre tag says it slipped: hip-hop
 // and R&B above 150 BPM are halved, drum and bass below 120 and house, techno
 // and trance below 95 are doubled. Any other genre, a nil one, or a tempo of 0
