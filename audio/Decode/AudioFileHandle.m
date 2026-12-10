@@ -134,6 +134,18 @@ uint32_t VibeID3v2TagBytes(const uint8_t header[10]) {
     return __atomic_load_n(&_length, __ATOMIC_RELAXED);
 }
 
+- (AVAudioFramePosition)leadingFrames {
+    return _leadingFrames;
+}
+
+- (AVAudioFrameCount)headerFrameLength {
+    return _headerFrameLength;
+}
+
+- (NSString *)headerFrameEncoder {
+    return _headerFrameEncoder;
+}
+
 // Acquire, pairing with the settle's release: a reader that sees NO then
 // reads the settled length.
 - (BOOL)lengthIsEstimated {
@@ -925,6 +937,13 @@ static BOOL VibeWAVContainsLegacyWavPack(AudioFileHandle *handle) {
     }
     // A damaged header can state a negative length.
     _length = MAX(0, length);
+    // ExtAudioFile drops the priming the packet table states, as an M4A's edit
+    // list or iTunes' comment gives it.
+    AudioFilePacketTableInfo table = {0};
+    size = sizeof(table);
+    if (AudioFileGetProperty(_parser, kAudioFilePropertyPacketTableInfo, &size, &table) == noErr) {
+        _leadingFrames = MAX(0, (SInt64)table.mPrimingFrames);
+    }
     return [self openedWithError:error];
 }
 

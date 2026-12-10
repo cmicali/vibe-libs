@@ -96,6 +96,11 @@ enum { kVibeReadBlock = 64 * 1024, kVibeStreamReadSmall = 4096, kVibeStreamReadF
     UInt32 _mpegFramesPerPacket;
     UInt32 _mpegDelay;       // the synthesis filterbank's, in frames
     SInt64 _mpegSkip;
+    // What the open read about where the file's time starts (leadingFrames,
+    // headerFrameLength, headerFrameEncoder).
+    SInt64 _leadingFrames;
+    UInt32 _headerFrameLength;
+    NSString *_headerFrameEncoder;
     SInt64 _mpegPacketCount;
     SInt64 _mpegEstimate;    // an uncounted stream's packets at open, for the settle's log
     _Atomic bool _lengthEstimated;

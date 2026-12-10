@@ -272,6 +272,87 @@ static NSData *VibeMP3WithZeros(NSData *bytes, NSUInteger first, NSUInteger fram
     return handle.framePosition - start;
 }
 
+// VibeMP3WithInfoFrame's Info frame with a LAME tag after its two fields, naming `encoder` and a
+// priming of `delay`, and with its CRC over the frame's first 86 bytes, broken when asked.
+static NSData *VibeMP3WithLAMETag(const char *encoder, uint16_t delay, BOOL goodCRC) {
+    NSMutableData *bytes = [VibeMP3WithInfoFrame(100, NO) mutableCopy];
+    uint8_t *tag = (uint8_t *)bytes.mutableBytes + 52;
+    memcpy(tag, encoder, MIN(strlen(encoder), (size_t)9));
+    tag[21] = (uint8_t)(delay >> 4);
+    tag[22] = (uint8_t)((delay & 0xF) << 4);
+    uint16_t crc = 0;
+    for (int i = 0; i < 86; i++) {
+        crc ^= ((const uint8_t *)bytes.bytes)[i];
+        for (int bit = 0; bit < 8; bit++) crc = crc & 1 ? (uint16_t)(crc >> 1 ^ 0xA001) : (uint16_t)(crc >> 1);
+    }
+    if (!goodCRC) crc ^= 0xFFFF;
+    tag[34] = (uint8_t)(crc >> 8);
+    tag[35] = (uint8_t)crc;
+    return bytes;
+}
+
+- (AudioFileHandle *)openBytes:(NSData *)bytes named:(NSString *)name {
+    NSURL *url = [self.fixtureDirectory URLByAppendingPathComponent:name];
+    XCTAssertTrue([bytes writeToURL:url atomically:YES]);
+    return [self open:url];
+}
+
+// The facts of where a file's time starts: what the decode drops before frame 0, and the MPEG
+// header frame with the encoder its LAME tag names when the tag's CRC holds.
+- (void)testAnMP3StatesItsLeadingFramesAndItsHeaderFrame {
+    AudioFileHandle *lame = [self openBytes:VibeMP3WithLAMETag("LAME3.99r", 576, YES) named:@"lame.mp3"];
+    XCTAssertEqual(lame.leadingFrames, 576 + 529, @"the tag's priming and the decoder's delay");
+    XCTAssertEqual(lame.headerFrameLength, 1152u);
+    XCTAssertEqualObjects(lame.headerFrameEncoder, @"LAME3.99r");
+    XCTAssertEqual(lame.length, 100 * 1152 - 576, @"the decode drops the priming");
+
+    AudioFileHandle *broken = [self openBytes:VibeMP3WithLAMETag("LAME3.99r", 576, NO) named:@"crc.mp3"];
+    XCTAssertEqual(broken.leadingFrames, 576 + 529, @"the decode takes the priming whatever the CRC");
+    XCTAssertEqual(broken.headerFrameLength, 1152u);
+    XCTAssertNil(broken.headerFrameEncoder, @"a tag whose CRC fails names no encoder");
+
+    AudioFileHandle *ffmpeg = [self openBytes:VibeMP3WithLAMETag("Lavc59.18", 576, YES) named:@"lavc.mp3"];
+    XCTAssertEqualObjects(ffmpeg.headerFrameEncoder, @"Lavc59.18");
+
+    AudioFileHandle *info = [self openBytes:VibeMP3WithInfoFrame(100, NO) named:@"info.mp3"];
+    XCTAssertEqual(info.leadingFrames, 529, @"no tag states a priming");
+    XCTAssertEqual(info.headerFrameLength, 1152u);
+    XCTAssertNil(info.headerFrameEncoder);
+
+    AudioFileHandle *bare = [self openBytes:VibeMP3WithoutVBRHeader(100, 48000, ^uint8_t(uint32_t frame) { return 9; })
+                                      named:@"bare.mp3"];
+    XCTAssertEqual(bare.leadingFrames, 529);
+    XCTAssertEqual(bare.headerFrameLength, 0u, @"no header frame");
+    XCTAssertNil(bare.headerFrameEncoder);
+}
+
+- (void)testPCMHasNoLeadingFramesAndAACHasItsPackets {
+    NSError *error = nil;
+    NSURL *wav = VibeWriteFixture([self.fixtureDirectory URLByAppendingPathComponent:@"tone.wav"],
+                                  VibeToneBuffer(4410, 44100, 2, AVAudioPCMFormatInt16), &error);
+    XCTAssertNotNil(wav, @"%@", error);
+    AudioFileHandle *pcm = [self open:wav];
+    XCTAssertEqual(pcm.leadingFrames, 0);
+    XCTAssertEqual(pcm.headerFrameLength, 0u);
+
+    NSURL *m4a = [self.fixtureDirectory URLByAppendingPathComponent:@"tone.m4a"];
+    @autoreleasepool {
+        AVAudioFile *file = [[AVAudioFile alloc] initForWriting:m4a
+                                                       settings:@{AVFormatIDKey: @(kAudioFormatMPEG4AAC), AVSampleRateKey: @44100,
+                                                                  AVNumberOfChannelsKey: @2}
+                                                   commonFormat:AVAudioPCMFormatInt16 interleaved:YES error:&error];
+        XCTAssertTrue([file writeFromBuffer:VibeToneBuffer(22050, 44100, 2, AVAudioPCMFormatInt16) error:&error], @"%@", error);
+    }
+    AudioFileHandle *aac = [self open:m4a];
+    AudioFilePacketTableInfo table = {0};
+    UInt32 size = sizeof(table);
+    XCTAssertEqual(AudioFileGetProperty(aac.parser, kAudioFilePropertyPacketTableInfo, &size, &table), noErr);
+    XCTAssertGreaterThan(table.mPrimingFrames, 0, @"Apple's encoder primes");
+    XCTAssertEqual(aac.leadingFrames, table.mPrimingFrames, @"the packet table's priming, which the decode drops");
+    XCTAssertEqual(aac.length, 22050);
+    XCTAssertEqual(aac.headerFrameLength, 0u);
+}
+
 // A hole longer than the walk's span once ended the stream: a song with one
 // played to the hole and stopped, under a length that counted every frame.
 - (void)testAnMP3WithAHoleOfZerosPlaysThroughItAsSilence {

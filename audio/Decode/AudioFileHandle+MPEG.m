@@ -497,6 +497,24 @@ static BOOL VibeITunesGapless(AudioFileHandle *handle, SInt64 end, SInt64 *primi
     return (SInt64)((bytes * 8 * (UInt64)rate + scale / 2) / scale);
 }
 
+// The encoder a LAME tag at `tag` in a header frame's first `got` bytes names,
+// such as "LAME3.99r" or "Lavc59.18", when the tag's CRC holds, or nil. The
+// CRC-16 covers the frame's bytes before it, 190 of them in a stereo MPEG-1
+// frame. ffmpeg once wrote tags that fail it.
+static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got) {
+    if (tag + 36 > got) return nil;
+    uint16_t crc = 0;
+    for (UInt32 i = 0; i < tag + 34; i++) {
+        crc ^= head[i];
+        for (int bit = 0; bit < 8; bit++) crc = crc & 1 ? (uint16_t)(crc >> 1 ^ 0xA001) : (uint16_t)(crc >> 1);
+    }
+    if (crc != OSReadBigInt16(head, tag + 34)) return nil;
+    UInt32 length = 0;
+    while (length < 9 && head[tag + length] >= 0x20 && head[tag + length] < 0x7F) length++;
+    NSString *name = [[NSString alloc] initWithBytes:head + tag length:length encoding:NSASCIIStringEncoding];
+    return [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+}
+
 // Takes the stream from `start`, no further than `end`, for dr_mp3, in place
 // of CoreAudio's parser. Its first frame must be at `start`, or, with `junk`,
 // within kVibeMPEGSyncSpan of it, as CoreAudio plays a file named as MPEG
@@ -534,6 +552,7 @@ static BOOL VibeITunesGapless(AudioFileHandle *handle, SInt64 end, SInt64 *primi
     BOOL mpeg1 = frame.framesPerPacket == 1152, vbr = NO, gapless = NO;
     UInt32 x = 4 + (frame.channels == 1 ? (mpeg1 ? 17 : 9) : (mpeg1 ? 32 : 17));
     SInt64 stated = 0, statedBytes = 0, priming = 0, remainder = 0, frames = 0;
+    NSString *encoder = nil;
     if (frame.layer == 3 && x + 8 <= got && (memcmp(head + x, "Xing", 4) == 0 || memcmp(head + x, "Info", 4) == 0)) {
         vbr = YES;
         const uint8_t *tag = head + x;
@@ -547,6 +566,7 @@ static BOOL VibeITunesGapless(AudioFileHandle *handle, SInt64 end, SInt64 *primi
             gapless = YES;
             priming = lame[21] << 4 | lame[22] >> 4;
             remainder = (lame[22] & 0xF) << 8 | lame[23];
+            encoder = VibeLAMETagEncoder(head, x + at, got);
         }
     } else if (frame.layer == 3 && 36 + 18 <= got && memcmp(head + 36, "VBRI", 4) == 0) {
         vbr = YES;
@@ -604,6 +624,9 @@ static BOOL VibeITunesGapless(AudioFileHandle *handle, SInt64 end, SInt64 *primi
     // the same frames are skipped here.
     _mpegDelay = frame.layer == 3 ? 529 : 241;
     _mpegSkip = priming + _mpegDelay;
+    _leadingFrames = _mpegSkip;
+    _headerFrameLength = vbr ? frame.framesPerPacket : 0;
+    _headerFrameEncoder = encoder;
     _mpegPacketCount = packets;
     _length = MAX(0, (estimate ?: packets) * frame.framesPerPacket - priming - (whole ? remainder : 0));
     return YES;
