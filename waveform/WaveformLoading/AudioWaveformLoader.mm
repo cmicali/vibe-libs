@@ -471,14 +471,21 @@ static inline uint64_t VibeLoadClockNow(void) {
     }
 
     // Scratch for the shared interleaved-to-mono mix, one per pipeline slot.
-    // Each decode buffer is downmixed once and fed to both the summary and
-    // the sinks. Mono files skip the mix entirely, since
+    // Each decode buffer is downmixed once and fed to the summary and to
+    // every sink that takes no channels. Mono files skip the mix entirely, since
     // AudioWaveformMonoMix returns the buffer itself.
     std::vector<float> monoScratches[2];
     if (numChannels > 1) {
         monoScratches[0].resize(kReadBlockFrames);
         monoScratches[1].resize(kReadBlockFrames);
     }
+    // Which sinks take the channels themselves, asked once rather than for
+    // every block.
+    std::vector<bool> takesChannels(sinks.count);
+    for (NSUInteger i = 0; i < sinks.count; i++) {
+        takesChannels[i] = [sinks[i] respondsToSelector:@selector(appendInterleavedSamples:frameCount:channelCount:)];
+    }
+    const std::vector<bool> *sinkTakesChannels = &takesChannels;
     // Everything the processing blocks touch. They run one at a time on the
     // serial queue and the decode loop never reads these until the final
     // drain, so no lock is needed. The phase accumulators are split by
@@ -591,7 +598,11 @@ static inline uint64_t VibeLoadClockNow(void) {
             NSUInteger index = 0;
             for (id<AudioWaveformSink> sink in sinks) {
                 procStart = VibeLoadClockNow();
-                [sink appendMonoSamples:mono frameCount:numFrames];
+                if ((*sinkTakesChannels)[index]) {
+                    [sink appendInterleavedSamples:buffer.floatChannelData[0] frameCount:numFrames channelCount:numChannels];
+                } else {
+                    [sink appendMonoSamples:mono frameCount:numFrames];
+                }
                 appendNanos[index++] += VibeLoadClockNow() - procStart;
             }
 

@@ -29,6 +29,17 @@ struct ColumnBand {
 // bands only.
 using ColumnBandSet = std::vector<ColumnBand>;
 
+// Which band leads a frame of its set.
+enum class ColumnLead {
+    // The band whose magnitude is larger than every other's. A tie leads for
+    // no band, so silence leads for none.
+    Magnitude,
+    // The band whose signed value is the largest, the first of the set on a
+    // tie. So every frame leads for exactly one band, and a frame of silence
+    // or NaN leads for the first.
+    SignedValue,
+};
+
 struct ColumnSpec {
     // Columns per second of audio. Column k starts at the first frame at or
     // after k / columnsPerSecond seconds: frame ceil(k × rate / columns).
@@ -38,6 +49,13 @@ struct ColumnSpec {
     // none.
     double lowPassHz = 0;
     std::vector<ColumnBandSet> bandSets;
+    ColumnLead lead = ColumnLead::Magnitude;
+    // How appendInterleaved mixes two channels. Where their magnitudes differ
+    // by less than this, the mix is the louder channel, the second on a tie,
+    // so a pair that nearly cancels keeps its level. Elsewhere it is their
+    // mean. 0 always takes the mean. Other channel counts always take the
+    // mean. The mean is MixToMono's, the decode's own mono mix.
+    float louderChannelWithin = 0;
 };
 
 // Columns first to first + count - 1. Each plane holds one value a column.
@@ -55,9 +73,8 @@ struct ColumnPlanes {
     struct Band {
         // The band's peak magnitude.
         std::vector<float> peak;
-        // The share of the column's frames where this band was larger than
-        // every other band of its set. A tie leads for no band. A band alone
-        // in its set leads every frame.
+        // The share of the column's frames where this band led its set, by
+        // the spec's ColumnLead. A band alone in its set leads every frame.
         std::vector<float> lead;
     };
     std::vector<Band> bands;
@@ -74,6 +91,9 @@ public:
     ColumnBuilder(const ColumnSpec &spec, double sampleRate);
 
     void append(const float *mono, size_t frames);
+    // Frames of interleaved channels, L0 R0 L1 R1 and so on, mixed to mono
+    // by the spec's louderChannelWithin, then appended.
+    void appendInterleaved(const float *samples, size_t frames, uint32_t channels);
 
     // The columns completed since the last take, which the builder then lets
     // go. A caller that takes as it appends holds only what it keeps.
@@ -143,12 +163,17 @@ private:
 
     int64_t sampleRate_;
     uint32_t columnsPerSecond_;
+    bool signedLead_ = false;
+    float louderChannelWithin_ = 0;
+    // A span of appendInterleaved's mix.
+    std::vector<float> mix_;
     std::vector<Group> groups_;
     // The groups by depth, deepest first, so a loop's groups are alike.
     std::vector<uint32_t> order_;
     std::vector<BandSlot> bands_;
     std::vector<LeadSet> leadSets_;
-    // Each frame's magnitudes, group by group, for the span being measured.
+    // Each frame's values, group by group, for the span being measured: the
+    // magnitudes, or the signed values when the lead takes them.
     std::vector<Lanes> magnitudes_;
     bool lowPass_ = false;
     BandSlot lowPassSlot_ = {};

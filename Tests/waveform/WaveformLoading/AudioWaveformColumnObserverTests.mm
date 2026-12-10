@@ -25,6 +25,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <vector>
 
 static NSString *const kColumnsIdentifier = @"test.columns";
 static std::atomic<NSUInteger> sColumnSinks{0};
@@ -41,6 +42,24 @@ static std::atomic<NSUInteger> sColumnSinks{0};
 
 - (id)waveformResult {
     return [_builder finish];
+}
+
+@end
+
+// A sink that takes the decode's channels and mixes them by its builder's rule.
+@interface ColumnsChannelsTestSink : ColumnsTestSink
+@end
+
+@implementation ColumnsChannelsTestSink
+
+- (void)appendMonoSamples:(const float *)samples frameCount:(NSUInteger)frameCount {
+    NSAssert(NO, @"a sink that takes the channels never gets the mix");
+}
+
+- (void)appendInterleavedSamples:(const float *)samples
+                      frameCount:(NSUInteger)frameCount
+                    channelCount:(NSUInteger)channelCount {
+    [self.builder appendInterleavedSamples:samples frameCount:frameCount channelCount:channelCount];
 }
 
 @end
@@ -375,6 +394,63 @@ static BOOL SameColumns(VibeWaveformColumns *a, VibeWaveformColumns *b) {
     XCTAssertTrue([self scan:track resultsOnly:YES in:_cache]);
     XCTAssertEqual(_filed.sinks.count, 1u);
     XCTAssertEqual(added.sinks.count, 1u);
+}
+
+#pragma mark - Channels
+
+// A sink that takes the channels gets them, interleaved, in place of the
+// mono mix, while a mono sink in the same decode still gets the mix. Here
+// the right channel is the left inverted: the mix cancels to silence, and a
+// builder that keeps the louder of two nearly equal channels keeps the right.
+- (void)testASinkThatTakesChannelsGetsThemInPlaceOfTheMix {
+    const uint32_t frames = 44100;
+    NSMutableData *pcm = [NSMutableData dataWithLength:frames * 4];
+    int16_t *out = (int16_t *)pcm.mutableBytes;
+    for (uint32_t i = 0; i < frames; i++) {
+        out[2 * i] = (int16_t)(sin((double)i * 0.05) * 12000.0);
+        out[2 * i + 1] = (int16_t)-out[2 * i];
+    }
+    NSURL *url = VibeWriteWAV([_directory URLByAppendingPathComponent:@"inverted.wav"], pcm, 44100, 2, 16, frames * 4);
+    VibeTestTrack *track = [VibeTestTrack withURL:url];
+    NSArray *bands = @[@[[VibeWaveformColumnBand bandFrom:0 to:300], [VibeWaveformColumnBand bandFrom:300 to:0]]];
+    VibeWaveformColumnBuilder *(^builder)(double) = ^(double sampleRate) {
+        return [[VibeWaveformColumnBuilder alloc] initWithSampleRate:sampleRate columnsPerSecond:150 lowPassHz:0
+                                                            bandSets:bands lead:VibeWaveformColumnLeadSignedValue
+                                                 louderChannelWithin:0.001f];
+    };
+    AudioWaveformObserver *channels = [[AudioWaveformObserver alloc] initWithIdentifier:@"test.channels" filesResult:NO
+                                                                            sinkFactory:^id<AudioWaveformSink>(double sampleRate, NSRange window) {
+        ColumnsChannelsTestSink *sink = [ColumnsChannelsTestSink new];
+        sink.builder = builder(sampleRate);
+        return sink;
+    }];
+    AudioWaveformObserver *mono = [[AudioWaveformObserver alloc] initWithIdentifier:@"test.mono" filesResult:NO
+                                                                        sinkFactory:^id<AudioWaveformSink>(double sampleRate, NSRange window) {
+        ColumnsTestSink *sink = [ColumnsTestSink new];
+        sink.builder = builder(sampleRate);
+        return sink;
+    }];
+    [self want:@[channels, mono]];
+    XCTAssertTrue([self scan:track resultsOnly:NO in:_cache]);
+    NSDictionary *results = _recorder.results.lastObject;
+    VibeWaveformColumns *fromChannels = results[@"test.channels"], *fromMono = results[@"test.mono"];
+    XCTAssertEqual(fromChannels.count, 150u);
+    XCTAssertEqual(fromMono.count, 150u);
+
+    // The decoder reads 16-bit samples as s / 32768.
+    std::vector<float> samples(frames * 2);
+    for (size_t i = 0; i < samples.size(); i++) {
+        samples[i] = (float)out[i] / 32768.0f;
+    }
+    VibeWaveformColumnBuilder *expected = builder(44100);
+    [expected appendInterleavedSamples:samples.data() frameCount:frames channelCount:2];
+    XCTAssertTrue(SameColumns(fromChannels, [expected finish]), @"the channels, mixed by the builder");
+    float loudest = 0;
+    for (NSUInteger k = 0; k < fromMono.count; k++) {
+        XCTAssertEqual(fromMono.mixHigh[k], 0.0f, @"the mono mix cancels, column %lu", (unsigned long)k);
+        loudest = MAX(loudest, fromChannels.mixHigh[k]);
+    }
+    XCTAssertGreaterThan(loudest, 0.3f, @"the right channel's level");
 }
 
 @end

@@ -18,6 +18,15 @@ NS_ASSUME_NONNULL_BEGIN
 // Mono float32, from AudioWaveformMonoMix. Any frame count per call.
 - (void)appendMonoSamples:(const float *)samples frameCount:(NSUInteger)frameCount;
 
+@optional
+// The decode's channels, interleaved L0 R0 L1 R1 and so on, for a sink that
+// mixes them its own way. A sink that has it gets every block this way, and
+// never as mono.
+- (void)appendInterleavedSamples:(const float *)samples
+                      frameCount:(NSUInteger)frameCount
+                    channelCount:(NSUInteger)channelCount;
+@required
+
 // Asked once, after the last block, and only of a complete decode. The cache
 // files it beside the summary under the observer's identifier. A filed
 // result must be a property-list object: an NSNumber, NSString, NSDate or

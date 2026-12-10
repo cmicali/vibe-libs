@@ -2,7 +2,7 @@
 //  VibeWaveformColumns.h
 //  vibe-libs
 //
-//  Measurements at a fixed rate from a decode's mono mix, a column each:
+//  Measurements at a fixed rate from a decode's mix, a column each:
 //  the mix's highest and lowest sample, a low-passed peak, and each band's
 //  peak and lead, for bands the caller gives. These are not a display's
 //  columns. Plain Objective-C, so an app binds it to a decode as an observer
@@ -50,8 +50,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly, nullable) const float *lowPass NS_RETURNS_INNER_POINTER;
 
 // The band's peak magnitude, and the share of the column's frames where it
-// was larger than every other band of its set. A tie leads for no band. A
-// band alone in its set leads every frame.
+// led its set, by the builder's lead. A band alone in its set leads every
+// frame.
 - (const float *)peakOfBand:(NSUInteger)band inSet:(NSUInteger)set NS_RETURNS_INNER_POINTER;
 - (const float *)leadOfBand:(NSUInteger)band inSet:(NSUInteger)set NS_RETURNS_INNER_POINTER;
 
@@ -59,21 +59,46 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
-// Fed a mono stream in order, in blocks of any size, on one thread at a
-// time. Column k starts at frame ceil(k × sampleRate / columnsPerSecond), so
-// the blocks never change a value and the rate never drifts.
+// Which band leads a frame of its set.
+typedef NS_ENUM(NSInteger, VibeWaveformColumnLead) {
+    // The band whose magnitude is larger than every other's. A tie leads for
+    // no band, so silence leads for none.
+    VibeWaveformColumnLeadMagnitude,
+    // The band whose signed value is the largest, the first of the set on a
+    // tie. Every frame leads for exactly one band.
+    VibeWaveformColumnLeadSignedValue,
+};
+
+// Fed a stream in order, in blocks of any size, on one thread at a time.
+// Column k starts at frame ceil(k × sampleRate / columnsPerSecond), so the
+// blocks never change a value and the rate never drifts.
 @interface VibeWaveformColumnBuilder : NSObject
 
 // The sample rate is rounded to a whole number, and columnsPerSecond is
 // clamped to 1 to it. lowPassHz 0 is none. Each band set is measured on its
-// own.
+// own. The lead is by magnitude, and channels mix to their mean.
 - (instancetype)initWithSampleRate:(double)sampleRate
                   columnsPerSecond:(NSUInteger)columnsPerSecond
                          lowPassHz:(double)lowPassHz
-                          bandSets:(NSArray<NSArray<VibeWaveformColumnBand *> *> *)bandSets NS_DESIGNATED_INITIALIZER;
+                          bandSets:(NSArray<NSArray<VibeWaveformColumnBand *> *> *)bandSets;
+// As above, with the lead and the channel mix chosen. Where two channels'
+// magnitudes differ by less than louderChannelWithin, the mix is the louder
+// channel, the second on a tie, so a pair that nearly cancels keeps its level.
+// Elsewhere, and for any other channel count, it is their mean, the same
+// float sum as the decode's mono mix. 0 always takes the mean.
+- (instancetype)initWithSampleRate:(double)sampleRate
+                  columnsPerSecond:(NSUInteger)columnsPerSecond
+                         lowPassHz:(double)lowPassHz
+                          bandSets:(NSArray<NSArray<VibeWaveformColumnBand *> *> *)bandSets
+                              lead:(VibeWaveformColumnLead)lead
+               louderChannelWithin:(float)louderChannelWithin NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 
 - (void)appendMonoSamples:(const float *)samples frameCount:(NSUInteger)frameCount;
+// Interleaved channels, L0 R0 L1 R1 and so on, mixed by the builder's rule.
+- (void)appendInterleavedSamples:(const float *)samples
+                      frameCount:(NSUInteger)frameCount
+                    channelCount:(NSUInteger)channelCount;
 
 // The columns completed since the last take, which the builder lets go. A
 // sink that maps them as they come holds only what it keeps: an hour at

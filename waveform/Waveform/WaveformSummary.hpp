@@ -21,6 +21,12 @@
 
 namespace wavecore {
 
+// The mean of `channels` interleaved channels, the one mono mix a decode's
+// summary, analyzers, and columns read. Mono comes back as `samples` itself.
+// Otherwise the mean goes into `scratch`, which holds `frames` floats, and
+// comes back from there.
+const float *MixToMono(const float *samples, float *scratch, size_t frames, uint32_t channels);
+
 // Low, mid and high (BandSplit).
 constexpr size_t kBandCount = 3;
 // The finest bin a long file stores: 5.8 ms at 44.1 kHz.

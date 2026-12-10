@@ -103,11 +103,28 @@
                   columnsPerSecond:(NSUInteger)columnsPerSecond
                          lowPassHz:(double)lowPassHz
                           bandSets:(NSArray<NSArray<VibeWaveformColumnBand *> *> *)bandSets {
+    return [self initWithSampleRate:sampleRate
+                   columnsPerSecond:columnsPerSecond
+                          lowPassHz:lowPassHz
+                           bandSets:bandSets
+                               lead:VibeWaveformColumnLeadMagnitude
+                louderChannelWithin:0];
+}
+
+- (instancetype)initWithSampleRate:(double)sampleRate
+                  columnsPerSecond:(NSUInteger)columnsPerSecond
+                         lowPassHz:(double)lowPassHz
+                          bandSets:(NSArray<NSArray<VibeWaveformColumnBand *> *> *)bandSets
+                              lead:(VibeWaveformColumnLead)lead
+               louderChannelWithin:(float)louderChannelWithin {
     self = [super init];
     if (self) {
         wavecore::ColumnSpec spec;
         spec.columnsPerSecond = (uint32_t)MIN(columnsPerSecond, (NSUInteger)UINT32_MAX);
         spec.lowPassHz = lowPassHz;
+        spec.lead = lead == VibeWaveformColumnLeadSignedValue ? wavecore::ColumnLead::SignedValue
+                                                              : wavecore::ColumnLead::Magnitude;
+        spec.louderChannelWithin = louderChannelWithin;
         _setBounds.push_back(0);
         for (NSArray<VibeWaveformColumnBand *> *set in bandSets) {
             wavecore::ColumnBandSet bands;
@@ -124,6 +141,12 @@
 
 - (void)appendMonoSamples:(const float *)samples frameCount:(NSUInteger)frameCount {
     _builder->append(samples, frameCount);
+}
+
+- (void)appendInterleavedSamples:(const float *)samples
+                      frameCount:(NSUInteger)frameCount
+                    channelCount:(NSUInteger)channelCount {
+    _builder->appendInterleaved(samples, frameCount, (uint32_t)MIN(channelCount, (NSUInteger)UINT32_MAX));
 }
 
 - (VibeWaveformColumns *)takeColumns {
