@@ -123,6 +123,20 @@
     [_availability noteWrittenBytes:end];
 }
 
+// As a transfer that reads its source by range does: what the blocked wait
+// wants and `step` bytes past it, at its own place in the part file.
+- (void)writeWantedAnd:(uint64_t)step {
+    uint64_t offset = 0, length = 0, position = 0;
+    [_availability waitForWorkUntil:NSDate.distantPast wanted:&offset length:&length readerPosition:&position];
+    NSData *range = [_bytes subdataWithRange:NSMakeRange((NSUInteger)offset,
+                                                         (NSUInteger)MIN(length + step, _bytes.length - offset))];
+    NSFileHandle *part = [NSFileHandle fileHandleForWritingToURL:_availability.partURL error:NULL];
+    [part seekToFileOffset:offset];
+    [part writeData:range];
+    [part closeFile];
+    [_availability noteWrittenBytesAt:offset length:range.length];
+}
+
 // What the mirror's install does: the last bytes, the rename, then the finish.
 - (void)complete {
     [self writeTo:_bytes.length];
@@ -187,6 +201,11 @@ enum { VibeFetchRunning = 0, VibeFetchCompleted, VibeFetchFailed, VibeFetchCance
 // it: each time the reader is about to wait, up to the end it waits for and
 // `step` bytes past it. Answers how many times it waited.
 - (NSUInteger)drive:(VibeGrowingFile *)file step:(uint64_t)step reader:(dispatch_block_t)reader {
+    return [self drive:file write:^{ [file writeTo:file.blockedEnd + step]; } reader:reader];
+}
+
+// The same, `write` writing whatever it will at each wait.
+- (NSUInteger)drive:(VibeGrowingFile *)file write:(dispatch_block_t)write reader:(dispatch_block_t)reader {
     [self start:file reader:reader];
     NSUInteger waits = 0;
     for (;;) {
@@ -200,7 +219,7 @@ enum { VibeFetchRunning = 0, VibeFetchCompleted, VibeFetchFailed, VibeFetchCance
             return waits;
         }
         waits++;
-        [file writeTo:file.blockedEnd + step];
+        write();
     }
 }
 
@@ -251,6 +270,57 @@ enum { VibeFetchRunning = 0, VibeFetchCompleted, VibeFetchFailed, VibeFetchCance
                 [self assertPCM:pcm equals:reference context:context];
             }
         }
+    }
+}
+
+// A part file that holds only the ranges the reader wanted decodes exactly,
+// an index at its end included. A fill that ran on into a gap would read
+// zeros. An open that needs the tail then fetches the tail, not the file.
+- (void)testAFileWrittenByRangeDecodesExactlyAsTheWholeFile {
+    NSMutableDictionary<NSURL *, NSString *> *fixtures = [[self fixtures] mutableCopy];
+    [fixtures addEntriesFromDictionary:[self tailFixtures]];
+    for (NSURL *source in fixtures) {
+        NSData *reference = [self referenceOf:source from:0 frames:INT64_MAX];
+        for (NSNumber *step in @[@1, @7919]) {
+            NSString *context = [NSString stringWithFormat:@"%@, step %@", source.lastPathComponent, step];
+            VibeGrowingFile *file = [self stream:source prefix:0];
+            __block NSData *pcm = nil;
+            __block NSError *error = nil;
+            [self drive:file write:^{ [file writeWantedAnd:step.unsignedLongLongValue]; } reader:^{
+                NSError *readError = nil;
+                AudioFileHandle *handle = [[AudioFileHandle alloc] initForReading:file.url error:&readError];
+                pcm = handle ? VibeDecode(handle, 4096, INT64_MAX, &readError) : nil;
+                error = readError;
+            }];
+            XCTAssertNotNil(pcm, @"%@: %@", context, error);
+            [self assertPCM:pcm equals:reference context:context];
+        }
+    }
+}
+
+// A seek past the bytes written costs the bytes it lands on, not all before
+// them. An MP3's is the exception: its walk reads every frame before the
+// target, so it isn't here.
+- (void)testASeekPastTheBytesWrittenFetchesWhereItLands {
+    NSDictionary<NSURL *, NSString *> *fixtures = [self fixtures];
+    for (NSURL *source in fixtures) {
+        NSString *name = source.lastPathComponent;
+        if (![@[@"noise.wav", @"noise.aif", @"noise-alac.m4a", @"noise.flac"] containsObject:name]) {
+            continue;
+        }
+        const AVAudioFramePosition target = 66150;
+        VibeGrowingFile *file = [self stream:source prefix:0];
+        __block NSData *pcm = nil;
+        __block NSError *error = nil;
+        [self drive:file write:^{ [file writeWantedAnd:4096]; } reader:^{
+            NSError *readError = nil;
+            AudioFileHandle *handle = [[AudioFileHandle alloc] initForReading:file.url error:&readError];
+            pcm = [handle seekToFrame:target error:&readError] ? VibeDecode(handle, 4096, 4096, &readError) : nil;
+            error = readError;
+        }];
+        XCTAssertNotNil(pcm, @"%@: %@", name, error);
+        [self assertPCM:pcm equals:[self referenceOf:source from:target frames:4096] context:name];
+        XCTAssertLessThan(file.availability.diskBytes, (uint64_t)file.bytes.length / 2, @"%@ fetched what it skipped", name);
     }
 }
 

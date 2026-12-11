@@ -17,9 +17,12 @@ typedef NS_ENUM(NSInteger, CloudFileAvailabilityWait) {
 // for the bytes it is about to read. Worker threads only: a wait blocks, and
 // nothing here is reachable from the render.
 //
-// Two writers. A transfer writes a part file from byte 0, its size known
-// before the first byte. It notes the bytes written after writing them, and
-// may also install one tail window past them. A writer with no part file
+// Two writers. A transfer writes a part file, its size known before the first
+// byte. It notes the bytes written after writing them. Most write from byte 0
+// on, and may also install one tail window past the bytes written. One that
+// can read its source at any offset may write ranges in any order. It asks
+// between writes which range a blocked reader wants, and writes that next, so
+// a seek past the bytes written needn't wait for all before it. A writer with no part file
 // fetches the file by range into blocks held in memory. It notes the size
 // once it knows it, and a wait waits for the blocks. Each writer finishes once.
 //
@@ -47,11 +50,22 @@ typedef NS_ENUM(NSInteger, CloudFileAvailabilityWait) {
 - (void)noteShortenedEnd:(uint64_t)end;
 // [0, bytes) is on disk. A count below one already noted is ignored.
 - (void)noteWrittenBytes:(uint64_t)bytes;
-// The count noted so far: the transfer's progress (DownloadProgressMonitor),
-// and what tells a reader a stalled transfer from a slow one.
+// [offset, offset + length) is on disk, clipped to the size. A range may
+// overlap or repeat one already noted.
+- (void)noteWrittenBytesAt:(uint64_t)offset length:(uint64_t)length;
+// Where the bytes on disk from byte 0 end.
 @property (nonatomic, readonly) uint64_t writtenBytes;
-// The bytes noted plus every block byte ever installed. It only grows. Any
-// rise is movement, whichever writer it is.
+// Where the bytes on disk from offset end: offset itself when that byte isn't
+// there, and the size once complete. It never waits and records nothing.
+// TRAP: a part file written out of order reads as zeros between its ranges.
+// Whoever reads past the range a wait answered for stops here.
+- (uint64_t)writtenEndAt:(uint64_t)offset;
+// Every byte on disk, in whatever order it came: the transfer's progress
+// (DownloadProgressMonitor).
+@property (nonatomic, readonly) uint64_t diskBytes;
+// The bytes on disk plus every block byte ever installed. It only grows. Any
+// rise is movement, whichever writer it is. It tells a reader a stalled
+// transfer from a slow one.
 @property (nonatomic, readonly) uint64_t progressBytes;
 // Once. Nil is complete, after which every range is ready on disk. An error
 // fails every wait, since nothing already read can be trusted. Either drops
@@ -73,8 +87,7 @@ typedef NS_ENUM(NSInteger, CloudFileAvailabilityWait) {
 - (void)dropBlocksOutsideRangeAt:(uint64_t)offset length:(uint64_t)length;
 // The bytes all blocks hold now; 0 when none is held.
 @property (nonatomic, readonly) uint64_t windowLength;
-// Where the bytes held contiguously from offset end: on disk below the bytes
-// written, then in blocks. Offset itself when none is held. It never waits
+// Where the bytes held contiguously from offset end: on disk, then in blocks. Offset itself when none is held. It never waits
 // and records nothing. The writer asks it rather than a wait.
 - (uint64_t)heldEndAt:(uint64_t)offset;
 
@@ -86,8 +99,7 @@ typedef NS_ENUM(NSInteger, CloudFileAvailabilityWait) {
 // A range already readable is Ready even when interrupted: an interrupt ends
 // waits, not reads.
 //
-// Below the bytes written, a range is Ready to read from the disk, and
-// *copied is 0. A range held by blocks is Ready too. With a buffer, up to
+// A range wholly on disk is Ready to read from there, and *copied is 0. A range held by blocks is Ready too. With a buffer, up to
 // `capacity` bytes from offset are copied out of the blocks into it, their
 // count in *copied. Without one, readyBytesAt: hands them over. A transfer's
 // range straddling its window's start waits for the disk.
@@ -113,13 +125,15 @@ typedef NS_ENUM(NSInteger, CloudFileAvailabilityWait) {
 // one answer YES.
 - (void)wakeWaiters;
 
-// The writer's wait for work, for a writer with no part file. A transfer
-// never calls it. It returns at once on news since its last call: a wait
-// began to block, the reader entered another block, readAheadPaused was
-// cleared, or readAheadSpan grew. Otherwise it returns at the deadline. It
-// reports the range a blocked wait wants, length 0 when none is blocked, and
-// the reader's position, the offset of the most recent wait. These are
-// reported on every return. A writer that has just installed a block reads
+// The writer's wait for work, for a writer that fetches by range. A transfer
+// that writes in order never calls it. One that writes ranges asks it between
+// writes, with a deadline already past, so it never waits. It returns at once
+// on news since its last call: a wait began to block, the reader entered
+// another block, readAheadPaused was cleared, or readAheadSpan grew. Otherwise
+// it returns at the deadline. It reports the range a blocked wait wants, the
+// newest wait's when several block, length 0 when none does, and the reader's
+// position, the offset of the most recent wait. These are reported on every
+// return. A writer that has just installed a block reads
 // them afresh.
 // NO once finished, at once.
 - (BOOL)waitForWorkUntil:(NSDate *)deadline

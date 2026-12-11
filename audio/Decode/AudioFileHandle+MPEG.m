@@ -483,7 +483,10 @@ static BOOL VibeITunesGapless(AudioFileHandle *handle, SInt64 end, SInt64 *primi
     if (![self indexMPEGThrough:kVibeMPEGEstimateFrames - 1]) {
         return 0;
     }
-    SInt64 audio = _mpegOffsets[0], limit = MIN(MIN(_size, (SInt64)_availability.writtenBytes), audio + kVibeMPEGEstimateBytes);
+    // From the audio's start, not the file's: a fetch by range can skip the
+    // picture in a large tag before it.
+    SInt64 audio = _mpegOffsets[0];
+    SInt64 limit = MIN(MIN(_size, (SInt64)[_availability writtenEndAt:(uint64_t)audio]), audio + kVibeMPEGEstimateBytes);
     while (!_mpegWalkEnded && _mpegWalk + kVibeMPEGFrameCapacity <= limit && [self indexMPEGThrough:_mpegIndexed]) {
     }
     UInt64 bytes = (UInt64)(_mpegDataEnd - audio);

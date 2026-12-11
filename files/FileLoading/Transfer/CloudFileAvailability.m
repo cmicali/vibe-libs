@@ -23,6 +23,9 @@ static NSData *VibeContiguousCopy(NSData *bytes) {
     NSCondition *_condition;
     uint64_t _size;
     uint64_t _written;
+    // The bytes on disk past _written and apart from it. Once the two meet,
+    // _written takes them in.
+    NSMutableIndexSet *_writtenAhead;
     BOOL _complete;
     NSError *_failure;
     NSUInteger _readers;
@@ -33,11 +36,10 @@ static NSData *VibeContiguousCopy(NSData *bytes) {
     NSMutableArray<NSData *> *_blocks;
     NSMutableArray<NSNumber *> *_blockOffsets;
     uint64_t _installedBytes;
-    // What the writer's wait for work reports. Only a writer with no part
-    // file reads them.
+    // What the writer's wait for work reports: the reader's position, and the
+    // range each blocked wait wants, the newest last.
     uint64_t _readerPosition;
-    uint64_t _wantedOffset;
-    uint64_t _wantedLength;
+    NSMutableArray<NSValue *> *_wanted;
     uint64_t _signalledBlockOffset;
     BOOL _writerSignalled;
     BOOL _readAheadPaused;
@@ -49,8 +51,10 @@ static NSData *VibeContiguousCopy(NSData *bytes) {
     if (self) {
         _size = UINT64_MAX;
         _condition = [[NSCondition alloc] init];
+        _writtenAhead = [NSMutableIndexSet indexSet];
         _blocks = [NSMutableArray array];
         _blockOffsets = [NSMutableArray array];
+        _wanted = [NSMutableArray array];
         _signalledBlockOffset = UINT64_MAX;
         _readAheadSpan = kVibeReadAheadFloorBytes;
     }
@@ -92,9 +96,19 @@ static NSData *VibeContiguousCopy(NSData *bytes) {
 }
 
 - (void)noteWrittenBytes:(uint64_t)bytes {
+    [self noteWrittenBytesAt:0 length:bytes];
+}
+
+- (void)noteWrittenBytesAt:(uint64_t)offset length:(uint64_t)length {
     [_condition lock];
-    if (bytes > _written) {
-        _written = MIN(bytes, _size);
+    uint64_t end = offset >= _size ? 0 : offset + MIN(length, _size - offset);
+    if (offset > _written && end > offset) {
+        [_writtenAhead addIndexesInRange:NSMakeRange((NSUInteger)offset, (NSUInteger)(end - offset))];
+        [_condition broadcast];
+    }
+    else if (end > _written) {
+        _written = [self writtenAheadEndAt:end];
+        [_writtenAhead removeIndexesInRange:NSMakeRange(0, (NSUInteger)_written)];
         // TRAP: dropped under the lock a reader copies under. A wait a block
         // answered has then copied before the block can go. A range in it
         // past the download's edge waits for the disk from here.
@@ -108,6 +122,37 @@ static NSData *VibeContiguousCopy(NSData *bytes) {
     [_condition unlock];
 }
 
+// Under the lock: where the range apart from _written that holds offset ends.
+// Offset itself when none does.
+- (uint64_t)writtenAheadEndAt:(uint64_t)offset {
+    if (![_writtenAhead containsIndex:(NSUInteger)offset]) {
+        return offset;
+    }
+    __block uint64_t end = offset;
+    [_writtenAhead enumerateRangesInRange:NSMakeRange((NSUInteger)offset, (NSUInteger)NSIntegerMax - (NSUInteger)offset)
+                                  options:0
+                               usingBlock:^(NSRange range, BOOL *stop) {
+        end = NSMaxRange(range);
+        *stop = YES;
+    }];
+    return end;
+}
+
+// Under the lock.
+- (uint64_t)diskEndAt:(uint64_t)offset {
+    if (_complete) {
+        return MAX(offset, _size);
+    }
+    return offset < _written ? _written : [self writtenAheadEndAt:offset];
+}
+
+- (uint64_t)writtenEndAt:(uint64_t)offset {
+    [_condition lock];
+    uint64_t end = [self diskEndAt:offset];
+    [_condition unlock];
+    return end;
+}
+
 - (uint64_t)writtenBytes {
     [_condition lock];
     uint64_t written = _written;
@@ -115,9 +160,16 @@ static NSData *VibeContiguousCopy(NSData *bytes) {
     return written;
 }
 
+- (uint64_t)diskBytes {
+    [_condition lock];
+    uint64_t bytes = _written + _writtenAhead.count;
+    [_condition unlock];
+    return bytes;
+}
+
 - (uint64_t)progressBytes {
     [_condition lock];
-    uint64_t progress = _written + _installedBytes;
+    uint64_t progress = _written + _writtenAhead.count + _installedBytes;
     [_condition unlock];
     return progress;
 }
@@ -222,11 +274,14 @@ static NSData *VibeContiguousCopy(NSData *bytes) {
     uint64_t end = offset + MIN(length, UINT64_MAX - offset);
     NSMutableIndexSet *dropped = [NSMutableIndexSet indexSet];
     [_condition lock];
-    uint64_t wantedEnd = _wantedOffset + _wantedLength;
     for (NSUInteger i = 0; i < _blocks.count; i++) {
         uint64_t start = _blockOffsets[i].unsignedLongLongValue;
         uint64_t blockEnd = start + _blocks[i].length;
-        BOOL wanted = _wantedLength > 0 && blockEnd > _wantedOffset && start < wantedEnd;
+        BOOL wanted = NO;
+        for (NSValue *want in _wanted) {
+            NSRange range = want.rangeValue;
+            wanted = wanted || (blockEnd > range.location && start < NSMaxRange(range));
+        }
         if ((blockEnd <= offset || start >= end) && start != 0 && blockEnd != _size && !wanted) {
             [dropped addIndex:i];
         }
@@ -239,7 +294,7 @@ static NSData *VibeContiguousCopy(NSData *bytes) {
 
 - (uint64_t)heldEndAt:(uint64_t)offset {
     [_condition lock];
-    uint64_t end = [self heldEndAt:MAX(offset, _written) block:NULL];
+    uint64_t end = [self heldEndAt:[self diskEndAt:offset] block:NULL];
     [_condition unlock];
     return end;
 }
@@ -260,6 +315,13 @@ static NSData *VibeContiguousCopy(NSData *bytes) {
     [_condition broadcast];
 }
 
+// Under the lock: by identity, since two waits can want one range.
+- (void)dropWant:(NSValue *)want {
+    if (want) {
+        [_wanted removeObjectIdenticalTo:want];
+    }
+}
+
 - (CloudFileAvailabilityWait)waitForBytesAt:(uint64_t)offset
                                      length:(uint64_t)length
                                  windowInto:(void *)buffer
@@ -269,7 +331,7 @@ static NSData *VibeContiguousCopy(NSData *bytes) {
                                    deadline:(NSDate *)deadline
                                       error:(NSError *__autoreleasing *)error {
     BOOL noPartFile = _partURL == nil;
-    BOOL wantedRecorded = NO;
+    NSValue *want = nil;
     uint64_t fromBlocks = 0;
     CloudFileAvailabilityWait result;
     NSError *failure = nil;
@@ -284,7 +346,7 @@ static NSData *VibeContiguousCopy(NSData *bytes) {
             result = CloudFileAvailabilityFailed;
             break;
         }
-        if (end || _complete || last <= _written) {
+        if (end || _complete || last <= [self diskEndAt:offset]) {
             result = CloudFileAvailabilityReady;
             break;
         }
@@ -309,10 +371,12 @@ static NSData *VibeContiguousCopy(NSData *bytes) {
             result = CloudFileAvailabilityInterrupted;
             break;
         }
-        if (noPartFile && (_wantedOffset != offset || _wantedLength != last - offset)) {
-            _wantedOffset = offset;
-            _wantedLength = last - offset;
-            wantedRecorded = YES;
+        // TRAP: recorded once, not on every pass. Two readers of one transfer
+        // would otherwise wake each other for good.
+        if (!want || want.rangeValue.length != last - offset) {
+            [self dropWant:want];
+            want = [NSValue valueWithRange:NSMakeRange((NSUInteger)offset, (NSUInteger)(last - offset))];
+            [_wanted addObject:want];
             [self signalWriter];
         }
         if (!deadline) {
@@ -323,9 +387,7 @@ static NSData *VibeContiguousCopy(NSData *bytes) {
             break;
         }
     }
-    if (wantedRecorded && _wantedOffset == offset) {
-        _wantedLength = 0;
-    }
+    [self dropWant:want];
     [_condition unlock];
     if (copied) {
         *copied = fromBlocks;
@@ -352,9 +414,7 @@ static NSData *VibeContiguousCopy(NSData *bytes) {
         [_condition unlock];
         return copy;
     }
-    if (offset < _written) {
-        onDisk = MIN(length, _written - offset);
-    }
+    onDisk = MIN(length, [self diskEndAt:offset] - offset);
     [_condition unlock];
     int fd = onDisk > 0 ? open(_partURL.fileSystemRepresentation, O_RDONLY | O_CLOEXEC) : -1;
     if (fd < 0) {
@@ -395,8 +455,9 @@ static NSData *VibeContiguousCopy(NSData *bytes) {
     }
     _writerSignalled = NO;
     BOOL running = !_complete && !_failure;
-    *offset = _wantedOffset;
-    *length = _wantedLength;
+    NSRange wanted = _wanted.lastObject ? _wanted.lastObject.rangeValue : NSMakeRange(0, 0);
+    *offset = wanted.location;
+    *length = wanted.length;
     *position = _readerPosition;
     [_condition unlock];
     return running;

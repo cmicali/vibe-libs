@@ -226,9 +226,9 @@ BOOL VibeHandleAwaitWhole(AudioFileHandle *handle, BOOL wait) {
 
 // The `requested` bytes at `position` a read asked for, once there, and as
 // many more as are, up to `capacity`, from one source: the tail window when it
-// holds them past the download's edge, else the disk, where the part file
-// ends at the bytes written (appended to, never extended, so a read comes up
-// short there rather than reading zeros). -1 for a wait that answered no,
+// holds them past the download's edge, else the disk, no further than the
+// bytes written there (a part file written out of order reads as zeros between
+// its ranges). -1 for a wait that answered no,
 // latched on the handle, or a failed pread. A read-ahead's bytes all come
 // from its blocks. One answering none is the end. A negative position fails
 // as the pread would.
@@ -242,6 +242,10 @@ ssize_t VibeHandleFetch(AudioFileHandle *handle, SInt64 position, SInt64 request
     }
     if (fromWindow || handle->_descriptor < 0) {
         return (ssize_t)fromWindow;
+    }
+    if (handle->_availability && position >= 0) {
+        uint64_t end = [handle->_availability writtenEndAt:(uint64_t)position];
+        capacity = (size_t)MIN((uint64_t)capacity, end - (uint64_t)position);
     }
     return VibePread(handle->_descriptor, buffer, capacity, position);
 }
