@@ -58,6 +58,7 @@ static inline uint64_t VibeLoadClockNow(void) {
         self.isCancelled = NO;
         self.isComplete = NO;
         _pause = [[NSCondition alloc] init];
+        _qualityOfService = QOS_CLASS_UTILITY;
     }
     return self;
 }
@@ -496,7 +497,7 @@ static inline uint64_t VibeLoadClockNow(void) {
     // ownership for the same reason: the processing side writes procNanos
     // and appendNanos, the decode loop writes only nanos->read.
     dispatch_queue_t processQueue = dispatch_queue_create("vibe-libs.waveformloading.process",
-            dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+            dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, self.qualityOfService, 0));
     __block VibeLoadPhaseNanos procNanos = {};
     // A local decode accumulates a full interval before its first snapshot.
     // A file whose reads wait for bytes, a stream or a read-ahead, publishes

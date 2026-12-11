@@ -85,6 +85,10 @@ static inline NSArray<NSString *> *VibeWaveformObserverIdentifiers(VibeWaveformA
 - (BOOL)loadDetailBlocks:(NSIndexSet *)blocks ofFile:(NSString *)filename
             intoWaveform:(CodableAudioWaveform *)waveform;
 
+// The priority of the pass's processing queue. Utility unless set before the
+// load. The decode's own thread takes its lane's.
+@property (nonatomic) qos_class_t qualityOfService;
+
 // A scan's, any thread. pause stops the decode before its next read, and
 // ends a read waiting for bytes. The builder, the sinks, and the handle stay.
 // resume reads on from the frame it stopped at. A cancel ends a pause.
