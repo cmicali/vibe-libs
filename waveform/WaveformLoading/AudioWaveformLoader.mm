@@ -196,8 +196,7 @@ static inline uint64_t VibeLoadClockNow(void) {
             }
             summary->detail().insertBlock((int64_t)block, std::move(samples));
         } else if (error && ![AudioFileHandle isInterruption:error]) {
-            LogErrorFor(([NSString stringWithFormat:@"%@, %@", filename, error]),
-                        @"Detail read failed at frame %lld, %@ %ld", start, error.domain, (long)error.code);
+            LogErrorForError(filename, error, @"Detail read failed at frame %lld", start);
         }
     }
     // As load: does, so a loader kept past its read keeps no descriptor.
@@ -282,9 +281,8 @@ static inline uint64_t VibeLoadClockNow(void) {
         NSError *error = nil;
         if (![file awaitExactLength:&error]) {
             if (![AudioFileHandle isInterruption:error]) {
-                VibeLogForAt(self.isDetached ? OS_LOG_TYPE_DEFAULT : OS_LOG_TYPE_ERROR,
-                             ([NSString stringWithFormat:@"%@, %@", filename, error]),
-                             @"No exact length, %@ %ld", error.domain, (long)error.code);
+                VibeLogForErrorAt(self.isDetached ? OS_LOG_TYPE_DEFAULT : OS_LOG_TYPE_ERROR, filename, error,
+                                  @"No exact length");
             }
             return nil;
         }
@@ -385,8 +383,7 @@ static inline uint64_t VibeLoadClockNow(void) {
     } error:&error];
     if (!file) {
         if (![AudioFileHandle isInterruption:error]) {
-            LogErrorFor(([NSString stringWithFormat:@"%@, %@", filename, error]), @"Audio open failed, %@ %ld",
-                        error.domain, (long)error.code);
+            LogErrorForError(filename, error, @"Audio open failed");
         }
         return nil;
     }
@@ -425,8 +422,7 @@ static inline uint64_t VibeLoadClockNow(void) {
     NSError *error = nil;
     if ((window.location > 0 || file.framePosition != 0)
             && ![file seekToFrame:(AVAudioFramePosition)window.location error:&error]) {
-        LogErrorFor(([NSString stringWithFormat:@"%@, %@", filename, error]), @"Seek to the window failed, %@ %ld",
-                    error.domain, (long)error.code);
+        LogErrorForError(filename, error, @"Seek to the window failed");
         return NO;
     }
     return YES;
@@ -534,9 +530,7 @@ static inline uint64_t VibeLoadClockNow(void) {
             [file allowReads];
             if (![file seekToFrame:pass->windowStart + framesRead error:&error]) {
                 if (![AudioFileHandle isInterruption:error]) {
-                    LogErrorFor(([NSString stringWithFormat:@"%@, %@", filename, error]),
-                                @"Seek back to frame %lld after a pause failed, %@ %ld", framesRead, error.domain,
-                                (long)error.code);
+                    LogErrorForError(filename, error, @"Seek back to frame %lld after a pause failed", framesRead);
                     readError = YES;
                     break;
                 }
@@ -574,10 +568,8 @@ static inline uint64_t VibeLoadClockNow(void) {
             // An interruption is cancel's own. A detached load's stream
             // failing is the play letting it go, not a fault of this file.
             if (![AudioFileHandle isInterruption:error]) {
-                VibeLogForAt(self.isDetached ? OS_LOG_TYPE_DEFAULT : OS_LOG_TYPE_ERROR,
-                             ([NSString stringWithFormat:@"%@, %@", filename, error]),
-                             @"Read failed at frame %lld of %lld, %@ %ld", framesRead, totalFrames, error.domain,
-                             (long)error.code);
+                VibeLogForErrorAt(self.isDetached ? OS_LOG_TYPE_DEFAULT : OS_LOG_TYPE_ERROR, filename, error,
+                                  @"Read failed at frame %lld of %lld", framesRead, totalFrames);
             }
             readError = YES;
             dispatch_semaphore_signal(slotFree[slot]);

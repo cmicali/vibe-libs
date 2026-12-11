@@ -15,8 +15,8 @@ It holds the macros (`VibeMacros.h`), the work tally, the stall sampler, path sp
 `LogError`, `LogWarn`, `LogInfo`, `LogDebug` and `LogTiming` wrap `os_log`. They are Objective-C only.
 
 - **Every message is public**, since `os_log` needs a constant format, and these format the message first.
-- **A file's name or path, a title, or a tag never goes in a public message.** `LogErrorFor`, `LogWarnFor`, `LogInfoFor`, and `LogDebugFor` take it as their first argument, the subject, and log "message: subject" with the subject private. The log then shows `<private>` in its place, unless the Mac turns private data on. An error's description can hold a path too, so it goes in the subject as well, not the message.
-
+- **A file's name or path, a title, or a tag never goes in a public message.** `LogErrorFor`, `LogWarnFor`, `LogInfoFor`, and `LogDebugFor` take it as their first argument, the subject, and log "message: subject" with the subject private. The log then shows `<private>` in its place, unless the Mac turns private data on.
+- **An error's text can hold a path too.** `LogErrorForError` and `VibeLogForErrorAt` take the subject and the error, and log the error's domain and code in the open and its text in private.
 - **The subsystem is the main bundle's identifier**, read once, so each app's messages stream under its own name. A test bundle's messages land under its runner's identifier.
 - **`VIBE_VERBOSE_LOGGING`** is the app's build setting. At 1, info and debug are written at Default level, so they are kept for a later export. Unset, it reads as 0. `CommonTests` sets it to 1, so the stall sampler compiles here.
 - **A message is formatted only when `os_log` takes its level.**
