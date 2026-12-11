@@ -64,7 +64,7 @@ Neither view is adjustable with nothing loaded or while it is not `seekable`. Th
 
 ## ObjC++ boundary
 
-The views are `.mm` for the C++ sample vectors. **Keep C++ types out of any header a plain Objective-C `.m` imports.** `WaveformView.h`, `WaveformView+Loading.h`, `WaveformScrubberView.h`, and `WaveformAccessibility.h` are plain Objective-C. They forward-declare `CodableAudioWaveform`. The two `Internal.h` headers import `WaveformRenderer.h`, so only `.mm` files may import them.
+The views are `.mm` for the C++ sample vectors. **Keep C++ types out of any header a plain Objective-C `.m` imports.** `WaveformView.h`, `WaveformView+Loading.h`, `WaveformScrubberView.h`, and `WaveformAccessibility.h` are plain Objective-C. The two views' headers forward-declare `CodableAudioWaveform`. The two `Internal.h` headers import `WaveformRenderer.h`, so only `.mm` files may import them.
 
 ## Mac/: the waveform view
 
@@ -121,15 +121,13 @@ With no waveform, or outside the renderer's seek hit band, `mouseDown:` hands th
 
 ### The seam
 
-`WaveformView+Debug.h` declares `debugWaveformEasing`: whether the renderer still eases. A cleared picture keeps its buffers until it settles flat, so a resting sample waits for it. The header carries no `#if DEBUG`. The method compiles only under `DEBUG`, in the view's own file. `Tests/waveform/WaveformView/Mac/WaveformViewProbe.m` compiles the header.
+`WaveformView+Debug.h` declares `debugWaveformEasing`: whether the renderer still eases. A cleared picture keeps its buffers until it settles flat, so a resting sample waits for it. The header carries no `#if DEBUG`. The method compiles only under `DEBUG`, in the view's own file.
 
 ## iOS/: the scrubber
 
 `WaveformScrubberView` is the renderers on UIKit, DJ style. **The play position is fixed at the view's horizontal center, and the waveform scrolls beneath it.**
 
 The renderer draws the whole track across a *virtual* width: the view width divided by `visibleFraction` (0.48 at rest). **A `UIScrollView` carries it.** The virtual width is the content size, and the insets are half a view on each side. So `contentOffset.x == progress·virtualWidth - centerX`, and both ends of the track park under the center. UIKit supplies the drag, the deceleration, and the rubber-band at both ends. `decelerationRate` is `Fast`.
-
-The view is split like the mac's. `WaveformScrubberView.mm` is the core: the scroll, the zoom, the renderer and theme, the window it draws, progress, accessibility, `cancelInteraction`, `resetWaveformContentState`, layout, and showing a waveform. `+Loading.mm` is the loading indicator. `+Gestures.mm` is the touch scrub, the tap, and the pinch. `WaveformScrubberViewInternal.h` holds the ivars and the cross-file methods. It is Objective-C++ only, because it imports `WaveformRenderer.h`.
 
 ### Zoom
 

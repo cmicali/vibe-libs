@@ -36,7 +36,7 @@ renderer.theme = [WaveformTheme themeForIdentifier:SETTINGS_VALUE_WAVEFORM_THEME
 
 ## ObjC++ boundary
 
-**Keep C++ types out of any header a plain Objective-C `.m` imports.** `WaveformTheme.h`, `WaveformZoomMath.h`, `WaveformRendererRegistry.h`, and the two math headers are plain Objective-C. `WaveformBarMath.h` needs CoreGraphics for its rects. `WaveformRenderer.h` and `WaveformMorphEngine.h` bring in `AudioWaveform.h` and `<vector>`, so only `.mm` files may import them.
+**Keep C++ types out of any header a plain Objective-C `.m` imports.** `WaveformTheme.h`, `WaveformZoomMath.h`, `WaveformRendererRegistry.h`, and the two math headers are plain Objective-C. `WaveformBarMath.h` needs CoreGraphics for its rects. `WaveformRenderer.h` brings in `AudioWaveform.h` and `WaveformRaster.hpp`, so every renderer's header is C++ too. `WaveformMorphEngine.h` brings in `<vector>`. Only `.mm` files may import these headers.
 
 ## The theme
 

@@ -1,6 +1,6 @@
 # files/HTTP
 
-Ranged HTTP transfers, for files an app fetches itself rather than through a file provider. A download streams into a file as its bytes arrive. A ranged read and a probe read a file's bytes without downloading it. A resend continues a download rather than starting it over, and only for the same version. It also holds a fake of ranged HTTP serving, for tests and a debug channel (the plan's rule 8). It came from Vibe. It depends only on `core/Common`. It is Foundation only, and no file needs a platform half. It reads no app's settings, strings, or types.
+Ranged HTTP transfers, for files an app fetches itself rather than through a file provider. A download streams into a file as its bytes arrive. A ranged read and a probe read a file's bytes without downloading it. A resend continues a download rather than starting it over, and only for the same version. It also holds a fake of ranged HTTP serving, for tests and a debug channel (the plan's rule 8). It depends only on `core/Common`. It is Foundation only, and no file needs a platform half. It reads no app's settings, strings, or types.
 
 | File | Owns |
 | --- | --- |
@@ -49,12 +49,12 @@ Ranged HTTP transfers, for files an app fetches itself rather than through a fil
 
 **`VibeFakeHTTPProtocol` answers a session's requests with no network.** A subclass says what each request gets (`answerForRequest:`): a failure, a redirect, or a response and its body. The engine delivers it. `VibeFakeHTTPRangeStatus` is the one Range rule: 206, 416, or 200. The body goes out in 64 KB pieces after the answer's latency. It can hold, be cut by a lost connection, or be paced. A session takes the fake through `sessionConfiguration`, on the subclass that answers. The client takes that through `useSessionConfiguration:`.
 
-**Two fakes answer through it.** The tests' `HTTPStub` (`Tests/files/HTTP/`) scripts each answer, on a host of its own per test. `files/ShareLinks`' `VibeFakeHTTP` is the fake web server: a directory that answers as Dropbox, Google Drive, and iCloud would. This piece names no service. An app's fake of its own web API subclasses the engine too, as Vibe's fake Dropbox account does. A change to the engine reaches it.
+**Two fakes answer through it.** The tests' `HTTPStub` (`Tests/files/HTTP/`) scripts each answer, on a host of its own per test. `files/ShareLinks`' `VibeFakeHTTP` is the fake web server: a directory that answers as Dropbox, Google Drive, and iCloud would. This piece names no service. A fake of one web API subclasses the engine too, as `files/Dropbox`' `VibeFakeDropbox` does. A change to the engine reaches it.
 
 **TRAP: a lost connection waits until the task holds the bytes sent before it.** Sent at once, the failure overtakes them, and the session resends the whole request itself instead of the client's Range resend.
 
-**How the fake builds here.** Its header has no `#if DEBUG`, since no header here may carry one. Its `.m` wraps its whole body in `#if DEBUG`, so a release build compiles an empty object and ships none of it. Only debug-only code calls it. Its delivery queue is `vibe-libs.http.fake`.
+**How the fake builds here.** Its `.m` wraps its whole body in `#if DEBUG`, so a release build ships none of it. Only debug-only code calls it. Its delivery queue is `vibe-libs.http.fake`.
 
 ## Tests
 
-`Tests/files/HTTP/` holds the client's tests and the rules' tests. They run on macOS in Debug, with the headermap off. The client's tests run over `HTTPStub`, a scripted host per test, over this piece's fake. It sits beside them, since it is this piece's test double. RemoteFiles' and ShareLinks' test bundles search this directory for it, and Vibe's tests compile it from here. `HTTPStub.h` also holds `PatternBytes`, a byte pattern that shows a misplaced range read, and `StatOf`. A wait for what must happen uses `VIBE_TEST_HANG_TIMEOUT`, and a gate the test releases uses `VIBE_TEST_GATE_TIMEOUT`.
+`Tests/files/HTTP/` holds the client's tests and the rules' tests. The client's tests run over `HTTPStub`, a scripted host per test, over this piece's fake. It sits beside them, since it is this piece's test double. The RemoteFiles, Dropbox, and ShareLinks test bundles search this directory for it, and Vibe's tests compile it from here. `HTTPStub.h` also holds `PatternBytes`, a byte pattern that shows a misplaced range read, and `StatOf`. A wait for what must happen uses `VIBE_TEST_HANG_TIMEOUT`, and a gate the test releases uses `VIBE_TEST_GATE_TIMEOUT`.

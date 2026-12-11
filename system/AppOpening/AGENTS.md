@@ -1,6 +1,6 @@
 # system/AppOpening
 
-On the mac, one open request from the batches Launch Services splits it into, delivered in order. Launch Services can split one multi-file open into several batches. An app then expands each batch at its own pace, as a folder walk or a playlist read. Two classes handle those two shapes. It depends only on `core/Common`, for the scheduler type. It came from Vibe. None of it reads an app's settings, strings, or types. **It is macOS only**, so its files sit in its `Mac/` half and no iOS target lists its template.
+On the mac, one open request from the batches Launch Services splits it into, delivered in order. Launch Services can split one multi-file open into several batches. An app then expands each batch at its own pace, as a folder walk or a playlist read. Two classes handle those two shapes. It depends only on `core/Common`, for the scheduler type. None of it reads an app's settings, strings, or types. **It is macOS only**, so its files sit in its `Mac/` half and no iOS target lists its template.
 
 | File | Owns |
 | --- | --- |
@@ -47,6 +47,6 @@ The sink gets each batch unexpanded, with whether it appends. Expanding it is th
 
 ## Tests
 
-`Tests/system/AppOpening/Mac/` holds `OpenBurstCoalescerTests`, 14 tests, and `OpenRequestCoordinatorTests`, 21. The coalescer's cover the burst's shape, deliberate opens, a burst that straddles launch, the launch order, and the argument scan. The coordinator's cover ordering, supersession, `invalidate`, the straggler deadline, holds, a first append that stays an append, and a request in parts. Each scheduler is injected and keeps its blocks, so a quiet period or a deadline elapses only when a test fires it. The rows are file URLs.
+`Tests/system/AppOpening/Mac/` holds `OpenBurstCoalescerTests` and `OpenRequestCoordinatorTests`. Each scheduler is injected and keeps its blocks, so a quiet period or a deadline elapses only when a test fires it. The rows are file URLs.
 
 Vibe keeps its open funnel: what each way of opening calls, its link resolving and holds, the close that invalidates the coordinator, and its launch sequence.

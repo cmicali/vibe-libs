@@ -1,6 +1,6 @@
 # tools/strings
 
-An app's strings extraction and catalog checks. **It is scripts, not code an app compiles**, so it has no template and no targets. An app runs the scripts from its checkout of this repo and passes its own config file. It came from Vibe. The scripts run on a Mac with Xcode's command line tools and `jq`, under the system's bash 3.2.
+An app's strings extraction and catalog checks. **It is scripts, not code an app compiles**, so it has no template and no targets. An app runs the scripts from its checkout of this repo and passes its own config file. The scripts run on a Mac with Xcode's command line tools and `jq`, under the system's bash 3.2.
 
 | Script | What it does |
 | --- | --- |
@@ -70,26 +70,7 @@ An app runs them from make targets of its own. Any script of the app's that need
 | `STRINGS_SUBSET_CATALOG` | with a subset | The subset's catalog. Its basename is the main catalog's, so the table keeps its name. |
 | `STRINGS_SUBSET_SOURCES` | with a subset | The directories whose sources may name only the subset's keys. |
 
-Vibe's config is `Resources/strings-config.sh` in its own repo:
-
-```bash
-STRINGS_ROOT=..
-
-STRINGS_REGISTRY=Vibe/Common/VibeStrings.h
-STRINGS_MACROS=STR_
-STRINGS_CATALOG=Resources/Localizable.xcstrings
-STRINGS_SOURCES=(Vibe)
-STRINGS_SKIP=('*/Debug/*')
-STRINGS_CATALOGS=(Resources/Localizable.xcstrings Resources/InfoPlist.xcstrings Resources/ThemeNames.xcstrings)
-STRINGS_UPDATE='make strings'
-STRINGS_GUIDE='The vibe-strings skill has the register, quote and terminology conventions.'
-
-STRINGS_SUBSET=widget
-STRINGS_SUBSET_KEYS=widget.
-STRINGS_SUBSET_MACROS=STR_WIDGET_
-STRINGS_SUBSET_CATALOG=VibeWidget/Localizable.xcstrings
-STRINGS_SUBSET_SOURCES=(VibeWidget Vibe/iOS/Widget)
-```
+Vibe's config is `Resources/strings-config.sh` in its repo. The self-test's config, `Tests/tools/strings/Fixture/strings-config.sh`, sets every key, with a subset.
 
 ## What stays in each app
 
@@ -97,6 +78,6 @@ The registry, the catalogs, the config, and the translations are the app's. So a
 
 ## The self-test
 
-`make test-strings` runs `Tests/tools/strings/strings-test.sh`. Each case copies `Tests/tools/strings/Fixture/`, a tiny app with a registry, a source, a skipped directory, an extension, two catalogs in English and German, and a config. It runs the scripts there and checks the exit status and the message. The cases cover a clean pass, a byte-identical rewrite, a new key, a reword, two defaults, a lost specifier, a stray extension key, a stale subset, a plural's forms written, checked, and reworded, a plural key that a later key leaves alone, a deleted plural key left stale, a singular whose specifiers differ, a translated singular with no number, a plural with no declared singular, a config with no subset, a registry with none of the config's macros, a missing config, and GitHub mode. CI runs it. A change to a script gets a case.
+`make test-strings` runs `Tests/tools/strings/strings-test.sh`. Each case copies `Tests/tools/strings/Fixture/`, a tiny app with a registry, a source, a skipped directory, an extension, two catalogs in English and German, and a config. It runs the scripts there and checks the exit status and the message. CI runs it. A change to a script gets a case.
 
 **TRAP: `extract-strings.sh` checks for a macro of the config's prefix before it lists them.** Under `pipefail` an empty `grep` stops the script, so an error placed after it can never print. The self-test pins the message.

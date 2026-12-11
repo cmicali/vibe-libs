@@ -1,6 +1,6 @@
 # files/DiskCache
 
-A bounded disk cache over the system's SQLite, `VibeCacheStore`, and what is left of the PINCache stores the releases before it kept. It depends on `core/Common` and links SQLite by flag. It came from Vibe. `media/Metadata`'s cache keeps its tags and art in one `VibeCacheStore`, and `waveform/WaveformLoading`'s cache keeps its entries in another.
+A bounded disk cache over the system's SQLite, `VibeCacheStore`, and what is left of the PINCache stores the releases before it kept. It depends on `core/Common` and links SQLite by flag. `media/Metadata`'s cache keeps its tags and art in one `VibeCacheStore`, and `waveform/WaveformLoading`'s cache keeps its entries in another.
 
 ## What is left of PINCache
 
@@ -22,7 +22,7 @@ A bounded disk cache over the system's SQLite, `VibeCacheStore`, and what is lef
 
 ## Tests
 
-`PINCacheVibeAudioCacheTests` holds the tests of the removal, which came from Vibe. They lay out every name a release shipped, keep the current stores, another store, and a directory that is no store, and remove the rest. A missing directory is a no-op. They also pin the old stores' names to the ones PINDiskCache's key encoder gave, and the default age to the store's. `Tests/Support/LegacyCacheFixtures.h` writes an old store's entry as PINDiskCache filed it, for the imports' tests. `waveform/WaveformLoading`'s tests and `media/Metadata`'s each check that their store's name follows the rule. The minimal consumer makes a `VibeCacheStore` under a temporary root, writes an entry, and reads the usage back, as an app would.
+`PINCacheVibeAudioCacheTests` holds the tests of the removal. They lay out every name a release shipped. They also pin the old stores' names to the ones PINDiskCache's key encoder gave, and the default age to the store's. `Tests/Support/LegacyCacheFixtures.h` writes an old store's entry as PINDiskCache filed it, for the imports' tests. `waveform/WaveformLoading`'s tests and `media/Metadata`'s each check that their store's name follows the rule. The minimal consumer makes a `VibeCacheStore` under a temporary root, writes an entry, and reads the usage back, as an app would.
 
 ## History: PINDiskCache's measures
 
@@ -71,4 +71,4 @@ Until 2026-11-19 each cache was a PINDiskCache folder of one file for each entry
 
 Here PINCache measured slower and larger than the numbers above, which came from another tool. The store beats both. Over 250,000 tag entries, with the file not yet in the system's cache, a first hit read from the disk: 111 µs median for the bytes, 220 µs decoded, and the first write 1.4 ms. Run again, they were 7 µs, 10 µs, and 0.21 ms. `media/Metadata`'s AGENTS.md has the store measured under the metadata cache, a cold run of first hits included. The launch to an app's first screen is measured in the app that bumps to it.
 
-**Its tests**, in `VibeCacheStoreTests`, root a store in a temporary directory: writes in a row and in a file, replacements, removals, moves, removing everything, the usage, a trim by use over entries and shared items, the age limit from the last use, a reopening, one open at a time, a closed store, a database that will not open, a crash between a file's write and its row, a file of the wrong size, a read while the writer is busy, the formats, and shared items, one part of which may go alone, and the marks: an empty store, the age limit since the mark, a reopening, no age limit, and a renewal. `waveform/WaveformLoading`'s `AudioWaveformStoreTests` cover the import's adoption, through that piece. Two seams, each empty outside DEBUG, move the store's today and write the uses now.
+**Its tests**, in `VibeCacheStoreTests`, root a store in a temporary directory. `waveform/WaveformLoading`'s `AudioWaveformStoreTests` cover the import's adoption, through that piece. Two seams, each empty outside DEBUG, move the store's today and write the uses now.

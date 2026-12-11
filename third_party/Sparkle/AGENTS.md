@@ -8,7 +8,7 @@
 
 ## Building
 
-**The template compiles nothing.** It adds the framework as a dependency of the app's target. That links it, embeds it in the product's `Frameworks`, and signs it there on copy, with the target's own identity. So the app needs `@executable_path/../Frameworks` in `LD_RUNPATH_SEARCH_PATHS`, as any app with an embedded framework does. Nothing in `bin/` or `LICENSE.txt` joins a project.
+**The template compiles nothing.** It adds the framework as a dependency of the app's target. That links it, embeds it in the product's `Frameworks`, and signs it there on copy, with the target's own identity. So the app needs `@executable_path/../Frameworks` in `LD_RUNPATH_SEARCH_PATHS`. Nothing in `bin/` or `LICENSE.txt` joins a project.
 
 **TRAP: an app built locally with an ad hoc signature runs without the hardened runtime.** Under it, library validation refuses Sparkle in an ad hoc app, since the two have different Team IDs, and the app dies at launch. A distribution build turns the hardened runtime on and signs the app and the framework under one team. Notarization requires that.
 

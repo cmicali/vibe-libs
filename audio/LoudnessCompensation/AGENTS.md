@@ -16,7 +16,7 @@ Loudness compensation: at a lower listening level, ears hear less bass and trebl
 
 **Gauss-Newton fits** the gains at the ISO frequencies and on a logarithmic grid up to 16 kHz or Nyquist. The grid includes DC and Nyquist. Each round gives more weight to the largest errors. Regularization keeps neighbouring bands from trading large, opposing gains. When the response approaches the cap, the fitter lowers the target ceiling and continues from the last gains. It multiplies the individual bands’ powers and takes the logarithm once per point and solves only one triangle of the symmetric normal matrix.
 
-**Accuracy and cost.** The rendered impulse stays within 1.5 dB of the independent ISO calculation between 20 Hz and 16 kHz or Nyquist. The sweep covers 8, 11.025, 16, 22.05, 24, 32, 44.1, 48, 96, 192, and 384 kHz. At 44.1, 96, and 192 kHz a full 0.25–83 dB sweep took about 1–2 ms at the median and 2–3 ms at p95 on Apple silicon with `-O3`. PR #246 records the wall-time maxima and machine load. The tests measure a low-level impulse so that peak protection stays idle. `VibeLoudnessCompensationResponseDB` gives the settled small-signal response.
+**Accuracy and cost.** The rendered impulse stays within 1.5 dB of the independent ISO calculation between 20 Hz and 16 kHz or Nyquist. The sweep covers 8, 11.025, 16, 22.05, 24, 32, 44.1, 48, 96, 192, and 384 kHz. At 44.1, 96, and 192 kHz a full 0.25–83 dB sweep took about 1–2 ms at the median and 2–3 ms at p95 on Apple silicon with `-O3`. This repo's pull request #246 records the wall-time maxima and machine load. The tests measure a low-level impulse so that peak protection stays idle. `VibeLoudnessCompensationResponseDB` gives the settled small-signal response.
 
 ## The stage
 

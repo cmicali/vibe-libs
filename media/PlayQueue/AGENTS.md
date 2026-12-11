@@ -1,6 +1,6 @@
 # media/PlayQueue
 
-The play queue: an order over an app's own entries, with repeat, shuffle, and what follows a track's end. It depends on nothing, not even `core/Common`, since nothing here logs. Beside Foundation, its only import is its own `RepeatMode.h`. It came from Vibe. None of it reads an app's settings, strings, or types. It opens no file and touches no player.
+The play queue: an order over an app's own entries, with repeat, shuffle, and what follows a track's end. It depends on nothing, not even `core/Common`, since nothing here logs. Beside Foundation, its only import is its own `RepeatMode.h`. None of it reads an app's settings, strings, or types. It opens no file and touches no player.
 
 | File | Owns |
 | --- | --- |
@@ -8,8 +8,6 @@ The play queue: an order over an app's own entries, with repeat, shuffle, and wh
 | `RepeatMode.h` | `VibeRepeatMode`: Off, One, and All, with MPRepeatType's raw values, so Now Playing converts by cast |
 
 ## Entries
-
-`VibePlaylist.h` states each method's contract. This doc holds the rules a caller is checked against.
 
 **A row's identity is the object.** The queue holds opaque entries. It keeps each one, hands the same object back, and never copies or compares it by content. Its entry-to-row map is keyed by pointer, so two entries for one file stay two rows. The app mints a fresh entry per row. Recreating rows from URLs would throw away what the app installed on each one and defeat every identity check.
 

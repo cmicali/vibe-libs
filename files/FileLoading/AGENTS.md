@@ -1,6 +1,6 @@
 # files/FileLoading
 
-From a path to bytes an app can read. The file may be local, a cloud placeholder that must download first, a file still downloading, or a file on a slow network share. Every request for one file shares one download and one open. The file the user is waiting on goes first, and background reads step aside. It depends on `core/Common` and on `audio/AudioTypes`, for the extensions whose tags read by range. It came from Vibe. None of it reads an app's settings, strings, or types. It never names the handle it serves. The app's opener makes the handle.
+From a path to bytes an app can read. The file may be local, a cloud placeholder that must download first, a file still downloading, or a file on a slow network share. Every request for one file shares one download and one open. The file the user is waiting on goes first, and background reads step aside. It depends on `core/Common` and on `audio/AudioTypes`, for the extensions whose tags read by range. None of it reads an app's settings, strings, or types. It never names the handle it serves. The app's opener makes the handle.
 
 `Claim/` decides which open runs, and when. `Transfer/` moves the bytes and reports how far they have come. `PlaceholderFiles` and the fake cloud sit at the top, because both groups ask them.
 
@@ -18,11 +18,12 @@ From a path to bytes an app can read. The file may be local, a cloud placeholder
 | `Transfer/CloudTransferRegistry` | which files are on the wire |
 | `Transfer/DownloadProgressMonitor`, `Transfer/DownloadProgressSourceAdapters`, `Transfer/DownloadProgressRules.h` | how far one transfer has come, for the registry |
 | `Transfer/CloudFileMaterializer` | the abortable download of a placeholder, a provider's or a remote one |
+| `Transfer/CloudListingFetcher` | a provider's directory listings, and a small file such as a CUE sheet, fetched on purpose for what a background walk could not read. Its wait cannot be interrupted, so it never runs on main |
 | `Transfer/CloudFileAvailability` | how much of a file is readable while a writer fetches it |
 | `Transfer/NetworkReadAhead` | the read-ahead of a file on a network mount: its thread, its blocks, its retries, and its orphans. It is a writer of a `CloudFileAvailability` |
 | `Transfer/NetworkReadAheadRules.h`, `Transfer/NetworkReadAheadMath.h` | which files read ahead, and how far a play's read-ahead fetches |
 | `Transfer/CloudFileMaterializerInternal.h`, `Transfer/CloudTransferRegistryInternal.h`, `Transfer/DownloadProgressMonitorInternal.h`, `Transfer/DownloadProgressSourceAdaptersInternal.h` | what the seams and the tests reach: the materializer's token and cancel, the registry's publication edges and monitor factory, the monitor's two-step start, and the adapters' query and subscriber injection |
-| `VibeFakeCloud` and the five `+Debug` seams | the fake file provider and its injection points (The fake cloud, below) |
+| `VibeFakeCloud` and the six `+Debug` seams | the fake file provider and its injection points (The fake cloud, below) |
 
 The player's side of an open, the deadline, progress identity, and prefetch, is in `audio/Player/AGENTS.md`. Vibe's `docs/file-loading-spec.md` states the behavior it observes. Vibe's root `AGENTS.md` keeps three guarantees this piece implements: the foreground open outranks background downloads, the six-run handle ceiling, and a row shows the loading bar only while a transfer is running.
 
@@ -201,16 +202,17 @@ They look like one thing and are opposites in the two ways that matter. The moni
 
 **`AudioLoadingConfiguration` is immutable once built, and its diagnostic surface is for tests and an app's debug channel only.** The safe tuning surface is the background lane width, the local parse concurrency, and the prefetch depth. The interactive lanes, pending bounds, grace, retry count, and `openTimeouts` are diagnostic. The `(Debug)` category and the tests replace them. Production code never does.
 
-**The error domains start `vibe-libs.fileloading`.** They are `vibe-libs.fileloading.materialization`, `vibe-libs.fileloading.open`, and `vibe-libs.fileloading.configuration` (`VibeAudioFileMaterializationErrorDomain`, `VibeAudioFileOpenErrorDomain`, and `VibeAudioLoadingConfigurationErrorDomain`). The fake cloud's failures are `vibe-libs.fileloading.fake-cloud`.
+**The error domains start `vibe-libs.fileloading`.** They are `vibe-libs.fileloading.materialization`, `vibe-libs.fileloading.open`, and `vibe-libs.fileloading.configuration` (`VibeAudioFileMaterializationErrorDomain`, `VibeAudioFileOpenErrorDomain`, and `VibeAudioLoadingConfigurationErrorDomain`). The fake cloud's failures are `vibe-libs.fileloading.fake-cloud`. `CloudListingFetcher`'s domain is the exception: `VibeCloudFetchErrorDomain`, spelled as its name.
 
 ## The debug seams and the fake cloud
 
 **How a seam builds here.** Its header has no `#if DEBUG`, since no header here may carry one. Its `.m` wraps its whole body in `#if DEBUG`, so a release build compiles an empty object and ships none of it. This repo's tests build Debug, so they test it. An app's debug configuration must define `DEBUG`. A call from code that also builds in release fails to link. So only debug-only code calls a seam. The template compiles the seams in every configuration, because a template cannot know an app's configuration names. A shipping file imports a seam's header only to call it in debug code.
 
-The five `+Debug` categories each sit beside the class they open:
+The six `+Debug` categories each sit beside the class they open:
 - `AudioFileMaterializationCoordinator+Debug` reads the admission counters, and can hang stage 2's opens of one basename until released.
 - `AudioLoadingConfiguration+Debug` reads a configuration as a dictionary, and builds one from `key=value` arguments.
 - `CloudFileMaterializer+Debug` runs a fake transfer of a fixed duration in place of a coordinated read.
+- `CloudListingFetcher+Debug` answers a listing fetch and a file fetch in place of the provider. The file fetch's limit is still checked.
 - `DownloadProgressMonitor+Debug` replaces a monitor's sources with a fake fraction.
 - `PlaceholderFiles+Debug` installs a dataless probe for files, and one for directories, and tallies a real provider's stats per directory.
 
@@ -218,7 +220,7 @@ The five `+Debug` categories each sit beside the class they open:
 
 **`NetworkReadAhead+Debug.h` declares the read-ahead's own hooks**, so a test plays a local file as if it were on a share. Their statics and functions live in `NetworkReadAhead.m` under `#if DEBUG`. The mount rule forces the rule per URL. The before-read hook runs on the read-ahead thread before each `pread`, outside every lock. It can throttle a read, stall it, fail it with an errno, or end the file there. The retry scale multiplies the pause before a failed read is tried again. Two counts are read back: the threads alive, and those orphaned inside a read. Both are process-wide, so a test sets them for its own URLs and clears them in `tearDown`. **TRAP: the rule and the hook are set on a test's thread and read on open and read-ahead threads, so both are read under a lock.** An unlocked read of a block global is a retain racing a release. `audio/Decode`'s file handle forwards to them, so its read-ahead tests drive the same hooks.
 
-**`VibeFakeCloud` stands in for a file provider.** Chosen files answer as placeholders, each takes a fixed time to download, and a cancel leaves the file a placeholder. It injects at exactly three points: `PlaceholderFiles`' dataless probe, `CloudFileMaterializer`'s transfer, and `DownloadProgressMonitor`'s reporting. Everything above them runs unchanged. An app's debug channel installs it. **TRAP: its progress seam replaces the monitor's real sources rather than joining them** (`DownloadProgressMonitor+Debug.h`). Under a fake transfer the file on disk is genuinely local, so the allocated-size poll would answer 100% on its first tick.
+**`VibeFakeCloud` stands in for a file provider.** Chosen files answer as placeholders, each takes a fixed time to download, and a cancel leaves the file a placeholder. It injects at exactly four points: `PlaceholderFiles`' dataless probes, for files and for directories, `CloudFileMaterializer`'s transfer, `CloudListingFetcher`'s fetches, and `DownloadProgressMonitor`'s reporting. Everything above them runs unchanged. An app's debug channel installs it. **TRAP: its progress seam replaces the monitor's real sources rather than joining them** (`DownloadProgressMonitor+Debug.h`). Under a fake transfer the file on disk is genuinely local, so the allocated-size poll would answer 100% on its first tick.
 
 **The fake sees downloads, not reads.** Its statistics and trace count each transfer: requested, started, completed, and cancelled. Under it a placeholder is a local file. So a read that skips `isDatalessFile:` and the materializer succeeds, downloads nothing, and leaves no mark in its counts. No single point opens a placeholder's bytes: a tag parse, a decoder's open, and a sheet's read each open the file themselves. So a test that claims nothing read a placeholder also checks the files' access times. It sets them long before their mtime, and a read it expects shows that the volume records reads (`media/FolderScan`'s `testAScanOverTheFakeCloudReadsNoPlaceholder`).
 
