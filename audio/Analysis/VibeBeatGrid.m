@@ -1,9 +1,9 @@
 //
-//  AudioBeatGrid.m
+//  VibeBeatGrid.m
 //  vibe-libs
 //
 
-#import "AudioBeatGrid.h"
+#import "VibeBeatGrid.h"
 #include <math.h>
 
 static NSString *const kVersionKey = @"version";
@@ -20,7 +20,7 @@ static NSString *const kBeatsPerBarKey = @"beatsPerBar";
 // grid rather than misreading it.
 static const NSInteger kPropertyListVersion = 1;
 
-@implementation AudioBeatGridAnchor
+@implementation VibeBeatGridAnchor
 
 - (nullable instancetype)initWithTime:(double)time
                                  beat:(NSInteger)beat
@@ -44,10 +44,10 @@ static const NSInteger kPropertyListVersion = 1;
 }
 
 - (BOOL)isEqual:(id)object {
-    if (![object isKindOfClass:[AudioBeatGridAnchor class]]) {
+    if (![object isKindOfClass:[VibeBeatGridAnchor class]]) {
         return NO;
     }
-    AudioBeatGridAnchor *other = object;
+    VibeBeatGridAnchor *other = object;
     return other.time == _time && other.beat == _beat && other.barBeat == _barBeat
         && other.beatsPerBar == _beatsPerBar;
 }
@@ -63,9 +63,9 @@ static const NSInteger kPropertyListVersion = 1;
 
 @end
 
-@implementation AudioBeatGrid
+@implementation VibeBeatGrid
 
-- (nullable instancetype)initWithAnchors:(NSArray<AudioBeatGridAnchor *> *)anchors
+- (nullable instancetype)initWithAnchors:(NSArray<VibeBeatGridAnchor *> *)anchors
                               finalTempo:(double)finalTempo
                               confidence:(double)confidence
                            barConfidence:(double)barConfidence {
@@ -114,7 +114,7 @@ static BOOL VibeWholeNumber(NSNumber *number, NSInteger *value) {
         || ![confidence isKindOfClass:[NSNumber class]] || ![barConfidence isKindOfClass:[NSNumber class]]) {
         return nil;
     }
-    NSMutableArray<AudioBeatGridAnchor *> *anchors = [NSMutableArray arrayWithCapacity:anchorList.count];
+    NSMutableArray<VibeBeatGridAnchor *> *anchors = [NSMutableArray arrayWithCapacity:anchorList.count];
     for (NSDictionary *entry in anchorList) {
         if (![entry isKindOfClass:[NSDictionary class]]) {
             return nil;
@@ -130,7 +130,7 @@ static BOOL VibeWholeNumber(NSNumber *number, NSInteger *value) {
             || !VibeWholeNumber(beatsPerBar, &beatsPerBarValue)) {
             return nil;
         }
-        AudioBeatGridAnchor *anchor = [[AudioBeatGridAnchor alloc] initWithTime:time.doubleValue
+        VibeBeatGridAnchor *anchor = [[VibeBeatGridAnchor alloc] initWithTime:time.doubleValue
                                                                            beat:beatValue
                                                                         barBeat:barBeatValue
                                                                     beatsPerBar:beatsPerBarValue];
@@ -150,10 +150,10 @@ static BOOL VibeWholeNumber(NSNumber *number, NSInteger *value) {
 }
 
 - (BOOL)isEqual:(id)object {
-    if (![object isKindOfClass:[AudioBeatGrid class]]) {
+    if (![object isKindOfClass:[VibeBeatGrid class]]) {
         return NO;
     }
-    AudioBeatGrid *other = object;
+    VibeBeatGrid *other = object;
     return [other.anchors isEqualToArray:_anchors] && other.finalTempo == _finalTempo
         && other.confidence == _confidence && other.barConfidence == _barConfidence;
 }
@@ -200,31 +200,31 @@ static BOOL VibeWholeNumber(NSNumber *number, NSInteger *value) {
     if (i + 1 >= _anchors.count) {
         return 60.0 / _finalTempo;
     }
-    AudioBeatGridAnchor *a = _anchors[i], *b = _anchors[i + 1];
+    VibeBeatGridAnchor *a = _anchors[i], *b = _anchors[i + 1];
     return (b.time - a.time) / (double)(b.beat - a.beat);
 }
 
 - (double)timeOfBeat:(NSInteger)beat {
     NSUInteger i = [self anchorIndexForBeat:beat];
-    AudioBeatGridAnchor *anchor = _anchors[i];
+    VibeBeatGridAnchor *anchor = _anchors[i];
     return anchor.time + (double)(beat - anchor.beat) * [self periodFromAnchor:i];
 }
 
 - (double)beatAtTime:(double)time {
     NSUInteger i = [self anchorIndexForTime:time];
-    AudioBeatGridAnchor *anchor = _anchors[i];
+    VibeBeatGridAnchor *anchor = _anchors[i];
     return (double)anchor.beat + (time - anchor.time) / [self periodFromAnchor:i];
 }
 
 - (NSInteger)barBeatOfBeat:(NSInteger)beat {
-    AudioBeatGridAnchor *anchor = _anchors[[self anchorIndexForBeat:beat]];
+    VibeBeatGridAnchor *anchor = _anchors[[self anchorIndexForBeat:beat]];
     NSInteger count = (beat - anchor.beat + anchor.barBeat) % anchor.beatsPerBar;
     return count < 0 ? count + anchor.beatsPerBar : count;
 }
 
 - (NSDictionary<NSString *, id> *)propertyList {
     NSMutableArray *anchors = [NSMutableArray arrayWithCapacity:_anchors.count];
-    for (AudioBeatGridAnchor *anchor in _anchors) {
+    for (VibeBeatGridAnchor *anchor in _anchors) {
         [anchors addObject:@{
             kTimeKey : @(anchor.time),
             kBeatKey : @(anchor.beat),

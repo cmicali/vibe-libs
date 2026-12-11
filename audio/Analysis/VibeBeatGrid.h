@@ -1,5 +1,5 @@
 //
-//  AudioBeatGrid.h
+//  VibeBeatGrid.h
 //  vibe-libs
 //
 //  A beat grid: where a track's beats fall, and which beat of its bar each
@@ -21,7 +21,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@interface AudioBeatGridAnchor : NSObject <NSCopying>
+@interface VibeBeatGridAnchor : NSObject <NSCopying>
 
 // Nil unless time is finite, beatsPerBar is at least 1, and barBeat is in
 // 0 ..< beatsPerBar.
@@ -42,11 +42,11 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
-@interface AudioBeatGrid : NSObject <NSCopying>
+@interface VibeBeatGrid : NSObject <NSCopying>
 
 // Nil unless there is at least one anchor, the anchors rise in both beat and
 // time, finalTempo is positive and finite, and both confidences are in 0...1.
-- (nullable instancetype)initWithAnchors:(NSArray<AudioBeatGridAnchor *> *)anchors
+- (nullable instancetype)initWithAnchors:(NSArray<VibeBeatGridAnchor *> *)anchors
                               finalTempo:(double)finalTempo
                               confidence:(double)confidence
                            barConfidence:(double)barConfidence NS_DESIGNATED_INITIALIZER;
@@ -57,7 +57,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)init NS_UNAVAILABLE;
 
 // One or more, in order of beat and of time.
-@property (nonatomic, readonly, copy) NSArray<AudioBeatGridAnchor *> *anchors;
+@property (nonatomic, readonly, copy) NSArray<VibeBeatGridAnchor *> *anchors;
 // The tempo after the last anchor, in beats a minute. It is not rounded.
 @property (nonatomic, readonly) double finalTempo;
 // How well the beats fit the audio, from 0 to 1.

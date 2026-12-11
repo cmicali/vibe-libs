@@ -1,5 +1,5 @@
 //
-//  AudioBeatGridAnalyzer.h
+//  VibeBeatGridAnalyzer.h
 //  vibe-libs
 //
 //  A streaming beat grid finder, fed like AudioBPMAnalyzer and beside it:
@@ -20,11 +20,11 @@
 //
 
 #import <Foundation/Foundation.h>
-#import "AudioBeatGrid.h"
+#import "VibeBeatGrid.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
-@interface AudioBeatGridAnalyzer : NSObject
+@interface VibeBeatGridAnalyzer : NSObject
 
 - (instancetype)initWithSampleRate:(double)sampleRate;
 - (instancetype)init NS_UNAVAILABLE;
@@ -36,7 +36,7 @@ NS_ASSUME_NONNULL_BEGIN
 // double it, in that order. An app shows the one whose tempo matches the
 // tempo it shows. Empty where the tempo analyzer answers 0. Call it once,
 // after every sample has been fed in.
-- (NSArray<AudioBeatGrid *> *)finish;
+- (NSArray<VibeBeatGrid *> *)finish;
 
 // What the tempo analyzer answered, valid after finish: the same value an
 // AudioBPMAnalyzer fed the same samples answers.
