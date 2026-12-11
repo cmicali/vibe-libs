@@ -470,8 +470,7 @@ static ArtworkLoadRegistry *VibeExistingArtworkLoadRegistry(void) {
             thumbnailProvider = _archivedThumbnailProvider;
             archivedProvider = _archivedDisplayArtProvider;
             if (!thumbnailProvider && !archivedProvider) {
-                LogDebug(@"Thumb request %@: no bytes and no archived art — dead end",
-                         _sourceFilePath.lastPathComponent);
+                LogDebugFor(_sourceFilePath.lastPathComponent, @"Thumb request: no bytes and no archived art, a dead end");
                 return NO;
             }
         }

@@ -779,7 +779,7 @@ static NSString *const kNoArtMarker = @"";
     // is not probed. A later grant clears this answer
     // (invalidateDirectoriesSettledWithoutGrant).
     if (![self currentAccessProvider](directory)) {
-        LogDebug(@"No folder grant for %@ — skipping folder art", directory);
+        LogDebugFor(directory, @"No folder grant, so no folder art");
         if ([self settleDirectory:directory artPath:nil answerGeneration:answerGeneration withoutGrant:YES] &&
                 didSettle) {
             *didSettle = YES;
@@ -845,10 +845,10 @@ static NSString *const kNoArtMarker = @"";
             [self touchLocked:entry];
         }
         os_unfair_lock_unlock(&_lock);
-        LogDebug(@"No folder grant for %@ — skipping folder art read", directory);
+        LogDebugFor(directory, @"No folder grant, so no folder art read");
         return nil;
     }
-    LogDebug(@"Loading folder art %@", artPath);
+    LogDebugFor(artPath, @"Loading folder art");
     __block NSData *data = nil;
     BOOL inCloud = NO;
     if (self.holdsCloudCovers) {
@@ -887,15 +887,15 @@ static NSString *const kNoArtMarker = @"";
     else if (entry) {
         entry.readFailures = (uint8_t)(entry.readFailures + 1);
         if (entry.readFailures >= kMaxArtReadFailures) {
-            LogWarn(@"Folder art at %@ failed to read %u times — the folder counts as having none",
-                    artPath, kMaxArtReadFailures);
+            LogWarnFor(artPath, @"Folder art failed to read %u times, so the folder counts as having none",
+                       kMaxArtReadFailures);
             [self settleEntryLocked:entry artPath:nil];
             [_thumbnails removeObjectForKey:directory];
             [_displayImages removeObjectForKey:directory];
             settledArtless = YES;
         }
         else {
-            LogWarn(@"Folder art at %@ could not be read; keeping it for another try", artPath);
+            LogWarnFor(artPath, @"Folder art could not be read; keeping it for another try");
         }
     }
     os_unfair_lock_unlock(&_lock);
@@ -916,7 +916,7 @@ static NSString *const kNoArtMarker = @"";
     if (image) {
         return image;
     }
-    LogWarn(@"Folder art at %@ could not be decoded", artPath);
+    LogWarnFor(artPath, @"Folder art could not be decoded");
     os_unfair_lock_lock(&_lock);
     FolderArtEntry *entry = [self currentEntryLocked:directory answerGeneration:answerGeneration artPath:artPath];
     if (entry) {
