@@ -37,6 +37,8 @@ static inline NSString *_Nullable VibeWaveformEntryKey(id<VibePlayableItem> trac
 @property (nonatomic) VibeWaveformAnalysis analysis;
 // scanResultsForTrack:'s: its decode files nothing.
 @property (nonatomic) BOOL resultsOnly;
+// Asked with urgent: it waits in the urgent line, not the scans' line.
+@property (nonatomic) BOOL urgent;
 // done is filed for a scan, and analyzed for a scan for results alone.
 @property (nonatomic, copy, nullable) void (^completion)(BOOL done);
 @property (atomic) BOOL cancelled;
@@ -64,6 +66,14 @@ static inline NSString *_Nullable VibeWaveformEntryKey(id<VibePlayableItem> trac
     // back is skipped when it reaches the head.
     NSMutableArray<VibeWaveformScanToken *> *_waitingScans;
     VibeWaveformScanToken           *_runningScan;
+    // The urgent scans: a line of their own, run one at a time on a lane at
+    // user-initiated priority, ahead of the line above and through the
+    // foreground. The line's running scan pauses while one runs.
+    AudioWorkScheduler              *_urgentScanScheduler;
+    NSMutableArray<VibeWaveformScanToken *> *_urgentScans;
+    VibeWaveformScanToken           *_runningUrgentScan;
+    // Whether the line's running scan was last told to pause.
+    BOOL                            _runningScanPaused;
     // The coordinator's foreground, as its last edge said.
     BOOL                            _scanForeground;
     BOOL                            _scanObserving;

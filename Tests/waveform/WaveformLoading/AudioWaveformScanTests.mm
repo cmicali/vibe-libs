@@ -306,6 +306,80 @@ static const double kThrottledSeconds = 8;
     XCTAssertEqual(_cache.debugWaitingScans, 0u);
 }
 
+#pragma mark - Urgent scans
+
+// An urgent scan runs ahead of the line. The line's running scan pauses for
+// it, then reads on from where it stopped, so its entry is still the whole
+// file's. The waiting scan runs last.
+- (void)testAnUrgentScanGoesFirstAndTheRunningScanReadsOnAfter {
+    VibeTestTrack *slow = [self throttledTrack:20000];
+    CodableAudioWaveform *reference = [[[AudioWaveformLoader alloc] init] load:sThrottled.path];
+    VibeTestTrack *waiting = [self trackNamed:@"waiting.wav" seconds:2];
+    VibeTestTrack *urgent = [self trackNamed:@"urgent.wav" seconds:2];
+    NSMutableArray<VibeTestTrack *> *finished = [NSMutableArray array];
+    [_cache scanWaveformForTrack:slow completion:^(BOOL filed) {
+        XCTAssertTrue(filed);
+        [finished addObject:slow];
+    }];
+    [_cache scanWaveformForTrack:waiting completion:^(BOOL filed) {
+        [finished addObject:waiting];
+    }];
+    XCTAssertTrue(WaveformSpinUntil(^BOOL { return self->_observer.sinks.firstObject.frames > 0; }));
+    // The urgent decode, the next one made, holds after its first block until the running scan
+    // has parked, so the pause is shown, not just asked for.
+    AudioWaveformCache *cache = _cache;
+    __block BOOL parked = NO;
+    [_observer triggerNextDecodeAfter:kBlock block:^(NSUInteger fed) {
+        parked = WaveformWaitUntil(^BOOL { return cache.debugScanPauses >= 1; });
+    }];
+    [_cache scanResultsForTrack:urgent urgent:YES completion:^(BOOL analyzed) {
+        XCTAssertTrue(analyzed);
+        [finished addObject:urgent];
+    }];
+    XCTAssertTrue(WaveformSpinUntil(^BOOL { return finished.count == 3; }));
+    XCTAssertEqualObjects(finished, (@[urgent, slow, waiting]));
+    XCTAssertTrue(parked, @"the running scan parked while the urgent one ran");
+    WaveformRecordingSink *sink = _observer.sinks.firstObject;
+    XCTAssertEqual(sink.finishes, 1u, @"the same decode resumed, and ran to its end");
+    XCTAssertEqual(sink.frames, (NSUInteger)(44100 * kThrottledSeconds), @"every frame once");
+    XCTAssertTrue(SameBins([self filedWaveform:slow], reference), @"read on from where it stopped");
+    XCTAssertNil([self filedWaveform:urgent], @"a scan for results alone files nothing");
+}
+
+// An urgent scan doesn't wait for the foreground, and starts no scan of the
+// line while it is up.
+- (void)testAnUrgentScanRunsWhileTheForegroundIsActive {
+    VibeTestTrack *line = [self trackNamed:@"line.wav" seconds:2];
+    VibeTestTrack *urgent = [self trackNamed:@"urgent.wav" seconds:2];
+    [_foreground rise];
+    __block BOOL lineFiled = NO;
+    __block BOOL analyzed = NO;
+    [_cache scanWaveformForTrack:line completion:^(BOOL done) { lineFiled = done; }];
+    [_cache scanResultsForTrack:urgent urgent:YES completion:^(BOOL done) { analyzed = done; }];
+    XCTAssertTrue(WaveformSpinUntil(^BOOL { return analyzed; }));
+    XCTAssertFalse(lineFiled);
+    XCTAssertEqual(_observer.sinks.count, 1u, @"only the urgent scan decoded");
+    [_foreground settle];
+    XCTAssertTrue(WaveformSpinUntil(^BOOL { return lineFiled; }));
+}
+
+// Urgent scans run one at a time, in the order asked.
+- (void)testUrgentScansRunOneAtATimeInOrder {
+    NSMutableArray<VibeTestTrack *> *tracks = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 3; i++) {
+        [tracks addObject:[self trackNamed:[NSString stringWithFormat:@"urgent%lu.wav", (unsigned long)i] seconds:2]];
+    }
+    NSMutableArray<VibeTestTrack *> *finished = [NSMutableArray array];
+    for (VibeTestTrack *track in tracks) {
+        [_cache scanResultsForTrack:track urgent:YES completion:^(BOOL analyzed) {
+            [finished addObject:track];
+        }];
+    }
+    XCTAssertTrue(WaveformSpinUntil(^BOOL { return finished.count == tracks.count; }));
+    XCTAssertEqualObjects(finished, tracks);
+    XCTAssertEqual(_observer.mostLive, 1u, @"one decode at a time");
+}
+
 #pragma mark - Pausing for the foreground
 
 // No scan starts while an open the user waits on is active. The first

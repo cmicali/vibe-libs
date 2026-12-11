@@ -130,6 +130,16 @@ typedef VibeWaveformAnalysis (^VibeWaveformAnalysisProvider)(void);
 - (VibeWaveformScanToken *)scanResultsForTrack:(id<VibePlayableItem>)track
                                     completion:(void (^)(BOOL analyzed))completion;
 
+// The same, and when urgent, for a caller that waits on it. An urgent scan
+// goes ahead of every scan in the scans' line, runs at user-initiated
+// priority, and doesn't wait for an open the user waits on. The line's
+// running scan pauses while it runs, then reads on from where it stopped, so
+// its results are still the whole file's. Urgent scans run one at a time, in
+// the order asked.
+- (VibeWaveformScanToken *)scanResultsForTrack:(id<VibePlayableItem>)track
+                                        urgent:(BOOL)urgent
+                                    completion:(void (^)(BOOL analyzed))completion;
+
 // Supersedes the in-flight load: no further waveform deliveries until the
 // next loadWaveformForTrack:. The decode is NOT aborted: it detaches, runs to
 // completion and persists, so the next request for that file is a disk hit;

@@ -196,6 +196,13 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
                 maximumRunningCount:1
                 maximumPendingCount:1
                 pendingGrace:kWaveformAdmissionGraceSeconds];
+        _urgentScanScheduler = [[AudioWorkScheduler alloc]
+                initWithLabel:@"vibe-libs.waveformloading.urgent-scan"
+                qualityOfService:QOS_CLASS_USER_INITIATED
+                maximumRunningCount:1
+                maximumPendingCount:1
+                pendingGrace:kWaveformAdmissionGraceSeconds];
+        _urgentScans = [NSMutableArray array];
         _waitingScans = [NSMutableArray array];
         _scanPausesAsked = 0;
         _scanPauses = 0;
@@ -837,16 +844,23 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
 
 - (VibeWaveformScanToken *)scanWaveformForTrack:(id<VibePlayableItem>)track
                                      completion:(void (^)(BOOL))completion {
-    return [self scanTrack:track resultsOnly:NO completion:completion];
+    return [self scanTrack:track resultsOnly:NO urgent:NO completion:completion];
 }
 
 - (VibeWaveformScanToken *)scanResultsForTrack:(id<VibePlayableItem>)track
                                     completion:(void (^)(BOOL))completion {
-    return [self scanTrack:track resultsOnly:YES completion:completion];
+    return [self scanTrack:track resultsOnly:YES urgent:NO completion:completion];
+}
+
+- (VibeWaveformScanToken *)scanResultsForTrack:(id<VibePlayableItem>)track
+                                        urgent:(BOOL)urgent
+                                    completion:(void (^)(BOOL))completion {
+    return [self scanTrack:track resultsOnly:YES urgent:urgent completion:completion];
 }
 
 - (VibeWaveformScanToken *)scanTrack:(id<VibePlayableItem>)track
                          resultsOnly:(BOOL)resultsOnly
+                              urgent:(BOOL)urgent
                           completion:(void (^)(BOOL))completion {
     VibeWaveformScanToken *scan = [[VibeWaveformScanToken alloc] initPrivate];
     scan.cache = self;
@@ -860,6 +874,7 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
     }
     scan.analysis = analysis;
     scan.resultsOnly = resultsOnly;
+    scan.urgent = urgent;
     scan.completion = completion;
     AudioFileMaterializationCoordinator *coordinator = self.materializationCoordinator;
     dispatch_async(_scanQueue, ^{
@@ -870,7 +885,7 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
             [coordinator addObserver:self];
             self->_scanForeground = coordinator.isForegroundTransferActive;
         }
-        [self->_waitingScans addObject:scan];
+        [urgent ? self->_urgentScans : self->_waitingScans addObject:scan];
         [self admitScan];
     });
     return scan;
@@ -880,30 +895,38 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
 // same however long the line is.
 - (void)cancelScan:(VibeWaveformScanToken *)scan {
     dispatch_async(_scanQueue, ^{
-        if (self->_runningScan == scan) {
+        if (self->_runningScan == scan || self->_runningUrgentScan == scan) {
             [scan.loader cancel];
         }
     });
 }
 
-// On the coordinator's observer queue. The rise pauses the running decode,
-// and the fall resumes it, or admits the next scan.
+// On the coordinator's observer queue. admitScan pauses the running decode on
+// the rise, and on the fall resumes it or admits the next scan.
 - (void)materializationCoordinator:(AudioFileMaterializationCoordinator *)coordinator
      foregroundTransferDidBecomeActive:(BOOL)active {
     dispatch_async(_scanQueue, ^{
         self->_scanForeground = active;
-        AudioWaveformLoader *loader = self->_runningScan.loader;
-        if (active) {
-            [loader pause];
-            if (loader) {
-                self->_scanPausesAsked.fetch_add(1, std::memory_order_relaxed);
-            }
-        }
-        else {
-            [loader resume];
-            [self admitScan];
-        }
+        [self admitScan];
     });
+}
+
+// On the scan queue. The line's running scan pauses while the foreground is
+// up or an urgent scan runs, and reads on once neither is.
+- (void)pauseOrResumeRunningScan {
+    AudioWaveformLoader *loader = _runningScan.loader;
+    const BOOL pause = _scanForeground || _runningUrgentScan != nil;
+    if (!loader || pause == _runningScanPaused) {
+        return;
+    }
+    _runningScanPaused = pause;
+    if (pause) {
+        [loader pause];
+        _scanPausesAsked.fetch_add(1, std::memory_order_relaxed);
+    }
+    else {
+        [loader resume];
+    }
 }
 
 // On the scan queue. A load of a window a scan decodes turns the scan back,
@@ -913,13 +936,28 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
         if ([self->_runningScan.key isEqualToString:key]) {
             [self->_runningScan.loader cancel];
         }
+        if ([self->_runningUrgentScan.key isEqualToString:key]) {
+            [self->_runningUrgentScan.loader cancel];
+        }
     });
 }
 
-// On the scan queue. One scan runs at a time, and none starts while an open
-// the user waits on is active.
+// On the scan queue. The urgent line's head starts first. Then one scan of
+// the line runs at a time, and none starts while an open the user waits on is
+// active or an urgent scan runs.
 - (void)admitScan {
-    if (_runningScan || _scanForeground) {
+    if (!_runningUrgentScan) {
+        while (_urgentScans.firstObject.cancelled) {
+            [_urgentScans removeObjectAtIndex:0];
+        }
+        VibeWaveformScanToken *urgent = _urgentScans.firstObject;
+        if (urgent) {
+            _runningUrgentScan = urgent;
+            [self startScan:urgent];
+        }
+    }
+    [self pauseOrResumeRunningScan];
+    if (_runningScan || _scanForeground || _runningUrgentScan) {
         return;
     }
     while (_waitingScans.firstObject.cancelled) {
@@ -928,6 +966,7 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
     VibeWaveformScanToken *scan = _waitingScans.firstObject;
     if (scan) {
         _runningScan = scan;
+        _runningScanPaused = NO;
         [self startScan:scan];
     }
 }
@@ -960,6 +999,11 @@ static BOOL VibeWaveformLoadDelivers(VibeWaveformAnalysis running, VibeWaveformS
     AudioWaveformLoader *loader = [[AudioWaveformLoader alloc] init];
     loader.analysis = scan.analysis;
     loader.resultsOnly = scan.resultsOnly;
+    AudioWorkScheduler *lane = _scanScheduler;
+    if (scan.urgent) {
+        loader.qualityOfService = QOS_CLASS_USER_INITIATED;
+        lane = _urgentScanScheduler;
+    }
     // Detached for its whole life, so it builds no progressive snapshots.
     [loader detach];
     __weak AudioWaveformCache *weakSelf = self;
@@ -991,7 +1035,7 @@ static BOOL VibeWaveformLoadDelivers(VibeWaveformAnalysis running, VibeWaveformS
         }
         __block CodableAudioWaveform *loaded = nil;
         [self lookUpOrDecode:scan.track loader:loader claim:nil
-                     lookups:self->_scanScheduler decodes:self->_scanScheduler
+                     lookups:lane decodes:lane
                   completion:^(CodableAudioWaveform *waveform, BOOL wasCached) {
             loaded = waveform;
         } settled:^(BOOL filed) {
@@ -1011,14 +1055,21 @@ static BOOL VibeWaveformLoadDelivers(VibeWaveformAnalysis running, VibeWaveformS
           waveform:(CodableAudioWaveform *)waveform
              filed:(BOOL)filed {
     dispatch_async(_scanQueue, ^{
-        if (self->_runningScan != scan) {
+        const BOOL urgent = scan.urgent;
+        if ((urgent ? self->_runningUrgentScan : self->_runningScan) != scan) {
             return;
         }
-        self->_runningScan = nil;
+        NSMutableArray<VibeWaveformScanToken *> *line = urgent ? self->_urgentScans : self->_waitingScans;
+        if (urgent) {
+            self->_runningUrgentScan = nil;
+        }
+        else {
+            self->_runningScan = nil;
+        }
         scan.loader = nil;
         if (scan.cancelled || !yielded) {
-            NSCAssert(self->_waitingScans.firstObject == scan, @"the running scan is the head");
-            [self->_waitingScans removeObjectAtIndex:0];
+            NSCAssert(line.firstObject == scan, @"the running scan is the head");
+            [line removeObjectAtIndex:0];
         }
         if (!scan.cancelled && !yielded) {
             run_on_main_thread({
