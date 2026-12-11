@@ -155,9 +155,19 @@ static const CGFloat kInlineTitleInset = 10;
 
 static void CollectRows(NSView *view, NSMutableArray<SettingsRowView *> *rows);
 
+// A capped form's scroll document, flipped so the form starts at the top.
+@interface SettingsFormDocumentView : NSView
+@end
+
+@implementation SettingsFormDocumentView
+- (BOOL)isFlipped { return YES; }
+@end
+
 @implementation SettingsPaneViewController {
     NSStackView *_sectionStack;
     NSSize _lastNaturalSize;
+    // With a cap, the stack's fill of the pane's width. Nil without one.
+    NSLayoutConstraint *_formFill;
     id _windowKeyObserver;
     id _menuTrackingObserver;
     NSHashTable<NSTextField *> *_wrappingLabels;
@@ -242,17 +252,51 @@ static void CollectRows(NSView *view, NSMutableArray<SettingsRowView *> *rows);
     scroll.autohidesScrollers = YES;
     scroll.drawsBackground = NO;
     scroll.automaticallyAdjustsContentInsets = NO;
-    scroll.documentView = stack;
+    // With a cap, the document stays the clip view's width, and the stack
+    // centers inside it. TRAP: a clip view puts a document narrower than
+    // itself at its leading edge, whatever the document's constraints say.
+    NSView *document = stack;
+    if (_maximumFormWidth > 0) {
+        document = [[SettingsFormDocumentView alloc] initWithFrame:NSZeroRect];
+        document.translatesAutoresizingMaskIntoConstraints = NO;
+        [document addSubview:stack];
+    }
+    scroll.documentView = document;
     [view addSubview:scroll];
+    NSView *clip = scroll.contentView;
     [NSLayoutConstraint activateConstraints:@[
         [scroll.topAnchor constraintEqualToAnchor:view.safeAreaLayoutGuide.topAnchor constant:kPanePadding],
         [scroll.leadingAnchor constraintEqualToAnchor:view.leadingAnchor constant:kPanePadding],
         [scroll.trailingAnchor constraintEqualToAnchor:view.trailingAnchor constant:-kPanePadding],
         [scroll.bottomAnchor constraintEqualToAnchor:view.bottomAnchor constant:-kPanePadding],
-        [stack.topAnchor constraintEqualToAnchor:scroll.contentView.topAnchor],
-        [stack.leadingAnchor constraintEqualToAnchor:scroll.contentView.leadingAnchor],
-        [stack.widthAnchor constraintEqualToAnchor:scroll.contentView.widthAnchor],
+        [document.topAnchor constraintEqualToAnchor:clip.topAnchor],
+        [document.leadingAnchor constraintEqualToAnchor:clip.leadingAnchor],
+        [document.widthAnchor constraintEqualToAnchor:clip.widthAnchor],
     ]];
+    if (document != stack) {
+        // The stack fills the document up to the cap, centered. The cap sits
+        // below the controls' compression resistance, so a form that needs
+        // more width keeps it, and the pane's fitting width still sees it.
+        // The fill sits above the rows' hugging, so the rows stretch.
+        // TRAP: it sits below the window's stay-put priority too. Above it,
+        // the window shrank to the cap. TRAP: naturalPaneSize drops the fill
+        // below the fitting priority while it measures. Left above it, the
+        // fitting width was the cap's, so the window could never be narrower
+        // than the cap.
+        NSLayoutConstraint *fill = [stack.widthAnchor constraintEqualToAnchor:document.widthAnchor];
+        fill.priority = NSLayoutPriorityWindowSizeStayPut - 1;
+        _formFill = fill;
+        NSLayoutConstraint *cap = [stack.widthAnchor constraintLessThanOrEqualToConstant:_maximumFormWidth];
+        cap.priority = NSLayoutPriorityDefaultHigh - 1;
+        [NSLayoutConstraint activateConstraints:@[
+            [stack.topAnchor constraintEqualToAnchor:document.topAnchor],
+            [stack.bottomAnchor constraintEqualToAnchor:document.bottomAnchor],
+            [stack.centerXAnchor constraintEqualToAnchor:document.centerXAnchor],
+            [stack.widthAnchor constraintLessThanOrEqualToAnchor:document.widthAnchor],
+            cap,
+            fill,
+        ]];
+    }
 
     self.view = view;
 }
@@ -266,8 +310,11 @@ static void CollectRows(NSView *view, NSMutableArray<SettingsRowView *> *rows);
 - (NSSize)naturalPaneSize {
     NSSize stack = _sectionStack.fittingSize;
     // Not loaded: the seed inside loadPaneWithSections:.
+    NSLayoutPriority fill = _formFill.priority;
+    _formFill.priority = NSLayoutPriorityFittingSizeCompression - 1;
     CGFloat width = self.isViewLoaded ? self.view.fittingSize.width
                                       : stack.width + 2 * kPanePadding;
+    _formFill.priority = fill;
     _measuredLayoutSignature = self.isViewLoaded ? [self layoutSignature] : nil;
     _lastNaturalSize = NSMakeSize(MAX(kSettingsPaneWidth, width),
                       MIN(kSettingsPaneMaxHeight, MAX(kSettingsPaneMinHeight, stack.height + 2 * kPanePadding)));
