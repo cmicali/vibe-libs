@@ -1,9 +1,9 @@
 //
-//  AudioBeatGridAnalyzer.mm
+//  VibeBeatGridAnalyzer.mm
 //  vibe-libs
 //
 
-#import "AudioBeatGridAnalyzer.h"
+#import "VibeBeatGridAnalyzer.h"
 #import "AudioBPMAnalyzer.h"
 #include <vector>
 #include <cmath>
@@ -554,20 +554,20 @@ static VibeBar VibeBarPlace(const std::vector<float> &high, const std::vector<fl
 // start on the line's beat at barTime, a time when a bar starts, so the three
 // grids start their bars together. A half-tempo grid whose beats skip
 // barTime starts its bars on the beat half its beat before it.
-static AudioBeatGrid *_Nullable VibeGridOfLine(const VibeGridLine &line, double barTime, double confidence,
+static VibeBeatGrid *_Nullable VibeGridOfLine(const VibeGridLine &line, double barTime, double confidence,
                                                double barConfidence) {
     const long first = VibeFirstBeat(line);
     const long bar = std::lround((barTime - line.start) / line.period - 0.25);
     const NSInteger barBeat = (NSInteger)VibeModulo(first - bar, kBeatsPerBar);
-    AudioBeatGridAnchor *anchor =
-        [[AudioBeatGridAnchor alloc] initWithTime:line.start + (double)first * line.period
+    VibeBeatGridAnchor *anchor =
+        [[VibeBeatGridAnchor alloc] initWithTime:line.start + (double)first * line.period
                                              beat:0
                                           barBeat:barBeat
                                       beatsPerBar:kBeatsPerBar];
     if (!anchor) {
         return nil;
     }
-    return [[AudioBeatGrid alloc] initWithAnchors:@[anchor]
+    return [[VibeBeatGrid alloc] initWithAnchors:@[anchor]
                                        finalTempo:60.0 / line.period
                                        confidence:confidence
                                     barConfidence:barConfidence];
@@ -589,7 +589,7 @@ static inline double VibeFilterInput(float sample) {
     return (std::fabs(x) <= kLargestSample ? x : 0.0) + 1e-20;
 }
 
-@implementation AudioBeatGridAnalyzer {
+@implementation VibeBeatGridAnalyzer {
     AudioBPMAnalyzer *_tempoAnalyzer;
     double _sampleRate;
     BOOL _finished;
@@ -666,7 +666,7 @@ static inline double VibeFilterInput(float sample) {
     _sums = sums;
 }
 
-- (NSArray<AudioBeatGrid *> *)finish {
+- (NSArray<VibeBeatGrid *> *)finish {
     if (_finished) {
         return @[];
     }
@@ -706,9 +706,9 @@ static inline double VibeFilterInput(float sample) {
     _highEnergy = {};
     _lowEnergy = {};
 
-    NSMutableArray<AudioBeatGrid *> *grids = [NSMutableArray arrayWithCapacity:3];
+    NSMutableArray<VibeBeatGrid *> *grids = [NSMutableArray arrayWithCapacity:3];
     for (const VibeGridLine &grid : {line, half, twice}) {
-        AudioBeatGrid *made = VibeGridOfLine(grid, barTime, confidence, bar.confidence);
+        VibeBeatGrid *made = VibeGridOfLine(grid, barTime, confidence, bar.confidence);
         if (!made) {
             return @[];
         }

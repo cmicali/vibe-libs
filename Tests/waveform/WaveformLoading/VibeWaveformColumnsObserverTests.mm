@@ -1,5 +1,5 @@
 //
-//  AudioWaveformColumnObserverTests.mm
+//  VibeWaveformColumnsObserverTests.mm
 //  vibe-libs
 //
 //  Columns bound to a decode as an observer whose result is never filed,
@@ -79,10 +79,10 @@ static AudioWaveformObserver *ColumnsObserver(void) {
     }];
 }
 
-@interface AudioWaveformColumnObserverTests : XCTestCase
+@interface VibeWaveformColumnsObserverTests : XCTestCase
 @end
 
-@implementation AudioWaveformColumnObserverTests {
+@implementation VibeWaveformColumnsObserverTests {
     NSURL *_directory;
     WaveformForeground *_foreground;
     WaveformRecordingObserver *_filed;
@@ -117,9 +117,9 @@ static AudioWaveformObserver *ColumnsObserver(void) {
     objc_setAssociatedObject(cache, @selector(cacheNamed:), recorder, OBJC_ASSOCIATION_RETAIN);
     cache.delegate = recorder;
     cache.materializationCoordinator = _foreground.coordinator;
-    __weak AudioWaveformColumnObserverTests *weakSelf = self;
+    __weak VibeWaveformColumnsObserverTests *weakSelf = self;
     cache.analysisProvider = ^VibeWaveformAnalysis {
-        AudioWaveformColumnObserverTests *strongSelf = weakSelf;
+        VibeWaveformColumnsObserverTests *strongSelf = weakSelf;
         return strongSelf ? strongSelf->_analysis : (VibeWaveformAnalysis){};
     };
     return cache;

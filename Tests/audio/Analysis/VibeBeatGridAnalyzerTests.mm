@@ -1,10 +1,10 @@
 //
-//  AudioBeatGridAnalyzerTests.mm
+//  VibeBeatGridAnalyzerTests.mm
 //  vibe-libs
 //
 
 #import <XCTest/XCTest.h>
-#import "AudioBeatGridAnalyzer.h"
+#import "VibeBeatGridAnalyzer.h"
 #import "AudioBPMAnalyzer.h"
 #include <vector>
 #include <cmath>
@@ -90,16 +90,16 @@ struct VibeTestDrums {
     }
 };
 
-static NSArray<AudioBeatGrid *> *VibeTestGrids(const std::vector<float> &audio, const std::vector<size_t> &chunks,
+static NSArray<VibeBeatGrid *> *VibeTestGrids(const std::vector<float> &audio, const std::vector<size_t> &chunks,
                                                double rate = kTestRate, float *tempo = nullptr) {
-    AudioBeatGridAnalyzer *analyzer = [[AudioBeatGridAnalyzer alloc] initWithSampleRate:rate];
+    VibeBeatGridAnalyzer *analyzer = [[VibeBeatGridAnalyzer alloc] initWithSampleRate:rate];
     size_t offset = 0, index = 0;
     while (offset < audio.size()) {
         size_t take = std::min(chunks[index++ % chunks.size()], audio.size() - offset);
         [analyzer appendMonoSamples:audio.data() + offset frameCount:take];
         offset += take;
     }
-    NSArray<AudioBeatGrid *> *grids = [analyzer finish];
+    NSArray<VibeBeatGrid *> *grids = [analyzer finish];
     if (tempo) {
         *tempo = analyzer.tempo;
     }
@@ -115,18 +115,18 @@ static double VibeTestMiss(double time, double first, double period) {
     return std::min(off, period - off);
 }
 
-@interface AudioBeatGridAnalyzerTests : XCTestCase
+@interface VibeBeatGridAnalyzerTests : XCTestCase
 @end
 
-@implementation AudioBeatGridAnalyzerTests
+@implementation VibeBeatGridAnalyzerTests
 
 // The grid lands on the beats to the millisecond, from the first beat to the
 // last, and its tempo is the track's.
 - (void)testFindsTheBeatsOfASteadyTrack {
     VibeTestDrums drums;
-    NSArray<AudioBeatGrid *> *grids = VibeTestGrids(drums.render(), {65536});
+    NSArray<VibeBeatGrid *> *grids = VibeTestGrids(drums.render(), {65536});
     XCTAssertEqual(grids.count, 3u);
-    AudioBeatGrid *grid = grids.firstObject;
+    VibeBeatGrid *grid = grids.firstObject;
     XCTAssertEqual(grid.anchors.count, 1u);
     XCTAssertEqualWithAccuracy(grid.finalTempo, drums.bpm, 0.002);
     XCTAssertEqualWithAccuracy([grid timeOfBeat:0], drums.first, 0.002);
@@ -152,7 +152,7 @@ static double VibeTestMiss(double time, double first, double period) {
     drums.seconds = 20;
     drums.hat = 0.3;
     std::vector<float> audio = drums.render();
-    NSArray<AudioBeatGrid *> *reference = VibeTestGrids(audio, {audio.size()});
+    NSArray<VibeBeatGrid *> *reference = VibeTestGrids(audio, {audio.size()});
     XCTAssertEqual(reference.count, 3u);
     const std::vector<std::vector<size_t>> chunkings = {
         {1}, {44}, {45}, {255}, {1023}, {1024}, {1025}, {7, 1500, 63, 4096, 1}, {65536},
@@ -168,7 +168,7 @@ static double VibeTestMiss(double time, double first, double period) {
     VibeTestDrums drums;
     drums.click = 0.1;
     drums.hat = 0.6;
-    AudioBeatGrid *grid = VibeTestGrids(drums.render(), {65536}).firstObject;
+    VibeBeatGrid *grid = VibeTestGrids(drums.render(), {65536}).firstObject;
     XCTAssertNotNil(grid);
     XCTAssertLessThan(VibeTestMiss([grid timeOfBeat:0], drums.first, drums.period()), 0.003);
     XCTAssertLessThan(VibeTestMiss([grid timeOfBeat:100], drums.first, drums.period()), 0.003);
@@ -181,9 +181,9 @@ static double VibeTestMiss(double time, double first, double period) {
     VibeTestDrums drums;
     drums.kickEvery = 2;
     drums.kickFrom = 1;
-    NSArray<AudioBeatGrid *> *grids = VibeTestGrids(drums.render(), {65536});
+    NSArray<VibeBeatGrid *> *grids = VibeTestGrids(drums.render(), {65536});
     XCTAssertEqual(grids.count, 3u);
-    AudioBeatGrid *grid = grids[0], *half = grids[1], *twice = grids[2];
+    VibeBeatGrid *grid = grids[0], *half = grids[1], *twice = grids[2];
     XCTAssertEqualWithAccuracy(half.finalTempo, grid.finalTempo / 2, 1e-9);
     XCTAssertEqualWithAccuracy(twice.finalTempo, grid.finalTempo * 2, 1e-9);
     XCTAssertEqual(half.confidence, grid.confidence);
@@ -193,7 +193,7 @@ static double VibeTestMiss(double time, double first, double period) {
     XCTAssertEqualWithAccuracy(halfOnGrid, std::round(halfOnGrid), 1e-6);
     XCTAssertEqualWithAccuracy(gridOnTwice, std::round(gridOnTwice), 1e-6);
     // The grid at the kicks' tempo has its beats on the kicks.
-    AudioBeatGrid *kicks = grid.finalTempo < 100 ? grid : half;
+    VibeBeatGrid *kicks = grid.finalTempo < 100 ? grid : half;
     XCTAssertEqualWithAccuracy(kicks.finalTempo, drums.bpm / 2, 0.01);
     XCTAssertLessThan(VibeTestMiss([kicks timeOfBeat:0], drums.first + drums.period(), 2 * drums.period()), 0.002);
 }
@@ -205,7 +205,7 @@ static double VibeTestMiss(double time, double first, double period) {
     VibeTestDrums drums;
     drums.first = 0.09375;
     drums.silentUntil = 1.5;
-    AudioBeatGrid *grid = VibeTestGrids(drums.render(), {65536}).firstObject;
+    VibeBeatGrid *grid = VibeTestGrids(drums.render(), {65536}).firstObject;
     XCTAssertNotNil(grid);
     const NSInteger entry = (NSInteger)std::lround([grid beatAtTime:1.5]);
     XCTAssertEqualWithAccuracy([grid timeOfBeat:entry], 1.5, 0.002);
@@ -232,7 +232,7 @@ static VibeTestDrums VibeTestBackbeat(long barFrom) {
 - (void)testTheBarStartsOnItsFirstKickWhereverTheTrackStarts {
     for (long shift = 0; shift < 4; shift++) {
         const VibeTestDrums drums = VibeTestBackbeat((4 - shift) % 4);
-        AudioBeatGrid *grid = VibeTestGrids(drums.render(), {65536}).firstObject;
+        VibeBeatGrid *grid = VibeTestGrids(drums.render(), {65536}).firstObject;
         XCTAssertNotNil(grid);
         for (long n : {drums.barFrom, drums.barFrom + 4, drums.barFrom + 40}) {
             const NSInteger beat = (NSInteger)std::lround([grid beatAtTime:drums.timeOfBeat(n)]);
@@ -249,7 +249,7 @@ static VibeTestDrums VibeTestBackbeat(long barFrom) {
     drums.hat = 0;
     drums.silentUntil = drums.timeOfBeat(3) - 0.01;
     drums.kickFrom = 4;
-    AudioBeatGrid *grid = VibeTestGrids(drums.render(), {65536}).firstObject;
+    VibeBeatGrid *grid = VibeTestGrids(drums.render(), {65536}).firstObject;
     XCTAssertNotNil(grid);
     const NSInteger pickup = (NSInteger)std::lround([grid beatAtTime:drums.timeOfBeat(3)]);
     XCTAssertEqual([grid barBeatOfBeat:pickup], 3);
@@ -265,7 +265,7 @@ static VibeTestDrums VibeTestBackbeat(long barFrom) {
     drums.accent = 0.6;
     drums.click = 0.3;
     drums.beatsPerBar = 3;
-    AudioBeatGrid *grid = VibeTestGrids(drums.render(), {65536}).firstObject;
+    VibeBeatGrid *grid = VibeTestGrids(drums.render(), {65536}).firstObject;
     XCTAssertNotNil(grid);
     XCTAssertEqualWithAccuracy(grid.finalTempo, drums.bpm, 0.01);
     XCTAssertLessThan(grid.barConfidence, 0.5);
@@ -277,9 +277,9 @@ static VibeTestDrums VibeTestBackbeat(long barFrom) {
     VibeTestDrums drums;
     drums.first = 0.09375;
     drums.silentUntil = 1.5;
-    NSArray<AudioBeatGrid *> *grids = VibeTestGrids(drums.render(), {65536});
+    NSArray<VibeBeatGrid *> *grids = VibeTestGrids(drums.render(), {65536});
     XCTAssertEqual(grids.count, 3u);
-    for (AudioBeatGrid *grid in grids) {
+    for (VibeBeatGrid *grid in grids) {
         const NSInteger entry = (NSInteger)std::lround([grid beatAtTime:1.5]);
         XCTAssertEqualWithAccuracy([grid timeOfBeat:entry], 1.5, 0.002, @"%@", grid);
         XCTAssertEqual([grid barBeatOfBeat:entry], 0, @"%@", grid);
@@ -295,9 +295,9 @@ static VibeTestDrums VibeTestBackbeat(long barFrom) {
         VibeTestDrums drums;
         drums.first = 0.09375;
         drums.silentUntil = drums.timeOfBeat(3 + shift) - 0.01;
-        NSArray<AudioBeatGrid *> *grids = VibeTestGrids(drums.render(), {65536});
+        NSArray<VibeBeatGrid *> *grids = VibeTestGrids(drums.render(), {65536});
         XCTAssertEqual(grids.count, 3u);
-        AudioBeatGrid *grid = grids[0], *half = grids[1];
+        VibeBeatGrid *grid = grids[0], *half = grids[1];
         const NSInteger entry = (NSInteger)std::lround([grid beatAtTime:drums.timeOfBeat(3 + shift)]);
         XCTAssertEqual([grid barBeatOfBeat:entry], 0, @"%ld beats in", shift);
         const double barTime = [grid timeOfBeat:entry];
@@ -316,7 +316,7 @@ static VibeTestDrums VibeTestBackbeat(long barFrom) {
     std::vector<float> audio = drums.render();
     audio[audio.size() / 3] = 1e25f;
     audio[audio.size() / 2] = NAN;
-    AudioBeatGrid *grid = VibeTestGrids(audio, {65536}).firstObject;
+    VibeBeatGrid *grid = VibeTestGrids(audio, {65536}).firstObject;
     XCTAssertNotNil(grid);
     XCTAssertEqualWithAccuracy([grid timeOfBeat:0], drums.first, 0.002);
     XCTAssertGreaterThan(grid.confidence, 0.8);
@@ -327,7 +327,7 @@ static VibeTestDrums VibeTestBackbeat(long barFrom) {
 - (void)testARateUnderAKilohertzOrASecondFinishFindsNothing {
     std::vector<float> audio(5000, 0.5f);
     XCTAssertEqual(VibeTestGrids(audio, {512}, 500).count, 0u);
-    AudioBeatGridAnalyzer *analyzer = [[AudioBeatGridAnalyzer alloc] initWithSampleRate:kTestRate];
+    VibeBeatGridAnalyzer *analyzer = [[VibeBeatGridAnalyzer alloc] initWithSampleRate:kTestRate];
     std::vector<float> drums = VibeTestDrums().render();
     [analyzer appendMonoSamples:drums.data() frameCount:drums.size()];
     XCTAssertEqual([analyzer finish].count, 3u);
@@ -339,7 +339,7 @@ static VibeTestDrums VibeTestBackbeat(long barFrom) {
     VibeTestDrums drums;
     drums.rate = 96000;
     drums.seconds = 30;
-    AudioBeatGrid *grid = VibeTestGrids(drums.render(), {65536}, drums.rate).firstObject;
+    VibeBeatGrid *grid = VibeTestGrids(drums.render(), {65536}, drums.rate).firstObject;
     XCTAssertEqualWithAccuracy(grid.finalTempo, drums.bpm, 0.005);
     XCTAssertEqualWithAccuracy([grid timeOfBeat:0], drums.first, 0.002);
 }
@@ -357,7 +357,7 @@ static VibeTestDrums VibeTestBackbeat(long barFrom) {
     [bpm appendMonoSamples:audio.data() frameCount:audio.size()];
     XCTAssertEqual([bpm finish], 0.0f);
     XCTAssertLessThan(bpm.firstBeatTime, 0.0);
-    AudioBeatGridAnalyzer *empty = [[AudioBeatGridAnalyzer alloc] initWithSampleRate:kTestRate];
+    VibeBeatGridAnalyzer *empty = [[VibeBeatGridAnalyzer alloc] initWithSampleRate:kTestRate];
     XCTAssertEqual([empty finish].count, 0u);
 }
 
