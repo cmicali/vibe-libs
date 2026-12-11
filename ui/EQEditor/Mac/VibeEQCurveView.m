@@ -54,7 +54,7 @@ typedef NS_ENUM(NSInteger, VibeEQDragMode) {
     NSArray<NSData *> *_bandResponses;
     double _neededRange;
     BOOL _curveValid;
-    // A drag holds the axis, so the node stays under the pointer. It only
+    // TRAP: a drag holds the axis, so the node stays under the pointer. It only
     // widens.
     double _heldRange;
     VibeEQDragMode _dragMode;

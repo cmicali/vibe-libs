@@ -23,8 +23,8 @@ static NSString *const kActionCellIdentifier = @"action";
 @implementation VibeBrowserRootViewController {
     // The picker that grants a location, while it is up.
     __weak UIDocumentPickerViewController *_locationPicker;
-    // The sources that had a root when the root last reloaded. The rows read
-    // this, never the live sources. An account flips off main before its
+    // The sources that had a root when the root last reloaded. TRAP: the rows
+    // read this, never the live sources. An account flips off main before its
     // change is posted. A live read in that gap maps a folder's row to the
     // folder beside it.
     NSArray<id<VibeBrowserSource>> *_shownSources;
