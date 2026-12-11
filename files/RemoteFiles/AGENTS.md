@@ -1,6 +1,6 @@
 # files/RemoteFiles
 
-Files on a server kept as local placeholders under one root, so everything that plays, tags, waveforms, and caches a file works on them unchanged. Playing one downloads it, and the file is readable while it streams. Tags are read by range. Past a download budget the oldest downloads go back to placeholders. It came from Vibe. It depends on `core/Common`, `files/FileLoading` for the placeholder rule, the remote backend, and the availability it publishes, `files/HTTP` for the client, and `audio/Decode` for the tail window's math. It is Foundation only, and no file needs a platform half. It reads no app's settings, strings, or types.
+Files on a server kept as local placeholders under one root, so everything that plays, tags, waveforms, and caches a file works on them unchanged. Playing one downloads it, and the file is readable while it streams. Tags are read by range. Past a download budget the oldest downloads go back to placeholders. It depends on `core/Common`, `files/FileLoading` for the placeholder rule, the remote backend, and the availability it publishes, `files/HTTP` for the client, and `audio/Decode` for the tail window's math. It is Foundation only, and no file needs a platform half. It reads no app's settings, strings, or types.
 
 | File | Owns |
 | --- | --- |
@@ -11,7 +11,7 @@ Files on a server kept as local placeholders under one root, so everything that 
 
 ## The placeholder store
 
-**A placeholder is a sparse file of the remote size and mtime with no permissions** (`writePlaceholderAtURL:…`, `PlaceholderFiles`' remote placeholder). Its stat is the real one, and a direct open fails rather than reading zeros. It is written whole and renamed into place. Downloaded bytes are renamed into place too (`installPart:…`). No reader ever sees either half made. **The install's mtime keeps the cache key.** The key is size, mtime, and path (`NSURL+Hash`), so cached tags and waveforms match the downloaded file. The default mtime is the placeholder's. A subclass may take its API's own date instead.
+**A placeholder is a sparse file of the remote size and mtime with no permissions** (`writePlaceholderAtURL:…`, `PlaceholderFiles`' remote placeholder). Its stat is the real one, and a direct open fails rather than reading zeros. It is written whole and renamed into place. Downloaded bytes are renamed into place too (`installPart:…`). No reader ever sees either half made. **The install's mtime keeps the cache key.** The key is size, mtime, and the file's place (`core/Common`'s `NSURL+Hash`), so cached tags and waveforms match the downloaded file. The default mtime is the placeholder's. A subclass may take its API's own date instead.
 
 **The store makes its root once and keeps it out of backups** (`prepareRoot`). It is a cache of what the server holds. `containsURL:` says whether a file lies under the root, from its path alone.
 
@@ -39,4 +39,4 @@ The disk queue is named `vibe-libs.remotefiles.<log name>-store`.
 
 ## Tests
 
-`Tests/files/RemoteFiles/` holds the store's tests, over a test subclass, a temporary root, and `HTTPStub`. The stub is HTTP's, in `Tests/files/HTTP/`. The test bundle compiles it from there and searches that directory for its header. The stub serves through `files/HTTP`'s fake, which the piece's template already lists. The tests install the store as FileLoading's remote backend and read through `CloudFileMaterializer`, as an app's open does. The subclass keeps a CUE sheet whole through `downloadsUnder:`. **The tail read's Range is checked against `TailWindowMath.h`**, for a small window and two chunked ones. Decode's streaming tests open on that same window, so together they check that the store fetches what the opens read.
+`Tests/files/RemoteFiles/` holds the store's tests, over a test subclass, a temporary root, and `HTTPStub`. The stub is HTTP's, and the test bundle compiles it from `Tests/files/HTTP/`. The tests install the store as FileLoading's remote backend and read through `CloudFileMaterializer`, as an app's open does. The subclass keeps a CUE sheet whole through `downloadsUnder:`. **The tail read's Range is checked against `TailWindowMath.h`**, for a small window and two chunked ones. Decode's streaming tests open on that same window, so together they check that the store fetches what the opens read.

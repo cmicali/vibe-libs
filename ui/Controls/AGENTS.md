@@ -1,6 +1,6 @@
 # ui/Controls
 
-Controls an app draws itself. It depends on `core/Graphics`, and on `core/Common` for the weak proxy and the helper macros. It came from Vibe. Its shared files are the equalizer bars and the loading indicator, which both platforms draw the same way. Its `Mac/` half holds the symbol button, the drawn slider and switch, the detent slider, the pitch fader and its panel, two image views, the link label, the accent row, and the window resize timing. None of it reads an app's settings, strings, or types.
+Controls an app draws itself. It depends on `core/Graphics`, and on `core/Common` for the weak proxy and the helper macros. Its shared files are the equalizer bars and the loading indicator, which both platforms draw the same way. Its `Mac/` half holds the symbol button, the drawn slider and switch, the detent slider, the pitch fader and its panel, two image views, the link label, the accent row, and the window resize timing. None of it reads an app's settings, strings, or types.
 
 | File | Owns |
 | --- | --- |
@@ -58,7 +58,7 @@ The **row style** is a small round-ended pill for a 16 pt number gutter. **It bu
 
 ## Mac/
 
-AppKit controls drawn with CALayers or in `drawRect:`. None reads an app's settings, strings, or types. An app pushes in what a control shows.
+AppKit controls drawn with CALayers or in `drawRect:`. An app pushes in what a control shows.
 
 ### SymbolButton
 
@@ -125,6 +125,6 @@ With no link set it is an ordinary label. It is not focusable, not an accessibil
 - `EqualizerIndicatorViewTests` runs the bars in a deferred window with a recording `EqualizerLevelSource`. Every gate, a source swap, a reentrant restart, and deallocation must leave one balanced consumer per running poller.
 - `LoadingIndicatorTests` covers the loading control's layers, pulse, sweep, and palette, and its row view.
 - `PitchFaderViewTests` draws the fader and checks the knob, the LED, and the hardware look. It sends the gestures and the accessibility steps, and checks that each gesture ends once. It also checks what an app pushes into the fader and the panel: the label, the spoken value, the readout, and the corners.
-- The drawn-control, symbol-button, and link-label tests, and one that compiles `WindowAnimation.h`. A deferred window is never key, so the fills drawn here are the not-key ones. NSApp is nil, so a sent action is not asserted. A dragging session and a key window need a window server, so the app checks them in its running build.
+- The drawn-control, symbol-button, accent-row, and link-label tests, and one that compiles `WindowAnimation.h`. A deferred window is never key, so the fills drawn here are the not-key ones. NSApp is nil, so a sent action is not asserted. A dragging session and a key window need a window server, so the app checks them in its running build.
 
-`DrawnViewTestSupport.h` is shared with SettingsWindow's and WaveformView's tests. Vibe keeps its own copy for its other view tests. The minimal consumer draws the bars from a level source of its own, and checks they ask it once and let go when they leave their window. It draws the pitch fader and its panel, and steps the fader once through its accessibility action.
+`DrawnViewTestSupport.h` is shared with the tests of SettingsWindow, EQEditor, WaveformView, and DebugVerbs. Vibe keeps its own copy for its other view tests. The minimal consumer draws the bars from a level source of its own, and checks they ask it once and let go when they leave their window. It draws the pitch fader and its panel, and steps the fader once through its accessibility action.

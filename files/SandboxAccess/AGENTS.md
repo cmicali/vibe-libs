@@ -1,6 +1,6 @@
 # files/SandboxAccess
 
-A sandboxed mac app's folder grants. It keeps every folder the user opens, drops, or adds as an app-scoped security bookmark, starts their scopes again at launch, and answers whether a directory is readable before anything touches the disk. It depends only on `core/Common`, for the path spelling and the log and main-thread macros. It came from Vibe. **It is macOS only.** Its files sit in its `Mac/` half. None reads an app's settings, strings, or types.
+A sandboxed mac app's folder grants. It keeps every folder the user opens, drops, or adds as an app-scoped security bookmark, starts their scopes again at launch, and answers whether a directory is readable before anything touches the disk. It depends only on `core/Common`, for the path spelling and the log and main-thread macros. **It is macOS only.** Its files sit in its `Mac/` half. None reads an app's settings, strings, or types.
 
 | File | Owns |
 | --- | --- |
@@ -31,7 +31,7 @@ A sandboxed mac app's folder grants. It keeps every folder the user opens, drops
 
 **TRAP: inside the sandbox, `NSHomeDirectory` and `NSHomeDirectoryForUser` both answer the container.** An entitled ~/Music spelled from them names a folder no music sits under. `+realHomeDirectory` uses `getpwuid`, the documented way to the on-disk home. An app spells an entitled folder under the home from it.
 
-**TRAP: coverage has two spellings, and the callers need different ones** (`FolderAccessRules.h`). `path:isCoveredByAnyOf:` is case-**sensitive**. It is the auto-add's duplicate check over canonical spellings, and `coversFolder:` asks it too. A loose match on a case-sensitive volume would skip a bookmark it needs. `readablePath:isCoveredByAnyOf:` is case-**insensitive**. It is the read test, and the same folding decides whether an open must wait for a grant. Those paths come straight off Launch Services, a pasteboard, or a track's URL. Under-matching them would walk a folder before its grant is restored, or refuse a readable one. Both sides of either test drop the alias spellings first: `/private/tmp` and `/tmp`, and the Data volume's firmlinks.
+**TRAP: coverage has two spellings, and the callers need different ones.** Both are class methods of the store, over `FolderAccessRules.h`'s `VibePathIsUnderFolder` and `VibeUncanonicalPathIsUnderFolder`. `path:isCoveredByAnyOf:` is case-**sensitive**. It is the auto-add's duplicate check over canonical spellings, and `coversFolder:` asks it too. A loose match on a case-sensitive volume would skip a bookmark it needs. `readablePath:isCoveredByAnyOf:` is case-**insensitive**. It is the read test, and the same folding decides whether an open must wait for a grant. Those paths come straight off Launch Services, a pasteboard, or a track's URL. Under-matching them would walk a folder before its grant is restored, or refuse a readable one. Both sides of either test drop the alias spellings first: `/private/tmp` and `/tmp`, and the Data volume's firmlinks.
 
 **Every wait for a grant has a two-second deadline**, the launch restore's and each open's alike. Waiting is an optimization. Going on without the grant only risks an unreadable folder, which every open path must handle. Waiting forever on a mount that never answers would hold an open for good.
 
@@ -49,4 +49,4 @@ A sandboxed mac app's folder grants. It keeps every folder the user opens, drops
 
 ## Tests
 
-`Tests/files/SandboxAccess/Mac/` covers the path rules, the read test's case folding, the alias spellings, an entitled folder and the on-disk home, `coversFolder:` over an entitled folder, a restoring row, and an unavailable one, a stored bookmark that authorizes nothing, a failed restore, and the restore scheduler: the bounded workers, the promoted lane, nested grants, removal racing promotion, duplicate bookmarks, and a reactivated alias. The scheduler tests override the resolve through the internal header, so they need no real bookmark. Each test stores its grants in a defaults suite of its own and removes it. The panel needs a human, so no test reaches it.
+`Tests/files/SandboxAccess/Mac/` covers the path rules, the store's rows, and the restore scheduler. The scheduler tests override the resolve through the internal header, so they need no real bookmark. Each test stores its grants in a defaults suite of its own and removes it. The panel needs a human, so no test reaches it.

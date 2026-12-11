@@ -1,12 +1,12 @@
 # waveform/Waveform
 
-The waveform engine: the summary of an audio stream, the reads every display is drawn from, the raster that draws them, and the archive. The engine is plain C++17 over Accelerate and Compression: `WaveformSummary`, `WaveformBandSplit`, `WaveformColumns`, and `WaveformRaster`. Beside it, in Objective-C++, `AudioWaveform.h` names the summary for an app, mixes a decode's channels to mono, and archives the summary as a cache entry. `VibeWaveformColumns.h` is the columns' face, in plain Objective-C. It names no app type. It came from Vibe, the engine from its `Packages/WaveformCore`. It depends on `core/Common` alone, for that file's log. WaveformStyles, WaveformLoading, and WaveformView build on it.
+The waveform engine: the summary of an audio stream, the reads every display is drawn from, the raster that draws them, and the archive. The engine is plain C++17 over Accelerate and Compression: `WaveformSummary`, `WaveformBandSplit`, `WaveformColumns`, and `WaveformRaster`. Beside it, in Objective-C++, `AudioWaveform.h` names the summary for an app, mixes a decode's channels to mono, and archives the summary as a cache entry. `VibeWaveformColumns.h` is the columns' face, in plain Objective-C. It names no app type. It came from Vibe. It depends on `core/Common` alone, for `AudioWaveform.mm`'s log. WaveformStyles, WaveformLoading, and WaveformView build on it.
 
 The headers sit beside the sources, and each states its contract. The namespace is `wavecore`, a name no variable takes, so a local `waveform` cannot shadow it. `AudioWaveform` is the summary's name outside the engine.
 
 ## How an app uses it
 
-List `VibeLibsWaveform`. The template compiles the C++ sources at `-O3` in every configuration, searches the headers, and links Accelerate and `libcompression`. **TRAP: it links them itself**, since Xcode builds the C++ and Objective-C++ sources with `-fno-cxx-modules`, so their framework imports link nothing on their own (the template's comment). `AudioWaveform.mm` takes the target's own flags. The headers are C++, so only C++ and Objective-C++ can include them. **The app builds C++ as C++17 or later.** XcodeGen's default is gnu++14, where `std::clamp` is missing and the sources fail to compile.
+List `VibeLibsWaveform`. The template compiles the C++ sources at `-O3` in every configuration, searches the headers, and links Accelerate and `libcompression`. **TRAP: it links them itself**, since Xcode builds the C++ and Objective-C++ sources with `-fno-cxx-modules`, so their framework imports link nothing on their own (the template's comment). `AudioWaveform.mm` and `VibeWaveformColumns.mm` take the target's own flags. The headers are C++, so only C++ and Objective-C++ can include them. **The app builds C++ as C++17 or later.** XcodeGen's default is gnu++14, where `std::clamp` is missing and the sources fail to compile.
 
 ```cpp
 #include "WaveformSummary.hpp"
@@ -107,7 +107,7 @@ Rows are written from the top with a signed stride. So a caller whose layer show
 
 **The entry keeps the summary's own archive under the `summary` key**, beside the results. Only a complete summary is filed, and an incomplete one is refused on read. **The entry describes itself.** Its results are one dictionary from identifier to result, under the `results` key. That dictionary is an archive of its own, written with secure coding and read with an allow list of the property-list classes. So a reader needs no list of names, and an entry holds only what its decode ran. Results that will not read reject the entry, as a bad summary does. The entry checks only that a result is a property list. What a value means is its observer's to read.
 
-**`kCodableAudioWaveformVersion` is the entry's format**, 7 today. It is encoded in every entry, and a cache may name its store after it, so both move together. An entry of another version is refused. Format 6 named a tempo and a key in fields of their own, so a format 6 entry is a miss like any older one. **An observer is versioned by its identifier, never by this number.** A changed algorithm takes a new identifier, and old entries then lack its result.
+**`kCodableAudioWaveformVersion` is the entry's format**, 7 today. It is encoded in every entry, and a cache may name its store after it, so both move together. An entry of another version is refused. **An observer is versioned by its identifier, never by this number.** A changed algorithm takes a new identifier, and old entries then lack its result.
 
 ## Tests
 

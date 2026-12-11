@@ -1,6 +1,6 @@
 # dev/DebugChannel
 
-The transport of a debug command channel: a script drives and inspects a running debug build of an app. A command is a file. The client writes one into the app's temporary directory and posts a Darwin notification. The app drains it, runs the verb, and writes a reply file back. **It holds no verbs.** The app owns every verb, its tables, and its dispatcher. `dev/DebugVerbs` holds the verbs every app answers the same way. On the mac, the channel's other end is here too: the CLI client. It came from Vibe. It depends on `core/Common` for the log macros, and on nothing else. It builds on both platforms, and the client is its `Mac/` half.
+The transport of a debug command channel: a script drives and inspects a running debug build of an app. A command is a file. The client writes one into the app's temporary directory and posts a Darwin notification. The app drains it, runs the verb, and writes a reply file back. **It holds no verbs.** The app owns every verb, its tables, and its dispatcher. `dev/DebugVerbs` holds the verbs every app answers the same way. On the mac, the channel's other end is here too: the CLI client. It depends on `core/Common` for the log macros, and on nothing else. It builds on both platforms, and the client is its `Mac/` half.
 
 | File | Owns |
 | --- | --- |
@@ -47,8 +47,8 @@ The transport of a debug command channel: a script drives and inspects a running
 
 ## Tests
 
-`Tests/dev/DebugChannel/` holds `DebugChannelTests`. They cover the wire's paths, replies, and parsers, the table lookup, the duplicate check, and the unknown-command reply, the argument helpers, and the drain. A drain test writes a command file as a client does, posts the notification, and reads the reply: a synchronous verb, an asynchronous one, and two malformed payloads. Another channel's command in the same directory is neither run nor answered. The one install is a launch. A command written before it, since the process started, is answered. One older than the process is swept and never runs. A command posted while a verb spins main runs after the verb returns. A command posted while a main-queue block spins main is answered inside the spin. Two commands posted back to back are both answered. Three commands dated out of name order run oldest first. A drain removes an old reply and screenshot and keeps a fresh reply. The count of commands in flight rises and falls around a synchronous verb and an asynchronous one. No header declares `VibeDebugCommandsInFlight`. The tests declare it themselves.
+`Tests/dev/DebugChannel/` holds `DebugChannelTests`. A drain test writes a command file as a client does, posts the notification, and reads the reply. The tests have one install, which stands for the launch, so the sweep's tests share it. No header declares `VibeDebugCommandsInFlight`, so the tests declare it themselves.
 
-The client's tests run `VibeDebugClientMain` on a background queue against the installed channel, while main drains it. They check each exit code, a script's stop at its first failure and its compact replies, a file verb's bytes on stdout under `-` and as base64 in a script, and a local verb that never reaches the app. The minimal consumer installs the channel under its own name and answers a command of its own table, and `dump_build` and `dump_health` from the standard verbs.
+The client's tests run `VibeDebugClientMain` on a background queue against the installed channel, while main drains it. The minimal consumer installs the channel under its own name and answers a command of its own table, and `dump_build` and `dump_health` from the standard verbs.
 
 Vibe's verbs and their dispatchers are live-app checks, through the vibe-debug skill there.

@@ -1,6 +1,6 @@
 # dev/DebugVerbs
 
-The standard debug verbs: the ones that know nothing of the app, so every app's channel answers them the same way. They read the view tree, the menus, the screenshot, the real capture, process health, and the build, and they answer the sheets, the modal windows, the panels, the popovers, and the open menus. They stall main on purpose, quit the app, and post synthetic input. It came from Vibe. It depends on `dev/DebugChannel`, for the table's shape and the wire, on `core/Graphics`, for the menu dump's image digest, and on `core/Common`. The mac half links ScreenCaptureKit, in a debug build only. It builds on both platforms, with `Mac/` and `iOS/` halves.
+The standard debug verbs: the ones that know nothing of the app, so every app's channel answers them the same way. They read the view tree, the menus, the screenshot, the real capture, process health, and the build, and they answer the sheets, the modal windows, the panels, the popovers, and the open menus. They stall main on purpose, quit the app, and post synthetic input. It depends on `dev/DebugChannel`, for the table's shape and the wire, on `core/Graphics`, for the menu dump's image digest, and on `core/Common`. The mac half links ScreenCaptureKit, in a debug build only. It builds on both platforms, with `Mac/` and `iOS/` halves.
 
 | File | Owns |
 | --- | --- |
@@ -56,7 +56,7 @@ The options are blocks, so the piece holds no app type. Each block runs on main 
 
 ## It compiles in every configuration and ships in none
 
-**An app lists the template in every configuration.** Each `.m` wraps its body in `#if DEBUG`, so a release build compiles each to an empty object. The headers carry no `#if DEBUG`. So a call from release code compiles and then fails to link. An app keeps every caller under its own `#if DEBUG`.
+The rule is `dev/DebugChannel`'s, under the same heading. An app lists the template in every configuration, and keeps every caller under its own `#if DEBUG`.
 
 ## The input
 
@@ -108,16 +108,11 @@ On iOS, `sample_frame_rate` counts the frames the app is granted for a few secon
 
 `Tests/dev/DebugVerbs/Mac/` holds `DebugVerbsTests`, which defines `DEBUG` and `VIBE_SIGNPOSTS` in every configuration. They run each verb through its handler, as an app's dispatcher does, with options and a controller of their own.
 
-- **The tables**: every verb is unique, every usage parses, and the waits are Vibe's.
-- **The shared verbs**: `dump_build` answers its eight keys plus the extras, and its own keys win. `dump_health` answers the process block and the extras, and the malloc counter's live bytes never exceed its reserved bytes. `block_main` holds main for its seconds, chains a shared verb and an app's verb, refuses itself, an unknown verb, and a platform verb, and answers nil when the chained verb replies later. `work_tally` opens and closes a window.
-- **The view tree and the menus**: the tree names each view's class, identifier, hidden state, and alpha. The menu dump lists a separator, a submenu, a key equivalent, a hidden item, a disabled item, and a state. `click_menu` hands the app's dispatch the item it found, sends the action itself with none, and answers the disabled, hidden, and submenu errors.
-- **The input**: the key verbs post what a real key carries, the shifted character in both fields and the function and numeric-pad flags on an arrow. `click` posts a down and an up per count, with the count ascending. `drag` posts its steps between one down and one up. Each event is read back from the app's own queue. **TRAP: a test calls `[NSApplication sharedApplication]` first, since host-less `NSApp` is nil.** No test asserts key status, since activation may not take on CI. So `TestOptions()` turns `requiresKeyWindow` off, and only the focus check's own test keeps it on. A mouse test makes its window key first, as a run does with `activate`: on CI, a window that isn't key read its events' points as the screen's.
-- **The windows that ask**: an alert run app-modal is read, and a press from a main-queue block ends its session with that button. A sheet is read from the first owner that has one, its keys are JSON booleans, and an unknown button is refused. `answer_sheet` looks past a target window with no sheet. A save panel's sheet reads as a panel with one button, Cancel, and its cancel ends it. **TRAP: host-less, NSApp never runs, so a panel's completion never comes**, even after `endSheet:`, and the test checks that the sheet ended. A popover is listed from its show on, before its animation ends, and its button is pressed and it closes. A hidden button is not pressed. A menu popped up is listed from a main-queue block while it tracks, and its cancel sends no item.
-- **The screenshot** of a test window is a PNG of its points times its backing scale, and the verb's reply names that size and scale. A glass view's content renders in its place, not as white. Rows scrolled under a window's toolbar stay covered, and a render with no fill fails that test.
-- **`dump_screenshot`** renders the target window's frame, or its sheet with `sheet`, and fails with none.
-- **The real capture**: its arguments parse, and a bad one is refused, two focuses among them. Its region takes in a menu that sticks out, frames a menu alone with its margin, and crops from its top left. A hidden window fails, with `blocker` hidden, and names the render. A shown window captures at its frame's points times its scale, its content's color and all, with no permission. That test skips while the screen is locked or the display asleep.
-- **The focus check**: with `requiresKeyWindow`, its default, each mouse verb behind fails, names `activate`, and posts nothing. `activate` replies later, and its activation answers within 5 s either way. Behind, `click_menu` sends through the stand-in and says `behind`, an item with a target of its own reads disabled plainly, and `dump_menu` says `appActive`.
+- **TRAP: a test calls `[NSApplication sharedApplication]` first, since host-less `NSApp` is nil.**
+- **No test asserts key status, since activation may not take on CI.** So `TestOptions()` turns `requiresKeyWindow` off, and only the focus check's own test keeps it on. A mouse test makes its window key first, as a run does with `activate`. On CI, a window that isn't key read its events' points as the screen's.
+- **TRAP: host-less, NSApp never runs, so a panel's completion never comes**, even after `endSheet:`. So the test checks that the sheet ended.
+- **The real capture's shown-window test skips while the screen is locked or the display asleep.**
 
 `DebugVerbs-iOS` builds the iOS half. The minimal consumer answers `dump_build` and `dump_health` from the standard table, beside a command of its own, with no `VIBE_SIGNPOSTS`.
 
-Vibe's contract run checks the verbs in a running app, before and after each change to them (`docs/debug-verbs.md`).
+Vibe checks the verbs in a running app through its vibe-debug skill, whose `references/mac-verbs.md` lists each verb's reply.

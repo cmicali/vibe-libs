@@ -2,7 +2,7 @@
 
 What every other piece may use, and nothing else. Every piece may import from it, so it depends on nothing. **Every file here is featureless.** If you can name the feature a file serves, it belongs in that feature's piece. Nothing here may call anything stateful: a singleton, a setting, a grant, or a panel.
 
-It holds the macros (`VibeMacros.h`), the work tally, the stall sampler, path spelling, the disk key, file emptiness and identity, the fixed-slot work lanes, a weak proxy, the display-paced update timer, the helper macros, the integer token parser, build provenance and its script, the form label's colon rule, and a thread's materialization policy (`VibeMaterializing.h`), which every reader of cloud files shares. It came from Vibe. A file imports `VibeMacros.h` explicitly. No piece relies on a prefix header. An app's prefix header may import it too.
+It holds the macros (`VibeMacros.h`), the work tally, the stall sampler, path spelling, the disk key, file emptiness and identity, the fixed-slot work lanes, a weak proxy, the display-paced update timer, the helper macros, the integer token parser, build provenance and its script, the form label's colon rule, and a thread's materialization policy (`VibeMaterializing.h`), which every reader of cloud files shares.
 
 ## The realtime-effects brackets
 
@@ -24,8 +24,6 @@ It holds the macros (`VibeMacros.h`), the work tally, the stall sampler, path sp
 **To see messages on stderr, an app sets `OS_ACTIVITY_DT_MODE=1` in the process's environment.** `os_log` then copies every message it keeps to stderr, which is how Xcode's console gets them. On a device, an app passes it through `devicectl`. Debug-level messages need their level enabled, or an app that logs them at Default.
 
 **TRAP: `VibeLogWants` and `VibeLogEmit` hold nothing but the `os_log` calls.** Every log site in every piece inlines them. With a stderr hook there, Vibe's metadata-scan benchmarks retired 2 to 3% more instructions, although they never log. The system's own switch costs the call sites nothing.
-
-**`VibeMacros.h` has no `#if DEBUG` and names no app type.** Every piece and every app imports it, and a shipping header may not carry debug surface.
 
 ## Signposts and the work tally
 
@@ -87,4 +85,4 @@ It holds the macros (`VibeMacros.h`), the work tally, the stall sampler, path sp
 
 ## Tests
 
-`Tests/core/Common/` holds the tests of the paths, the disk key and its place (a volume's UUID and the path within it, a drive mounted under another name, a volume with no UUID, a file under the home, and the previous key, a cue window's and one from before 1970 included, through the volume lookup's seam), file identity, the timer and its math, the token parser, and the work lanes. Those came from Vibe. The tests of the tally, the weak proxy, emptiness, build provenance, and the form label's colon rule are new here. Vibe's tests of the playlist row's memoized disk key stay in Vibe with the row. The minimal consumer keys a temporary file, keys it anew once its size changes, and gets nil once it is gone.
+`Tests/core/Common/` holds a test file for each part. The disk key's tests reach the place through the volume lookup's seam: a volume's UUID, a drive mounted under another name, a volume with no UUID, a file under the home, and the previous key. Vibe's tests of the playlist row's memoized disk key stay in Vibe with the row. The minimal consumer (`Tests/Consumer/main.m`) keys a temporary file, keys it anew once its size changes, and gets nil once it is gone.

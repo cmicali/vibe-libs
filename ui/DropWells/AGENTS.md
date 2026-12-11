@@ -1,6 +1,6 @@
 # ui/DropWells
 
-The wells a drag of files over a window shows: dashed, rounded wells, each an SF Symbol over a label, with the one under the pointer lit. It depends on `core/Graphics`, for the tinted symbol. Its view came from Vibe's playlist drop zone. **It is macOS only.** Its files sit in its `Mac/` half. None reads an app's settings, strings, or types.
+The wells a drag of files over a window shows: dashed, rounded wells, each an SF Symbol over a label, with the one under the pointer lit. It depends on `core/Graphics`, for the tinted symbol. **It is macOS only.** Its files sit in its `Mac/` half. None reads an app's settings, strings, or types.
 
 | File | Owns |
 | --- | --- |
@@ -19,7 +19,7 @@ The wells a drag of files over a window shows: dashed, rounded wells, each an SF
 
 **The wells sit 20 pt inside the view, 16 pt apart, in one row.** Each takes an equal share, floored. The last is anchored to the far edge, so the rounding slack lands in a gap. One well spans the whole inset view. Stacked, the same rules run top to bottom.
 
-**A view too short for a well shows nothing and answers nothing** (`effectivelyVisible`). Stacked, it must fit every well and every gap. A host that collapses squashes the view to almost no height. The view also clips, since views don't clip by default.
+**A view too short for a well shows nothing and answers nothing** (`isEffectivelyVisible`). Stacked, it must fit every well and every gap. A host that collapses squashes the view to almost no height. The view also clips, since views don't clip by default.
 
 ## The drag
 
