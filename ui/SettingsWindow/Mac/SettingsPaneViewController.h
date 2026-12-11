@@ -58,6 +58,12 @@ FOUNDATION_EXTERN BOOL SettingsTextMatches(NSString *_Nullable text, NSString *q
 // pane widens to fit the longest.
 @property (nonatomic) BOOL wrapsRowCaptions;
 
+// The widest the form grows in a wide window, centered there, so a row's
+// control stays near its title. A form that needs more keeps its width. The
+// scroll view still fills the pane, so its scroller sits at the window's
+// edge. Set it before loadPaneWithSections:. 0, the default, means no cap.
+@property (nonatomic) CGFloat maximumFormWidth;
+
 // Entries are normally SettingsSectionViews; a plain view stacks full width,
 // outside any card (the About pane's identity block).
 - (void)loadPaneWithSections:(NSArray<__kindof NSView *> *)sections;

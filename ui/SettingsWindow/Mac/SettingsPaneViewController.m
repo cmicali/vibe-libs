@@ -155,6 +155,14 @@ static const CGFloat kInlineTitleInset = 10;
 
 static void CollectRows(NSView *view, NSMutableArray<SettingsRowView *> *rows);
 
+// A capped form's scroll document, flipped so the form starts at the top.
+@interface SettingsFormDocumentView : NSView
+@end
+
+@implementation SettingsFormDocumentView
+- (BOOL)isFlipped { return YES; }
+@end
+
 @implementation SettingsPaneViewController {
     NSStackView *_sectionStack;
     NSSize _lastNaturalSize;
@@ -242,17 +250,49 @@ static void CollectRows(NSView *view, NSMutableArray<SettingsRowView *> *rows);
     scroll.autohidesScrollers = YES;
     scroll.drawsBackground = NO;
     scroll.automaticallyAdjustsContentInsets = NO;
-    scroll.documentView = stack;
+    // With a cap, the document stays the clip view's width, and the stack
+    // centers inside it. TRAP: a clip view puts a document narrower than
+    // itself at its leading edge, whatever the document's constraints say.
+    NSView *document = stack;
+    if (_maximumFormWidth > 0) {
+        document = [[SettingsFormDocumentView alloc] initWithFrame:NSZeroRect];
+        document.translatesAutoresizingMaskIntoConstraints = NO;
+        [document addSubview:stack];
+    }
+    scroll.documentView = document;
     [view addSubview:scroll];
+    NSView *clip = scroll.contentView;
     [NSLayoutConstraint activateConstraints:@[
         [scroll.topAnchor constraintEqualToAnchor:view.safeAreaLayoutGuide.topAnchor constant:kPanePadding],
         [scroll.leadingAnchor constraintEqualToAnchor:view.leadingAnchor constant:kPanePadding],
         [scroll.trailingAnchor constraintEqualToAnchor:view.trailingAnchor constant:-kPanePadding],
         [scroll.bottomAnchor constraintEqualToAnchor:view.bottomAnchor constant:-kPanePadding],
-        [stack.topAnchor constraintEqualToAnchor:scroll.contentView.topAnchor],
-        [stack.leadingAnchor constraintEqualToAnchor:scroll.contentView.leadingAnchor],
-        [stack.widthAnchor constraintEqualToAnchor:scroll.contentView.widthAnchor],
+        [document.topAnchor constraintEqualToAnchor:clip.topAnchor],
+        [document.leadingAnchor constraintEqualToAnchor:clip.leadingAnchor],
+        [document.widthAnchor constraintEqualToAnchor:clip.widthAnchor],
     ]];
+    if (document != stack) {
+        // The stack fills the document up to the cap, centered. The cap sits
+        // below the controls' compression resistance, so a form that needs
+        // more width keeps it, and the pane's fitting width still sees it.
+        // TRAP: the fill sits below the fitting priority, and the stack's
+        // hugging below the fill. A fill above it made the fitting width the
+        // cap's, so the window could never be narrower than the cap.
+        NSLayoutConstraint *fill = [stack.widthAnchor constraintEqualToAnchor:document.widthAnchor];
+        fill.priority = NSLayoutPriorityFittingSizeCompression - 1;
+        [stack setHuggingPriority:NSLayoutPriorityFittingSizeCompression - 2
+                   forOrientation:NSLayoutConstraintOrientationHorizontal];
+        NSLayoutConstraint *cap = [stack.widthAnchor constraintLessThanOrEqualToConstant:_maximumFormWidth];
+        cap.priority = NSLayoutPriorityDefaultHigh - 1;
+        [NSLayoutConstraint activateConstraints:@[
+            [stack.topAnchor constraintEqualToAnchor:document.topAnchor],
+            [stack.bottomAnchor constraintEqualToAnchor:document.bottomAnchor],
+            [stack.centerXAnchor constraintEqualToAnchor:document.centerXAnchor],
+            [stack.widthAnchor constraintLessThanOrEqualToAnchor:document.widthAnchor],
+            cap,
+            fill,
+        ]];
+    }
 
     self.view = view;
 }

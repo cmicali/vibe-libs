@@ -201,6 +201,54 @@
     XCTAssertGreaterThanOrEqual(general.height, kSettingsPaneMinHeight);
 }
 
+// A pane laid out at a width in a window, never shown, and its scroll view.
+- (NSScrollView *)scrollOfPane:(SettingsPaneViewController *)pane laidOutAtWidth:(CGFloat)width {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, width, 500)
+                                                   styleMask:NSWindowStyleMaskBorderless
+                                                     backing:NSBackingStoreBuffered defer:YES];
+    window.releasedWhenClosed = NO;
+    NSView *content = window.contentView;
+    pane.view.frame = content.bounds;
+    [content addSubview:pane.view];
+    [content layoutSubtreeIfNeeded];
+    for (NSView *view in pane.view.subviews) {
+        if ([view isKindOfClass:NSScrollView.class]) return (NSScrollView *)view;
+    }
+    XCTFail(@"no scroll view");
+    return nil;
+}
+
+// With a cap, the form stops at it and centers, while the scroll view, and
+// so its scroller, still fills the pane. With none, the form fills the pane.
+- (void)testACappedFormCentersInAFullWidthScrollView {
+    SettingsTestPane *capped = [self paneWithRowTitle:@"Dark mode" control:[[VibeSwitch alloc] init]];
+    capped.maximumFormWidth = 400;
+    NSScrollView *scroll = [self scrollOfPane:capped laidOutAtWidth:1200];
+    NSView *document = scroll.documentView;
+    NSView *form = document.subviews.firstObject;
+    XCTAssertGreaterThan(NSWidth(scroll.frame), 1100);
+    XCTAssertEqualWithAccuracy(NSWidth(document.frame), NSWidth(scroll.contentView.bounds), 0.5);
+    XCTAssertEqualWithAccuracy(NSWidth(form.frame), 400, 0.5);
+    XCTAssertEqualWithAccuracy(NSMidX([form convertRect:form.bounds toView:scroll]), NSMidX(scroll.bounds), 8);
+
+    SettingsTestPane *full = [self paneWithRowTitle:@"Dark mode" control:[[VibeSwitch alloc] init]];
+    NSScrollView *fullScroll = [self scrollOfPane:full laidOutAtWidth:1200];
+    XCTAssertEqualWithAccuracy(NSWidth(fullScroll.documentView.frame), NSWidth(fullScroll.contentView.bounds), 0.5);
+
+    // The cap leaves the narrowest the window can be alone.
+    XCTAssertEqualWithAccuracy(capped.view.fittingSize.width, full.view.fittingSize.width, 0.5);
+}
+
+// A form that needs more than the cap keeps its width.
+- (void)testAFormWiderThanItsCapKeepsItsWidth {
+    SettingsTestPane *pane = [self paneWithRowTitle:@"A title long enough to need more than the cap"
+                                            control:[[VibeSwitch alloc] init]];
+    pane.maximumFormWidth = 60;
+    NSScrollView *scroll = [self scrollOfPane:pane laidOutAtWidth:1200];
+    XCTAssertGreaterThan(NSWidth(scroll.documentView.subviews.firstObject.frame), 60);
+    XCTAssertGreaterThan(pane.view.fittingSize.width, 60);
+}
+
 // The default: one long caption widens every pane.
 - (void)testALongCaptionWidensEveryPaneUnlessItWraps {
     SettingsTestPane *general = [self paneWithRowTitle:@"Dark mode" control:[[VibeSwitch alloc] init]];
