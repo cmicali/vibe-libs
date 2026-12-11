@@ -80,6 +80,8 @@ NSFont *VibeEQLabelFont(void) {
     return [NSFont monospacedDigitSystemFontOfSize:10 weight:NSFontWeightRegular];
 }
 
+// TRAP: the label color at an alpha. A separator color given an alpha of its
+// own turns brighter in dark mode, not fainter.
 NSColor *VibeEQGridColor(CGFloat alpha) {
     return [NSColor.labelColor colorWithAlphaComponent:alpha];
 }

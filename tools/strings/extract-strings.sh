@@ -47,7 +47,7 @@ fi
     printf '};\n'
 } > "$WORK/registry.m"
 
-# VIBE_STRINGS_EXTRACTION keeps Foundation out of the TU; otherwise
+# TRAP: VIBE_STRINGS_EXTRACTION keeps Foundation out of the TU; otherwise
 # NSLocalizedStringWithDefaultValue, itself a Foundation macro, expands past
 # the shape the extractor matches, yielding zero keys.
 xcrun clang -E -P -x objective-c -DVIBE_STRINGS_EXTRACTION=1 "$WORK/registry.m" > "$WORK/registry-expanded.m"
