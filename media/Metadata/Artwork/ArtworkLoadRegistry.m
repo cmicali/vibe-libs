@@ -252,8 +252,8 @@ static const NSTimeInterval kArtworkAdmissionMaximumRetryDelay = 1.0;
         run_on_main_thread({
             ArtworkLoadRegistry *strongSelf = weakSelf;
             if (strongSelf) {
-                LogInfo(@"Art load: %@ for '%@' in %.1fs", image ? @"image" : @"nothing",
-                        request.label, CFAbsoluteTimeGetCurrent() - startedAt);
+                LogInfoFor(request.label, @"Art load: %@ in %.1fs", image ? @"image" : @"nothing",
+                           CFAbsoluteTimeGetCurrent() - startedAt);
                 [strongSelf finishRequest:request image:image];
             }
         });

@@ -196,7 +196,8 @@ static inline uint64_t VibeLoadClockNow(void) {
             }
             summary->detail().insertBlock((int64_t)block, std::move(samples));
         } else if (error && ![AudioFileHandle isInterruption:error]) {
-            LogError(@"Detail read failed at frame %lld of %@: %@", start, filename, error);
+            LogErrorFor(([NSString stringWithFormat:@"%@, %@", filename, error]),
+                        @"Detail read failed at frame %lld, %@ %ld", start, error.domain, (long)error.code);
         }
     }
     // As load: does, so a loader kept past its read keeps no descriptor.
@@ -281,8 +282,9 @@ static inline uint64_t VibeLoadClockNow(void) {
         NSError *error = nil;
         if (![file awaitExactLength:&error]) {
             if (![AudioFileHandle isInterruption:error]) {
-                VibeLogAt(self.isDetached ? OS_LOG_TYPE_DEFAULT : OS_LOG_TYPE_ERROR,
-                          @"No exact length for %@: %@", filename, error);
+                VibeLogForAt(self.isDetached ? OS_LOG_TYPE_DEFAULT : OS_LOG_TYPE_ERROR,
+                             ([NSString stringWithFormat:@"%@, %@", filename, error]),
+                             @"No exact length, %@ %ld", error.domain, (long)error.code);
             }
             return nil;
         }
@@ -296,8 +298,9 @@ static inline uint64_t VibeLoadClockNow(void) {
             if (![self sizePass:&pass forFile:file filename:filename]) {
                 return nil;
             }
-            LogInfo(@"Waveform window for %@ moved once its length of %lld frames was exact (sized by %lld); decoding it again",
-                    filename, pass.totalFrames, sized);
+            LogInfoFor(filename,
+                       @"Waveform window moved once its length of %lld frames was exact (sized by %lld); decoding it again",
+                       pass.totalFrames, sized);
             continue;
         }
         pass.totalFrames = (AVAudioFramePosition)window.length;
@@ -382,7 +385,8 @@ static inline uint64_t VibeLoadClockNow(void) {
     } error:&error];
     if (!file) {
         if (![AudioFileHandle isInterruption:error]) {
-            LogError(@"Audio open failed for %@: %@", filename, error);
+            LogErrorFor(([NSString stringWithFormat:@"%@, %@", filename, error]), @"Audio open failed, %@ %ld",
+                        error.domain, (long)error.code);
         }
         return nil;
     }
@@ -414,14 +418,15 @@ static inline uint64_t VibeLoadClockNow(void) {
     pass->totalFrames = (AVAudioFramePosition)window.length;
     pass->numChannels = file.processingFormat.channelCount;
     if (pass->totalFrames <= 0 || pass->numChannels == 0) {
-        LogError(@"No audio in %@ (frames=%lld channels=%lu)",
-                 filename, pass->totalFrames, (unsigned long)pass->numChannels);
+        LogErrorFor(filename, @"No audio (frames=%lld channels=%lu)", pass->totalFrames,
+                    (unsigned long)pass->numChannels);
         return NO;
     }
     NSError *error = nil;
     if ((window.location > 0 || file.framePosition != 0)
             && ![file seekToFrame:(AVAudioFramePosition)window.location error:&error]) {
-        LogError(@"Seek to the window of %@ failed: %@", filename, error);
+        LogErrorFor(([NSString stringWithFormat:@"%@, %@", filename, error]), @"Seek to the window failed, %@ %ld",
+                    error.domain, (long)error.code);
         return NO;
     }
     return YES;
@@ -471,7 +476,7 @@ static inline uint64_t VibeLoadClockNow(void) {
     buffers[1] = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat
                                                frameCapacity:kReadBlockFrames];
     if (!buffers[0] || !buffers[1]) {
-        LogError(@"Could not allocate PCM buffers for %@", filename);
+        LogErrorFor(filename, @"Could not allocate PCM buffers");
         return NO;
     }
 
@@ -529,7 +534,9 @@ static inline uint64_t VibeLoadClockNow(void) {
             [file allowReads];
             if (![file seekToFrame:pass->windowStart + framesRead error:&error]) {
                 if (![AudioFileHandle isInterruption:error]) {
-                    LogError(@"Seek back to frame %lld of %@ after a pause failed: %@", framesRead, filename, error);
+                    LogErrorFor(([NSString stringWithFormat:@"%@, %@", filename, error]),
+                                @"Seek back to frame %lld after a pause failed, %@ %ld", framesRead, error.domain,
+                                (long)error.code);
                     readError = YES;
                     break;
                 }
@@ -567,8 +574,10 @@ static inline uint64_t VibeLoadClockNow(void) {
             // An interruption is cancel's own. A detached load's stream
             // failing is the play letting it go, not a fault of this file.
             if (![AudioFileHandle isInterruption:error]) {
-                VibeLogAt(self.isDetached ? OS_LOG_TYPE_DEFAULT : OS_LOG_TYPE_ERROR,
-                          @"Read failed at frame %lld of %lld in %@: %@", framesRead, totalFrames, filename, error);
+                VibeLogForAt(self.isDetached ? OS_LOG_TYPE_DEFAULT : OS_LOG_TYPE_ERROR,
+                             ([NSString stringWithFormat:@"%@, %@", filename, error]),
+                             @"Read failed at frame %lld of %lld, %@ %ld", framesRead, totalFrames, error.domain,
+                             (long)error.code);
             }
             readError = YES;
             dispatch_semaphore_signal(slotFree[slot]);
@@ -681,8 +690,7 @@ static inline uint64_t VibeLoadClockNow(void) {
     if (!pass->readError && !self.isCancelled
             && pass->framesRead + tolerance < pass->totalFrames) {
         // Ending more than the tolerance early means truncation.
-        LogError(@"Audio ended early at frame %lld of %lld in %@",
-                 pass->framesRead, pass->totalFrames, filename);
+        LogErrorFor(filename, @"Audio ended early at frame %lld of %lld", pass->framesRead, pass->totalFrames);
         pass->readError = YES;
     }
 
@@ -694,8 +702,8 @@ static inline uint64_t VibeLoadClockNow(void) {
     BOOL complete = !pass->readError && pass->framesRead > 0
             && pass->framesRead + tolerance >= pass->totalFrames;
     if (complete && pass->framesRead < pass->totalFrames) {
-        LogWarn(@"Waveform for %@ decoded short: %lld of %lld frames (file length over-reported)",
-                filename, pass->framesRead, pass->totalFrames);
+        LogWarnFor(filename, @"Waveform decoded short: %lld of %lld frames (file length over-reported)",
+                   pass->framesRead, pass->totalFrames);
     }
     return complete;
 }

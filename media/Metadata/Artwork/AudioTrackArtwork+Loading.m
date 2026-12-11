@@ -211,8 +211,7 @@ static void (^VibeArtReadHandler(void))(NSURL *, dispatch_block_t) {
             NSData *bytes = nil;
             result = extractor(pathToExtract, &bytes);
             if (result == VibeEmbeddedArtExtractionFoundArt && !bytes) {
-                LogWarn(@"Embedded art extractor reported art without bytes for %@",
-                        pathToExtract.lastPathComponent);
+                LogWarnFor(pathToExtract.lastPathComponent, @"Embedded art extractor reported art without bytes");
                 result = VibeEmbeddedArtExtractionReadFailed;
             }
             extracted = bytes;

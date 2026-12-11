@@ -414,7 +414,7 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
         NSString *cacheKey = VibeWaveformEntryKey(track);
         if (!cacheKey) {
             // The file cannot be statted; see NSURL+Hash.
-            LogWarn(@"No cache key for %@ — no waveform", url.path);
+            LogWarnFor(url.path, @"No cache key, so no waveform");
             failed();
             return;
         }
@@ -422,7 +422,7 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
                 completion:completion settled:settled];
     } failureQueue:dispatch_get_main_queue()
       admissionFailure:^(VibeAudioWorkAdmissionFailure failure) {
-        LogWarn(@"Waveform work admission exhausted for %@ (%ld)", url.path, (long)failure);
+        LogWarnFor(url.path, @"Waveform work admission exhausted (%ld)", (long)failure);
         failed();
     }];
 }
@@ -571,8 +571,8 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
         if (!current || ![VibeWaveformClaimKey(current) isEqualToString:claim.key]) {
             return;
         }
-        LogWarn(@"Waveform: gave up waiting %.0fs for the in-flight load of %@",
-                kWaveformClaimWaitSeconds, claim.key.lastPathComponent);
+        LogWarnFor(claim.key.lastPathComponent, @"Waveform: gave up waiting %.0fs for the in-flight load",
+                   kWaveformClaimWaitSeconds);
         // Dropped rather than left parked: the claim outlives this wait, and a
         // retry it started later would deliver a waveform for a track the user
         // has been told has none.
@@ -707,8 +707,8 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
         BOOL stale = waveform && loader.isComplete
                 && ![VibeWaveformEntryKey(track) isEqualToString:cacheKey];
         if (stale && !loader.isCancelled) {
-            LogInfo(@"Waveform of %@ finished on another version than its key's; decoding again",
-                    track.url.lastPathComponent);
+            LogInfoFor(track.url.lastPathComponent,
+                       @"Waveform finished on another version than its key's; decoding again");
             [loader cancel];
             if (claim) {
                 run_on_main_thread({ claim.retryTrack = claim.deliveryTrack; });
@@ -749,8 +749,7 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
         settled(filed);
     } failureQueue:dispatch_get_main_queue()
       admissionFailure:^(VibeAudioWorkAdmissionFailure failure) {
-        LogWarn(@"Waveform decode admission exhausted for %@ (%ld)",
-                track.url.path, (long)failure);
+        LogWarnFor(track.url.path, @"Waveform decode admission exhausted (%ld)", (long)failure);
         completion(nil, NO);
         settled(NO);
     }];

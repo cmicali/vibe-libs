@@ -69,8 +69,26 @@ static inline void VibeLogEmit(os_log_type_t type, NSString *message) {
         }                                                                                      \
     } while (0)
 
+// A message about a file or an item the user named: the message is public, and
+// its subject, such as a file name or a title, is private, so the log shows
+// "<private>" in its place unless private data is turned on. The same TRAP as
+// VibeLogEmit holds.
+static inline void VibeLogEmitFor(os_log_type_t type, NSString *message, NSString *subject) {
+    os_log_with_type(VibeLog(), type, "%{public}@: %{private}@", message, subject);
+}
+
+#define VibeLogForAt(type, subject, fmt, ...)                                                  \
+    do {                                                                                       \
+        if (VibeLogWants(type)) {                                                              \
+            VibeLogEmitFor(type, [NSString stringWithFormat:(fmt), ##__VA_ARGS__],             \
+                           [NSString stringWithFormat:@"%@", (subject)]);                      \
+        }                                                                                      \
+    } while (0)
+
 #define LogError(fmt, ...)  VibeLogAt(OS_LOG_TYPE_ERROR, fmt, ##__VA_ARGS__)
 #define LogWarn(fmt, ...)   VibeLogAt(OS_LOG_TYPE_DEFAULT, fmt, ##__VA_ARGS__)
+#define LogErrorFor(subject, fmt, ...)  VibeLogForAt(OS_LOG_TYPE_ERROR, subject, fmt, ##__VA_ARGS__)
+#define LogWarnFor(subject, fmt, ...)   VibeLogForAt(OS_LOG_TYPE_DEFAULT, subject, fmt, ##__VA_ARGS__)
 
 // VIBE_VERBOSE_LOGGING, a build setting of the app's, writes info and debug
 // at Default level, so they are kept for a later export. Errors keep Error
@@ -78,9 +96,13 @@ static inline void VibeLogEmit(os_log_type_t type, NSString *message) {
 #if VIBE_VERBOSE_LOGGING
 #define LogInfo(fmt, ...)   VibeLogAt(OS_LOG_TYPE_DEFAULT, fmt, ##__VA_ARGS__)
 #define LogDebug(fmt, ...)  VibeLogAt(OS_LOG_TYPE_DEFAULT, fmt, ##__VA_ARGS__)
+#define LogInfoFor(subject, fmt, ...)   VibeLogForAt(OS_LOG_TYPE_DEFAULT, subject, fmt, ##__VA_ARGS__)
+#define LogDebugFor(subject, fmt, ...)  VibeLogForAt(OS_LOG_TYPE_DEFAULT, subject, fmt, ##__VA_ARGS__)
 #else
 #define LogInfo(fmt, ...)   VibeLogAt(OS_LOG_TYPE_INFO, fmt, ##__VA_ARGS__)
 #define LogDebug(fmt, ...)  VibeLogAt(OS_LOG_TYPE_DEBUG, fmt, ##__VA_ARGS__)
+#define LogInfoFor(subject, fmt, ...)   VibeLogForAt(OS_LOG_TYPE_INFO, subject, fmt, ##__VA_ARGS__)
+#define LogDebugFor(subject, fmt, ...)  VibeLogForAt(OS_LOG_TYPE_DEBUG, subject, fmt, ##__VA_ARGS__)
 #endif
 
 // Log timed steps at Warn level. Without verbose logging, only those over

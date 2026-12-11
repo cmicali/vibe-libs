@@ -132,7 +132,7 @@ static std::atomic<double> sDebugDecodeSeconds{0};
         if (!cacheKey) {
             // The file cannot be statted, so its entry cannot be resolved
             // anyway: the key derives from the current size and mtime.
-            LogWarn(@"No cache key for %@ — cannot clear waveform entry", url.path);
+            LogWarnFor(url.path, @"No cache key, so the waveform entry can't be cleared");
             run_on_main_thread({ if (completion) completion(NO); });
             return;
         }
@@ -143,8 +143,7 @@ static std::atomic<double> sDebugDecodeSeconds{0};
         });
     } failureQueue:dispatch_get_main_queue()
       admissionFailure:^(VibeAudioWorkAdmissionFailure failure) {
-        LogWarn(@"Waveform clear admission exhausted for %@ (%ld)",
-                url.path, (long)failure);
+        LogWarnFor(url.path, @"Waveform clear admission exhausted (%ld)", (long)failure);
         if (completion) completion(NO);
     }];
 }
