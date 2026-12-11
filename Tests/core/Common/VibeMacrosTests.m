@@ -47,7 +47,8 @@ static NSArray<NSString *> *VibeTestPlaceholders(NSString *marker, NSString **me
     LogWarnFor(@"Made Up Song.flac", @"Subject check %@ in %.1fs", marker, 0.5);
     NSString *message = nil;
     NSArray<NSString *> *placeholders = VibeTestPlaceholders(marker, &message);
-    XCTAssertTrue([message hasPrefix:[NSString stringWithFormat:@"Subject check %@ in 0.5s: ", marker]], @"%@", message);
+    NSString *prefix = [NSString stringWithFormat:@"Subject check %@ in 0.5s: ", marker];
+    XCTAssertTrue([message hasPrefix:prefix], @"%@", message);
     XCTAssertEqual(placeholders.count, 2u, @"%@", placeholders);
     XCTAssertTrue([placeholders.firstObject containsString:@"public"], @"%@", placeholders);
     XCTAssertTrue([placeholders.lastObject containsString:@"private"], @"%@", placeholders);
@@ -63,8 +64,8 @@ static NSArray<NSString *> *VibeTestPlaceholders(NSString *marker, NSString **me
     LogErrorForError(@"Made Up Title", error, @"Error check %@", marker);
     NSString *message = nil;
     NSArray<NSString *> *placeholders = VibeTestPlaceholders(marker, &message);
-    XCTAssertTrue([message hasPrefix:[NSString stringWithFormat:@"Error check %@, MadeUpDomain 7: ", marker]], @"%@",
-                  message);
+    NSString *prefix = [NSString stringWithFormat:@"Error check %@, MadeUpDomain 7: ", marker];
+    XCTAssertTrue([message hasPrefix:prefix], @"%@", message);
     XCTAssertEqual(placeholders.count, 5u, @"%@", placeholders);
     for (NSUInteger i = 0; i < placeholders.count; i++) {
         XCTAssertTrue([placeholders[i] containsString:i < 3 ? @"public" : @"private"], @"%@", placeholders);
