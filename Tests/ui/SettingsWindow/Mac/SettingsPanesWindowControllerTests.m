@@ -239,6 +239,16 @@
     XCTAssertEqualWithAccuracy(capped.view.fittingSize.width, full.view.fittingSize.width, 0.5);
 }
 
+// Below its cap, a capped form fills the pane, as an uncapped one does, so
+// its rows stretch.
+- (void)testACappedFormFillsAPaneNarrowerThanItsCap {
+    SettingsTestPane *pane = [self paneWithRowTitle:@"Dark mode" control:[[VibeSwitch alloc] init]];
+    pane.maximumFormWidth = 2000;
+    NSScrollView *scroll = [self scrollOfPane:pane laidOutAtWidth:900];
+    NSView *form = scroll.documentView.subviews.firstObject;
+    XCTAssertEqualWithAccuracy(NSWidth(form.frame), NSWidth(scroll.contentView.bounds), 0.5);
+}
+
 // A form that needs more than the cap keeps its width.
 - (void)testAFormWiderThanItsCapKeepsItsWidth {
     SettingsTestPane *pane = [self paneWithRowTitle:@"A title long enough to need more than the cap"

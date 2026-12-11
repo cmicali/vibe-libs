@@ -166,6 +166,8 @@ static void CollectRows(NSView *view, NSMutableArray<SettingsRowView *> *rows);
 @implementation SettingsPaneViewController {
     NSStackView *_sectionStack;
     NSSize _lastNaturalSize;
+    // With a cap, the stack's fill of the pane's width. Nil without one.
+    NSLayoutConstraint *_formFill;
     id _windowKeyObserver;
     id _menuTrackingObserver;
     NSHashTable<NSTextField *> *_wrappingLabels;
@@ -275,13 +277,15 @@ static void CollectRows(NSView *view, NSMutableArray<SettingsRowView *> *rows);
         // The stack fills the document up to the cap, centered. The cap sits
         // below the controls' compression resistance, so a form that needs
         // more width keeps it, and the pane's fitting width still sees it.
-        // TRAP: the fill sits below the fitting priority, and the stack's
-        // hugging below the fill. A fill above it made the fitting width the
-        // cap's, so the window could never be narrower than the cap.
+        // The fill sits above the rows' hugging, so the rows stretch.
+        // TRAP: it sits below the window's stay-put priority too. Above it,
+        // the window shrank to the cap. TRAP: naturalPaneSize drops the fill
+        // below the fitting priority while it measures. Left above it, the
+        // fitting width was the cap's, so the window could never be narrower
+        // than the cap.
         NSLayoutConstraint *fill = [stack.widthAnchor constraintEqualToAnchor:document.widthAnchor];
-        fill.priority = NSLayoutPriorityFittingSizeCompression - 1;
-        [stack setHuggingPriority:NSLayoutPriorityFittingSizeCompression - 2
-                   forOrientation:NSLayoutConstraintOrientationHorizontal];
+        fill.priority = NSLayoutPriorityWindowSizeStayPut - 1;
+        _formFill = fill;
         NSLayoutConstraint *cap = [stack.widthAnchor constraintLessThanOrEqualToConstant:_maximumFormWidth];
         cap.priority = NSLayoutPriorityDefaultHigh - 1;
         [NSLayoutConstraint activateConstraints:@[
@@ -306,8 +310,11 @@ static void CollectRows(NSView *view, NSMutableArray<SettingsRowView *> *rows);
 - (NSSize)naturalPaneSize {
     NSSize stack = _sectionStack.fittingSize;
     // Not loaded: the seed inside loadPaneWithSections:.
+    NSLayoutPriority fill = _formFill.priority;
+    _formFill.priority = NSLayoutPriorityFittingSizeCompression - 1;
     CGFloat width = self.isViewLoaded ? self.view.fittingSize.width
                                       : stack.width + 2 * kPanePadding;
+    _formFill.priority = fill;
     _measuredLayoutSignature = self.isViewLoaded ? [self layoutSignature] : nil;
     _lastNaturalSize = NSMakeSize(MAX(kSettingsPaneWidth, width),
                       MIN(kSettingsPaneMaxHeight, MAX(kSettingsPaneMinHeight, stack.height + 2 * kPanePadding)));
