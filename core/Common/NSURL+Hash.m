@@ -282,7 +282,8 @@ static NSString *VibePreviousKey(NSString *key, NSRange range, NSString *path) {
     if (stat(path.fileSystemRepresentation, &st) != 0) {
         // Not "0-0-<sha1>": a transiently unstattable file would persist
         // entries under that identity forever.
-        LogWarn(@"Could not stat %@ for cache key: %s", path, strerror(errno));
+        // The path can name the user's music, so it is logged private.
+        LogWarnFor(path, @"Could not stat for cache key, %s", strerror(errno));
         return nil;
     }
     // TRAP: round exactly as Foundation's NSDate for this timespec does —
