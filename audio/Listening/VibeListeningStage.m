@@ -100,6 +100,7 @@ typedef struct VibeListeningProgram VibeListeningProgram;
 // The render owns it once it takes it, and hands it back on the retired list.
 struct VibeListeningProgram {
     VibeListeningProgram *next;  // on the retired list
+    VibeEQOptions options;
     BOOL neutral;
     BOOL step;                   // one of the stage's two step programs, never retired
     // The channel tools act on the first two channels, with two or more.
@@ -168,7 +169,7 @@ static VibeListeningProgram *VibeListeningProgramCreate(VibeListeningSettings *s
             if (!band.neutral && bandCount < kVibeListeningMaxBands) {
                 double tuning = VibeListeningTuning(band.frequency, sampleRate);
                 VibeListeningBiquad filter =
-                    VibeListeningBiquadMake(band.type, band.frequency, band.gainDB, band.q, sampleRate);
+                    VibeEQFilter(band.type, band.frequency, band.gainDB, band.q, sampleRate, settings.eqOptions);
                 bands[bandCount] = (VibeListeningBand){slot, band.type, tuning, band.gainDB, band.q,
                                                        VibeListeningSettleFrames(filter, sampleRate)};
                 filters[bandCount++] = filter;
@@ -181,6 +182,7 @@ static VibeListeningProgram *VibeListeningProgramCreate(VibeListeningSettings *s
         return NULL;
     }
     BOOL stereo = channels >= 2;
+    program->options = settings.eqEnabled ? settings.eqOptions : 0;
     program->bandCount = bandCount;
     memcpy(program->filters, filters, bandCount * sizeof(VibeListeningBiquad));
     memcpy(program->bands, bands, bandCount * sizeof(VibeListeningBand));
@@ -195,7 +197,7 @@ static VibeListeningProgram *VibeListeningProgramCreate(VibeListeningSettings *s
     program->balanceLeft = (float)fmin(1.0, 1.0 - settings.balance);
     program->balanceRight = (float)fmin(1.0, 1.0 + settings.balance);
     program->neutral = !program->swap && !program->mono && !program->crossfeed && !program->balance &&
-                       program->preamp == 1.0 && bandCount == 0;
+                       program->preamp == 1.0 && bandCount == 0 && !(program->options & VibeEQPeakLimiter);
     return program;
 }
 
@@ -218,7 +220,35 @@ static void VibeListeningProgramFreeList(VibeListeningProgram *program) {
 
 #pragma mark - The layout
 
+enum { kTaps = 16, kPhases = 4, kMeterTaps = 48, kWindows = 100 };
+typedef float VibeMeterPhases __attribute__((ext_vector_type(4)));
+
+typedef struct {
+    double energy[2];
+    float sample[2], truePeak[2], reduction;
+    uint32_t count;
+} VibeMeterWindow;
+
+typedef struct {
+    VibeMeterWindow history[kWindows];
+    uint32_t index;
+    float recent[2][kMeterTaps - 1];
+} VibeOutputMeter;
+
 struct VibeListeningStage {
+    float kernel[kPhases - 1][kTaps];
+    float *delay;
+    uint32_t length, position, filled;
+    float gain, blockGain, previousGain, attack, release, blend;
+    VibeOutputMeter output;
+    VibeMeterPhases interpolator[kMeterTaps];
+    uint32_t windowFrames;
+    _Atomic uint32_t revision;
+    _Atomic float samples[2], rms[2], truePeak[2], reduction;
+    _Atomic bool delayed;
+    // Odd sessions collect readings. A pause can span both switches without
+    // a single render, so a Boolean alone cannot distinguish old peaks.
+    _Atomic uint32_t meterSession, publishedSession;
     uint32_t channels;
     double sampleRate;
     uint32_t fadeFrames;
@@ -264,13 +294,53 @@ VibeListeningStage *VibeListeningStageCreate(uint32_t channels, double sampleRat
     if (!stage) {
         return NULL;
     }
-    size_t storageSize = (size_t)channels * kChunkFrames * sizeof(float);
+    stage->length = (uint32_t)fmin(8192, round(sampleRate * 0.005));
+    stage->gain = stage->blockGain = stage->previousGain = 1;
+    stage->release = (float)(1 - exp(-1 / (sampleRate * 0.08)));
+    stage->windowFrames = (uint32_t)fmin(UINT32_MAX, round(sampleRate * 0.01));
+    VibeListeningTouch(&stage->output, sizeof(stage->output));
+    atomic_init(&stage->revision, 0);
+    for (int c = 0; c < 2; c++) {
+        atomic_init(&stage->samples[c], 0);
+        atomic_init(&stage->rms[c], 0);
+        atomic_init(&stage->truePeak[c], 0);
+    }
+    // Reconstruct three fractional samples independently of the limiter.
+    // Normalize each Blackman-windowed sinc phase for unity DC gain.
+    for (int phase = 0; phase < 3; phase++) {
+        double total = 0;
+        for (int j = 0; j < kMeterTaps; j++) {
+            double x = M_PI * (j - (kMeterTaps / 2 - 1) - 0.25 * (phase + 1));
+            double a = 2 * x / (double)kMeterTaps;
+            double tap = sin(x) / x * (0.42 + 0.5 * cos(a) + 0.08 * cos(2 * a));
+            stage->interpolator[j][phase] = (float)tap;
+            total += tap;
+        }
+        for (int j = 0; j < kMeterTaps; j++) stage->interpolator[j][phase] /= total;
+    }
+    atomic_init(&stage->reduction, 0);
+    atomic_init(&stage->delayed, false);
+    atomic_init(&stage->meterSession, 1);
+    atomic_init(&stage->publishedSession, 0);
+    // Windowed sinc interpolation at the three fractional sample times.
+    for (int phase = 1; phase < kPhases; phase++) {
+        double total = 0;
+        float *row = stage->kernel[phase - 1];
+        for (int j = 0; j < kTaps; j++) {
+            double x = M_PI * (j - (kTaps / 2 - 1) - (double)phase / (double)kPhases);
+            row[j] = (float)(sin(x) / x * (0.5 + 0.5 * cos(x * 2 / (double)kTaps)));
+            total += row[j];
+        }
+        for (int j = 0; j < kTaps; j++) row[j] /= total;
+    }
+    size_t storageSize = (size_t)channels * (kChunkFrames + stage->length) * sizeof(float);
     stage->storage = calloc(1, storageSize);
     if (!stage->storage) {
         free(stage);
         return NULL;
     }
     VibeListeningTouch(stage->storage, storageSize);
+    stage->delay = stage->storage + channels * kChunkFrames;
     for (uint32_t c = 0; c < channels; c++) {
         stage->scratch[c] = stage->storage + (size_t)c * kChunkFrames;
     }
@@ -339,6 +409,37 @@ BOOL VibeListeningStageEngaged(const VibeListeningStage *stage) {
     return atomic_load_explicit(&stage->engaged, memory_order_relaxed) != 0;
 }
 
+void VibeListeningStageSetMeterEnabled(VibeListeningStage *stage, BOOL enabled) {
+    uint32_t session = atomic_load(&stage->meterSession);
+    while ((session & 1) != (uint32_t)!!enabled) {
+        if (atomic_compare_exchange_weak(&stage->meterSession, &session, session + 1)) break;
+    }
+}
+
+VibeOutputLevels VibeListeningStageLevels(const VibeListeningStage *stage) {
+    // The audio thread never waits. Retry if it published during the read.
+    VibeOutputLevels levels = {0};
+    uint32_t session = atomic_load(&stage->meterSession);
+    if (!(session & 1) || session != atomic_load(&stage->publishedSession)) return levels;
+    for (;;) {
+        uint32_t revision = atomic_load(&stage->revision);
+        if (revision & 1) continue;
+        for (int c = 0; c < 2; c++) {
+            levels.sample[c] = atomic_load(&stage->samples[c]);
+            levels.rms[c] = atomic_load(&stage->rms[c]);
+            levels.truePeak[c] = atomic_load(&stage->truePeak[c]);
+        }
+        levels.gainReductionDB = atomic_load(&stage->reduction);
+        if (atomic_load(&stage->revision) == revision) break;
+    }
+    levels.peak = fmaxf(levels.sample[0], levels.sample[1]);
+    return levels;
+}
+
+double VibeListeningStageLatency(const VibeListeningStage *stage) {
+    return atomic_load(&stage->delayed) ? stage->length / stage->sampleRate : 0;
+}
+
 uint64_t VibeListeningStageClips(const VibeListeningStage *stage) {
     return atomic_load_explicit(&stage->reportClips, memory_order_relaxed);
 }
@@ -376,7 +477,7 @@ static void VibeListeningSwapAndMono(float *left, float *right, BOOL swap, BOOL 
 // One channel's preamp and EQ. Each band runs over the whole chunk with its
 // coefficients and state in locals, in double, so the cascade keeps double
 // precision between bands.
-static void VibeListeningEQ(const VibeListeningProgram *program, double *state, float *samples, uint32_t frames)
+static void VibeListeningEQ(VibeListeningProgram *program, double *state, float *samples, uint32_t frames)
     CA_REALTIME_API {
     double work[kChunkFrames];
     double preamp = program->preamp;
@@ -579,7 +680,7 @@ static inline double VibeListeningLogStep(double a, double z, double share) CA_R
 static uint32_t VibeListeningPlanStep(const VibeListeningStage *stage, VibeListeningProgram *step,
                                       const VibeListeningProgram *from,
                                       const VibeListeningProgram *to) CA_REALTIME_API {
-    if (!from || !VibeListeningSameTools(from, to)) {
+    if (!from || from->options != to->options || !VibeListeningSameTools(from, to)) {
         return 0;
     }
     VibeListeningMove moves[kVibeListeningMaxBands];
@@ -622,10 +723,11 @@ static uint32_t VibeListeningPlanStep(const VibeListeningStage *stage, VibeListe
         band.gainDB = a.gainDB + (z.gainDB - a.gainDB) * share;
         band.q = VibeListeningLogStep(a.q, z.q, share);
         double hz = VibeListeningTunedHz(band.tuning, sampleRate);
-        step->filters[b] = VibeListeningBiquadMake(band.type, hz, band.gainDB, band.q, sampleRate);
+        step->filters[b] = VibeEQFilter(band.type, hz, band.gainDB, band.q, sampleRate, to->options);
         band.settleFrames = VibeListeningSettleFrames(step->filters[b], sampleRate);
         step->bands[b] = band;
     }
+    step->options = to->options;
     step->bandCount = count;
     step->preamp = VibeListeningLogStep(from->preamp, to->preamp, share);
     // The crossfeed's state comes from Inherit when it is on, as the
@@ -739,20 +841,6 @@ static uint32_t VibeListeningChunk(VibeListeningStage *stage, float *const *buff
         *changed |= stage->current && !stage->current->neutral;
         VibeListeningProgramRun(stage->current, buffers, channels, frames);
     }
-    for (uint32_t c = 0; c < channels; c++) {
-        const float *samples = buffers[c];
-        float peak = 0;
-        for (uint32_t i = 0; i < frames; i++) {
-            peak = fmaxf(peak, fabsf(samples[i]));
-        }
-        for (uint32_t i = 0; peak > 1.0f && i < frames; i++) {
-            if (fabsf(samples[i]) > 1.0f) {
-                stage->clips++;
-                stage->lastClipFrame = MAX(stage->lastClipFrame, stage->frames + i + 1);
-            }
-        }
-    }
-    stage->frames += frames;
     return frames;
 }
 
@@ -777,11 +865,189 @@ BOOL VibeListeningStageRender(VibeListeningStage *stage, float *const *channels,
     stage->hurried = stage->hurried && !stage->resting;
     stage->rendered++;
     atomic_store_explicit(&stage->engaged, stage->resting ? 0 : 1, memory_order_relaxed);
-    atomic_store_explicit(&stage->reportClips, stage->clips, memory_order_relaxed);
-    atomic_store_explicit(&stage->reportLastClipFrame, stage->lastClipFrame, memory_order_relaxed);
-    atomic_store_explicit(&stage->reportFrames, stage->frames, memory_order_relaxed);
     atomic_store_explicit(&stage->renders, stage->rendered, memory_order_relaxed);
     return changed;
+}
+
+// Read the last 16 samples ending at pos. A common gain keeps the stereo image steady.
+static float VibeIntersamplePeak(const VibeListeningStage *s, const float *line, uint32_t pos) CA_REALTIME_API {
+    float sum[kPhases - 1] = {0};
+    for (int j = 0; j < kTaps; j++) {
+        for (int k = 0; k < kPhases - 1; k++) sum[k] += s->kernel[k][j] * line[pos];
+        pos = pos ? pos - 1 : s->length - 1;
+    }
+    return fmaxf(fabsf(sum[0]), fmaxf(fabsf(sum[1]), fabsf(sum[2])));
+}
+
+static float VibeLimitFrame(VibeListeningStage *s, float *const *buffers, uint32_t i, BOOL on) CA_REALTIME_API {
+    const float ceiling = 0.89125094f; // -1 dBTP
+    float peak = 0, delayed[kVibeListeningMaxChannels];
+    for (uint32_t c = 0; c < s->channels; c++) {
+        float *line = s->delay + c * s->length;
+        delayed[c] = line[s->position];
+        line[s->position] = buffers[c][i];
+        peak = fmaxf(peak, fabsf(buffers[c][i]));
+        if (s->filled >= kTaps) peak = fmaxf(peak, VibeIntersamplePeak(s, line, s->position));
+    }
+    // Keep the minimum from this delay block and the preceding one.
+    // A repeated peak must hold the gain even when the last attack ended.
+    float wanted = peak > ceiling ? ceiling / peak : 1;
+    s->blockGain = fminf(s->blockGain, wanted);
+    float target = fminf(s->blockGain, s->previousGain);
+    if (target < s->gain) {
+        s->attack = fmaxf(s->attack, (s->gain - target) / (s->length - kTaps));
+        s->gain = fmaxf(target, s->gain - s->attack);
+        if (s->gain == target) s->attack = 0;
+    } else {
+        s->attack = 0;
+        s->gain = fminf(target, s->gain + (1 - s->gain) * s->release);
+        if (target == 1 && s->gain > 0.9998f) s->gain = 1;
+    }
+    if (++s->position == s->length) {
+        s->position = 0;
+        s->previousGain = s->blockGain;
+        s->blockGain = 1;
+    }
+    if (s->filled < s->length) s->filled++;
+    else s->blend = fmaxf(0, fminf(1, s->blend + (on ? 1.f : -1.f) / s->fadeFrames));
+    for (uint32_t c = 0; c < s->channels; c++) {
+        float dry = buffers[c][i];
+        buffers[c][i] = (1 - s->blend) * dry * (on ? wanted : 1) + s->blend * delayed[c] * s->gain;
+    }
+    return (1 - s->blend) * (on ? wanted : 1) + s->blend * s->gain;
+}
+
+// Carry the FIR history across renders and 10 ms windows. Sanitize only the
+// meter's copy. The samples going to the device remain untouched.
+static void VibeMeterChannel(VibeListeningStage *s, VibeMeterWindow *w, uint32_t c,
+                             const float *samples, uint32_t count) CA_REALTIME_API {
+    float block[kMeterTaps - 1 + kChunkFrames];
+    float *history = s->output.recent[c];
+    memcpy(block, history, sizeof(s->output.recent[c]));
+    for (uint32_t i = 0; i < count; i++) {
+        float x = isfinite(samples[i]) ? samples[i] : 0;
+        block[kMeterTaps - 1 + i] = x;
+        w->energy[c] += (double)x * x;
+        w->sample[c] = fmaxf(w->sample[c], fabsf(x));
+    }
+    memcpy(history, block + count, sizeof(s->output.recent[c]));
+
+    // Evaluate eight successive frames together. Each lane adds the taps
+    // in the original order, including when the render ends mid-window.
+    enum { width = 8 };
+    typedef float Samples __attribute__((ext_vector_type(width)));
+    Samples maximum = 0;
+    uint32_t i = 0;
+    for (; i + width <= count; i += width) {
+        Samples sum[3] = {0};
+        for (int j = 0; j < kMeterTaps; j++) {
+            Samples x;
+            memcpy(&x, block + i + j, sizeof(x));
+            for (int p = 0; p < 3; p++) sum[p] += x * s->interpolator[j][p];
+        }
+        for (int p = 0; p < 3; p++) {
+            maximum = __builtin_elementwise_max(maximum, __builtin_elementwise_abs(sum[p]));
+        }
+    }
+    float peak = __builtin_reduce_max(maximum);
+    for (; i < count; i++) {
+        VibeMeterPhases sum = 0;
+        for (int j = 0; j < kMeterTaps; j++) sum += block[i + j] * s->interpolator[j];
+        peak = fmaxf(peak, __builtin_reduce_max(__builtin_elementwise_abs(sum)));
+    }
+    w->truePeak[c] = fmaxf(fmaxf(w->sample[c], w->truePeak[c]), peak);
+}
+
+// Keep maxima across UI polls. Use complete 10 ms windows for RMS so a
+// changing render size cannot change the integration time.
+static void VibePublishOutput(VibeListeningStage *s, uint32_t session) CA_REALTIME_API {
+    const VibeOutputMeter *m = &s->output;
+    VibeMeterWindow result = {0};
+    unsigned skip = m->history[m->index].count < s->windowFrames ? 1 : 0;
+    for (unsigned n = 0; n < kWindows; n++) {
+        const VibeMeterWindow *w = &m->history[(m->index + kWindows - n) % kWindows];
+        if (n < 6) result.reduction = fmaxf(result.reduction, w->reduction);
+        BOOL integrate = n >= skip && n < 30 + skip;
+        if (integrate) result.count += w->count;
+        for (int c = 0; c < 2; c++) {
+            if (n < 6) result.sample[c] = fmaxf(result.sample[c], w->sample[c]);
+            if (integrate) result.energy[c] += w->energy[c];
+            result.truePeak[c] = fmaxf(result.truePeak[c], w->truePeak[c]);
+        }
+    }
+    float reduction = result.reduction > 0 ? -20 * log10f(fmaxf(1e-12f, 1 - result.reduction)) : 0;
+    atomic_fetch_add(&s->revision, 1);
+    for (int c = 0; c < 2; c++) {
+        int side = s->channels == 1 ? 0 : c;
+        atomic_store(&s->samples[c], result.sample[side]);
+        atomic_store(&s->truePeak[c], result.truePeak[side]);
+        atomic_store(&s->rms[c], result.count ? (float)sqrt(result.energy[side] / result.count) : 0);
+    }
+    atomic_store(&s->reduction, reduction);
+    atomic_store(&s->publishedSession, session);
+    atomic_fetch_add(&s->revision, 1);
+}
+
+BOOL VibeListeningStageOutput(VibeListeningStage *s, float *const *channels, uint32_t frames) CA_REALTIME_API {
+    BOOL on = s->current && (s->current->options & VibeEQPeakLimiter);
+    BOOL process = on || s->blend > 0;
+    uint32_t session = atomic_load(&s->meterSession);
+    BOOL meter = session & 1;
+    if (meter && session != atomic_load(&s->publishedSession)) {
+        s->output = (VibeOutputMeter){0};
+    }
+    if (s->resting && !process && !meter) {
+        if (s->lastClipFrame) {
+            s->lastClipFrame = 0;
+            atomic_store(&s->reportLastClipFrame, 0);
+        }
+        return NO;
+    }
+    for (uint32_t start = 0; start < frames; ) {
+        uint32_t count = frames - start;
+        VibeMeterWindow *window = NULL;
+        if (meter) {
+            VibeOutputMeter *m = &s->output;
+            window = &m->history[m->index];
+            if (window->count == s->windowFrames) {
+                m->index = (m->index + 1) % kWindows;
+                window = &m->history[m->index];
+                *window = (VibeMeterWindow){0};
+            }
+            count = MIN(count, MIN(kChunkFrames, s->windowFrames - window->count));
+        }
+        for (uint32_t i = start; i < start + count; i++) {
+            if (on || s->blend > 0) {
+                float gain = VibeLimitFrame(s, channels, i, on);
+                if (window) window->reduction = fmaxf(window->reduction, 1 - gain);
+            }
+            for (uint32_t c = 0; c < s->channels; c++) {
+                if (fabsf(channels[c][i]) > 1) {
+                    s->clips++;
+                    s->lastClipFrame = s->frames + i + 1;
+                }
+            }
+        }
+        if (window) {
+            window->count += count;
+            for (uint32_t c = 0; c < MIN(2u, s->channels); c++) {
+                VibeMeterChannel(s, window, c, channels[c] + start, count);
+            }
+        }
+        start += count;
+    }
+    if (!on && s->blend == 0 && s->filled) {
+        s->filled = s->position = 0;
+        s->gain = s->blockGain = s->previousGain = 1;
+        s->attack = 0;
+    }
+    s->frames += frames;
+    if (meter) VibePublishOutput(s, session);
+    atomic_store(&s->delayed, s->blend > 0);
+    atomic_store(&s->reportClips, s->clips);
+    atomic_store(&s->reportLastClipFrame, s->lastClipFrame);
+    atomic_store(&s->reportFrames, s->frames);
+    return process;
 }
 
 VIBE_REALTIME_END

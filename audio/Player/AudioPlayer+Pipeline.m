@@ -409,6 +409,11 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     return varispeed ? VibeVarispeedDelayFrames(varispeed) / _masterFormat.sampleRate : 0;
 }
 
+- (NSTimeInterval)listeningLatencyOnQueue {
+    VibeListeningStage *stage = atomic_load_explicit(&_masterBus->listening, memory_order_relaxed);
+    return stage ? VibeListeningStageLatency(stage) : 0;
+}
+
 - (NSTimeInterval)loudnessLatencyOnQueue {
     VibeLoudnessEqualizer *loudness = atomic_load_explicit(&_masterBus->loudness, memory_order_relaxed);
     return loudness ? VibeLoudnessEqualizerLatencyFrames(loudness) / VibeLoudnessEqualizerSampleRate(loudness) : 0;
@@ -692,26 +697,29 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     VibeListeningStage *listening = atomic_load_explicit(&_masterBus->listening, memory_order_relaxed);
     BOOL fits = listening && VibeListeningStageChannels(listening) == channels
             && VibeListeningStageSampleRate(listening) == format.sampleRate;
-    if (listening && (!allowed || !fits)) {
+    // A stage created just for the meter has no program to fade out.
+    BOOL needsEffects = !settings.neutral;
+    BOOL wanted = needsEffects || _outputMeterWanted;
+    if (listening && (!allowed || !fits || (!wanted && !_listeningPublished))) {
+        // A UI meter read holds this lock until it has copied the snapshot.
+        os_unfair_lock_lock(&_stateLock);
         VibeListeningStage *old = atomic_exchange_explicit(&_masterBus->listening, NULL, memory_order_seq_cst);
+        os_unfair_lock_unlock(&_stateLock);
         [self afterRenderLeavesOnQueue:^{ VibeListeningStageFree(old); }];
         listening = NULL;
         _listeningPublished = nil;
     }
-    if (allowed) {
-        // Built at the first settings that change samples, and kept once
-        // neutral, so the change fades out.
-        if (!listening && !settings.neutral) {
-            listening = VibeListeningStageCreate(channels, format.sampleRate);
-            if (!listening) {
-                LogError(@"AudioPlayer: no listening stage for %u channels at %.0f Hz", channels, format.sampleRate);
-            }
-            else {
-                atomic_store_explicit(&_masterBus->listening, listening, memory_order_release);
-            }
+    BOOL create = !listening && allowed && wanted;
+    if (create) {
+        listening = VibeListeningStageCreate(channels, format.sampleRate);
+        if (!listening) {
+            LogError(@"AudioPlayer: no listening stage for %u channels at %.0f Hz", channels, format.sampleRate);
         }
+    }
+    if (listening) {
+        VibeListeningStageSetMeterEnabled(listening, _outputMeterWanted);
         // Every open re-applies, so only a change builds new filters.
-        if (listening && ![settings isEqual:_listeningPublished]) {
+        if ((needsEffects || _listeningPublished) && ![settings isEqual:_listeningPublished]) {
             if (VibeListeningStageSetSettings(listening, settings)) {
                 _listeningPublished = settings;
             }
@@ -719,6 +727,7 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
                 LogError(@"AudioPlayer: no listening filters; the last settings play on");
             }
         }
+        if (create) atomic_store_explicit(&_masterBus->listening, listening, memory_order_release);
     }
     [self updateListeningClippingOnQueue];
 }
@@ -929,11 +938,11 @@ static NSArray<NSNumber *> *VibePathResponse(double rate, double (^gainDB)(doubl
     };
 
     if (includeCurves && listening && _listeningPublished.eqEnabled) {
-        NSArray *bands = _listeningPublished.bands;
+        VibeListeningSettings *settings = _listeningPublished;
         double rate = VibeListeningStageSampleRate(listening);
         NSMutableDictionary *stage = [listeningStage mutableCopy];
         stage[@"responseDB"] = VibePathResponse(rate, ^double(double hz) {
-            return VibeListeningResponseDB(bands, hz, rate);
+            return VibeListeningResponseDBWithOptions(settings.bands, hz, rate, settings.eqOptions);
         });
         listeningStage = stage;
     }

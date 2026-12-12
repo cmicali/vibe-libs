@@ -41,7 +41,16 @@ uint32_t VibeListeningStageChannels(const VibeListeningStage *stage) CA_REALTIME
 double VibeListeningStageSampleRate(const VibeListeningStage *stage);
 // In the signal path: settings that change samples, or a crossfade.
 BOOL VibeListeningStageEngaged(const VibeListeningStage *stage) CA_REALTIME_API;
-// Output samples past ±1.0, counted while engaged, the input's own included.
+// Metering defaults to on. A host can skip the extra analysis when hidden.
+// This leaves the clip warning and any limiter running.
+void VibeListeningStageSetMeterEnabled(VibeListeningStage *stage, BOOL enabled);
+// The host calls this after its volume ramp and before quantization.
+BOOL VibeListeningStageOutput(VibeListeningStage *stage, float *_Nonnull const *_Nonnull channels,
+                              uint32_t frames) CA_REALTIME_API;
+VibeOutputLevels VibeListeningStageLevels(const VibeListeningStage *stage);
+double VibeListeningStageLatency(const VibeListeningStage *stage);
+
+// Output samples past ±1.0, counted while engaged.
 uint64_t VibeListeningStageClips(const VibeListeningStage *stage);
 // Engaged, with a clip in the last second of the frames it rendered.
 BOOL VibeListeningStageClipping(const VibeListeningStage *stage);

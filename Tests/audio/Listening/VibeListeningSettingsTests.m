@@ -156,7 +156,7 @@ static VibeListeningSettings *Edited(void (^edit)(VibeMutableListeningSettings *
         s.bands = @[Peak(1000, 6, 1)];
         s.preampDB = -2;
     });
-    XCTAssertEqualWithAccuracy([settings effectivePreampDBAtRate:kVibeListeningPreviewRate], -6, 1e-6);
+    XCTAssertEqualWithAccuracy([settings effectivePreampDBAtRate:kVibeListeningPreviewRate], -7.5, 1e-6);
     VibeMutableListeningSettings *manual = [settings mutableCopy];
     manual.preampAutomatic = NO;
     XCTAssertEqual([manual effectivePreampDBAtRate:kVibeListeningPreviewRate], -2);
@@ -181,6 +181,9 @@ static VibeListeningSettings *Edited(void (^edit)(VibeMutableListeningSettings *
                                                                error:nil],
                           settings);
 
+    VibeMutableListeningSettings *edited = [settings mutableCopy];
+    edited.eqOptions = VibeEQAdaptiveQ | VibeEQNaturalTreble | VibeEQPeakLimiter;
+    settings = [edited copy];
     NSDictionary *plist = settings.propertyList;
     XCTAssertTrue([NSPropertyListSerialization propertyList:plist isValidForFormat:NSPropertyListBinaryFormat_v1_0]);
     XCTAssertEqualObjects([[VibeListeningSettings alloc] initWithPropertyList:plist], settings);

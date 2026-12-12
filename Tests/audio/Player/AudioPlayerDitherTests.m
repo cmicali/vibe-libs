@@ -10,6 +10,7 @@
 #import "AudioPlayer+Diagnostics.h"
 #import "CoreAudioUtil.h"
 #import "VibeLoudnessCompensation.h"
+#import "VibeListeningBiquad.h"
 #import <objc/runtime.h>
 #import <stdatomic.h>
 
@@ -31,6 +32,47 @@
 
 - (NSUInteger)firstIndexAfter:(NSUInteger)frames {
     return (frames + 255) / 256 * 256; // the first whole slice the declick has left
+}
+
+- (void)testClosingTheMeterRemovesAStageUsedOnlyForMetering {
+    [self makePlayerWithBitPerfect:NO];
+    [self playTrack:[VibeTestTrack withURL:_files[1]]];
+    for (NSNumber *enabled in @[@NO, @YES, @NO, @YES]) {
+        _player.outputMeterEnabled = enabled.boolValue;
+        [self render:4096];
+        XCTAssertEqual(_player.outputLevels.peak > 0, enabled.boolValue);
+        XCTAssertFalse(_player.soundEffectsProcessing);
+        NSArray *stages = [_player.audioPathSnapshot filteredArrayUsingPredicate:
+            [NSPredicate predicateWithFormat:@"stage == %@", @"listening"]];
+        XCTAssertEqualObjects(stages.firstObject[@"present"], enabled);
+    }
+}
+
+- (void)testTheClipWarningFollowsTheVolumeRampBeforeDither {
+    [self makePlayerWithBitPerfect:NO];
+    _player.volume = 0.5f;
+    [self playTrack:[VibeTestTrack withURL:_files[1]]];
+    [self render:4096];
+    _player.outputMeterEnabled = YES;
+    [self render:1024];
+    XCTAssertGreaterThan(_player.outputLevels.peak, 0);
+    XCTAssertFalse(_player.soundEffectsProcessing);
+    // The slowly rising file starts at 0.125. The shelf takes it over
+    // full scale, but the half-volume fader divides it by eight.
+    VibeMutableListeningSettings *s = [VibeListeningSettings.neutralSettings mutableCopy];
+    s.eqEnabled = YES;
+    s.preampAutomatic = NO;
+    s.bands = @[[VibeEQBand bandWithType:VibeEQBandTypeLowShelf frequency:1000 gainDB:20 q:0.7]];
+    _player.listening = s;
+    [self render:8192];
+    XCTAssertFalse(_player.listeningClipping);
+    XCTAssertEqualWithAccuracy(_player.outputLevels.peak, VibeCodedSample(1, 13311) * 10 / 8, 0.003);
+    XCTAssertEqual(_player.outputLevels.gainReductionDB, 0);
+    _player.outputMeterEnabled = NO;
+    _player.volume = 1;
+    [self render:8192];
+    XCTAssertTrue(_player.listeningClipping);
+    XCTAssertEqual(_player.outputLevels.peak, 0);
 }
 
 #pragma mark - Dither
@@ -510,7 +552,8 @@
     [self makePlayerWithBitPerfect:NO];
     VibeMutableListeningSettings *settings = [VibeListeningSettings.neutralSettings mutableCopy];
     settings.eqEnabled = YES;
-    settings.bands = [VibeListeningSettings graphicBandsWithGains:@[@(-6), @0, @0, @0, @0, @0, @0, @0, @0, @3]];
+    settings.eqOptions = VibeEQAdaptiveQ | VibeEQNaturalTreble;
+    settings.bands = @[[VibeEQBand bandWithType:VibeEQBandTypePeak frequency:12000 gainDB:6 q:1]];
     _player.listening = settings;
     _player.dither = YES;
     _player.loudnessCompensation = YES;
@@ -529,7 +572,8 @@
             double rate = [stage[@"sampleRate"] doubleValue];
             for (NSUInteger i = 0; i < curve.count; i += 8) {
                 double hz = 20 * pow(fmin(20000, rate / 2) / 20, i / 64.0);
-                double expected = isEQ ? VibeListeningResponseDB(settings.bands, hz, rate)
+                VibeListeningBiquad filter = VibeEQFilter(VibeEQBandTypePeak, 12000, 6, 1, rate, settings.eqOptions);
+                double expected = isEQ ? VibeListeningBiquadResponseDB(filter, hz, rate)
                     : VibeLoudnessCompensationResponseDB(hz, [stage[@"attenuationDB"] doubleValue], rate);
                 XCTAssertEqualWithAccuracy(curve[i].doubleValue, expected, 0.0001, @"%@ at %.0f Hz", stage[@"stage"], hz);
             }

@@ -98,6 +98,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)varispeedPresentOnQueue;
 - (NSTimeInterval)varispeedLatencyOnQueue;
 // The loudness stage: how late it plays while engaged, 0 otherwise.
+- (NSTimeInterval)listeningLatencyOnQueue;
 - (NSTimeInterval)loudnessLatencyOnQueue;
 // Renders the pipeline turned away because another was inside; cumulative,
 // zero through every soak.

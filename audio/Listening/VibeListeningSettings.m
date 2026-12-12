@@ -25,6 +25,7 @@ static BOOL VibeBandTypeIsPass(VibeEQBandType type) {
 // The plist names stay fixed, since an app keeps them in its defaults.
 static NSString *const kTypeNames[] = {@"peak", @"lowShelf", @"highShelf", @"lowPass", @"highPass"};
 static NSString *const kCrossfeedNames[] = {@"off", @"light", @"medium", @"strong"};
+static const VibeEQOptions kSupportedOptions = VibeEQAdaptiveQ | VibeEQNaturalTreble | VibeEQPeakLimiter;
 
 #define VibeCount(array) ((NSInteger)(sizeof(array) / sizeof(*(array))))
 
@@ -167,8 +168,12 @@ static const NSUInteger kGraphicBandCount = VibeCount(kGraphicFrequencies);
 
 #pragma mark - VibeListeningSettings
 
+static double VibeAutomaticGain(NSArray<VibeEQBand *> *bands, double rate, VibeEQOptions options);
+
 @implementation VibeListeningSettings {
+
   @protected
+    VibeEQOptions _eqOptions;
     BOOL _eqEnabled;
     NSArray<VibeEQBand *> *_bands;
     BOOL _preampAutomatic;
@@ -179,6 +184,7 @@ static const NSUInteger kGraphicBandCount = VibeCount(kGraphicFrequencies);
     double _balance;
 }
 
+@synthesize eqOptions = _eqOptions;
 @synthesize eqEnabled = _eqEnabled, bands = _bands, preampAutomatic = _preampAutomatic, preampDB = _preampDB,
             crossfeed = _crossfeed, mono = _mono, swapChannels = _swapChannels, balance = _balance;
 
@@ -223,6 +229,7 @@ static double VibeHoldBalance(double balance) {
 - (instancetype)initWithSettings:(VibeListeningSettings *)other {
     self = [super init];
     _eqEnabled = other->_eqEnabled;
+    _eqOptions = other->_eqOptions;
     _bands = other->_bands;
     _preampAutomatic = other->_preampAutomatic;
     _preampDB = other->_preampDB;
@@ -242,6 +249,7 @@ static double VibeHoldBalance(double balance) {
             return YES;
         }
     }
+    if (_eqOptions & VibeEQPeakLimiter) return YES;
     // Every band is neutral, so the automatic preamp is 0.
     return !_preampAutomatic && _preampDB != 0;
 }
@@ -250,11 +258,18 @@ static double VibeHoldBalance(double balance) {
     return ![self eqChangesSamples] && _crossfeed == VibeCrossfeedOff && !_mono && !_swapChannels && _balance == 0;
 }
 
+- (double)automaticPreampDBAtRate:(double)rate {
+    for (VibeEQBand *band in _bands) {
+        if (!band.neutral) return VibeAutomaticGain(_bands, rate, _eqOptions) - 1.5;
+    }
+    return 0;
+}
+
 - (double)effectivePreampDBAtRate:(double)sampleRate {
     if (!_eqEnabled) {
         return 0;
     }
-    return _preampAutomatic ? VibeListeningAutomaticPreampDBAtRate(_bands, sampleRate) : _preampDB;
+    return _preampAutomatic ? [self automaticPreampDBAtRate:sampleRate] : _preampDB;
 }
 
 #pragma mark Copying
@@ -273,6 +288,7 @@ static double VibeHoldBalance(double balance) {
 #pragma mark Coding
 
 - (void)encodeWithCoder:(NSCoder *)coder {
+    [coder encodeInteger:_eqOptions forKey:@"eqOptions"];
     [coder encodeBool:_eqEnabled forKey:@"eqEnabled"];
     [coder encodeObject:_bands forKey:@"bands"];
     [coder encodeBool:_preampAutomatic forKey:@"preampAutomatic"];
@@ -285,6 +301,7 @@ static double VibeHoldBalance(double balance) {
 
 - (nullable instancetype)initWithCoder:(NSCoder *)coder {
     self = [self init];
+    if ([coder containsValueForKey:@"eqOptions"]) _eqOptions = [coder decodeIntegerForKey:@"eqOptions"] & kSupportedOptions;
     _eqEnabled = [coder decodeBoolForKey:@"eqEnabled"];
     _bands = VibeHoldBands([coder decodeArrayOfObjectsOfClass:[VibeEQBand class] forKey:@"bands"]);
     _preampAutomatic =
@@ -306,6 +323,7 @@ static double VibeHoldBalance(double balance) {
     }
     return @{
         @"eqEnabled": @(_eqEnabled),
+        @"eqOptions": @(_eqOptions),
         @"bands": bands,
         @"preampAutomatic": @(_preampAutomatic),
         @"preampDB": @(_preampDB),
@@ -322,6 +340,7 @@ static double VibeHoldBalance(double balance) {
         return self;
     }
     NSDictionary *plist = propertyList;
+    _eqOptions = (NSUInteger)VibeHold(VibeNumber(plist, @"eqOptions", 0), 0, kSupportedOptions, 0);
     _eqEnabled = VibeBool(plist, @"eqEnabled", NO);
     NSMutableArray *bands = [NSMutableArray array];
     id bandList = plist[@"bands"];
@@ -391,14 +410,14 @@ static double VibeHoldBalance(double balance) {
         return NO;
     }
     VibeListeningSettings *other = object;
-    return other->_eqEnabled == _eqEnabled && [other->_bands isEqualToArray:_bands] &&
+    return other->_eqOptions == _eqOptions && other->_eqEnabled == _eqEnabled && [other->_bands isEqualToArray:_bands] &&
            other->_preampAutomatic == _preampAutomatic && other->_preampDB == _preampDB &&
            other->_crossfeed == _crossfeed && other->_mono == _mono && other->_swapChannels == _swapChannels &&
            other->_balance == _balance;
 }
 
 - (NSUInteger)hash {
-    return _bands.hash ^ _bands.firstObject.hash ^ ((NSUInteger)_eqEnabled << 1) ^ ((NSUInteger)_preampAutomatic << 2) ^
+    return _eqOptions ^ _bands.hash ^ _bands.firstObject.hash ^ ((NSUInteger)_eqEnabled << 1) ^ ((NSUInteger)_preampAutomatic << 2) ^
            ((NSUInteger)_mono << 3) ^ ((NSUInteger)_swapChannels << 4) ^ ((NSUInteger)_crossfeed << 5) ^
            (VibeHashDouble(_preampDB) * 31) ^ (VibeHashDouble(_balance) * 131);
 }
@@ -417,7 +436,11 @@ static double VibeHoldBalance(double balance) {
 
 @implementation VibeMutableListeningSettings
 
-@dynamic eqEnabled, bands, preampAutomatic, preampDB, crossfeed, mono, swapChannels, balance;
+@dynamic eqOptions, eqEnabled, bands, preampAutomatic, preampDB, crossfeed, mono, swapChannels, balance;
+
+- (void)setEqOptions:(VibeEQOptions)options {
+    _eqOptions = options & kSupportedOptions;
+}
 
 - (void)setEqEnabled:(BOOL)eqEnabled {
     _eqEnabled = eqEnabled;
@@ -460,12 +483,12 @@ typedef struct {
     VibeListeningBiquad filters[kVibeListeningMaxBands];
 } VibeFilterSet;
 
-static VibeFilterSet VibeFilterSetMake(NSArray<VibeEQBand *> *bands, double sampleRate) {
+static VibeFilterSet VibeFilterSetMake(NSArray<VibeEQBand *> *bands, double sampleRate, VibeEQOptions options) {
     VibeFilterSet set = {0};
     for (VibeEQBand *band in bands) {
         if (!band.neutral && set.count < kVibeListeningMaxBands) {
             set.filters[set.count++] =
-                VibeListeningBiquadMake(band.type, band.frequency, band.gainDB, band.q, sampleRate);
+                VibeEQFilter(band.type, band.frequency, band.gainDB, band.q, sampleRate, options);
         }
     }
     return set;
@@ -480,7 +503,12 @@ static double VibeFilterSetResponseDB(const VibeFilterSet *set, double frequency
 }
 
 double VibeListeningResponseDB(NSArray<VibeEQBand *> *bands, double frequency, double sampleRate) {
-    VibeFilterSet set = VibeFilterSetMake(bands, sampleRate);
+    return VibeListeningResponseDBWithOptions(bands, frequency, sampleRate, 0);
+}
+
+double VibeListeningResponseDBWithOptions(NSArray<VibeEQBand *> *bands, double frequency, double sampleRate,
+                                          VibeEQOptions options) {
+    VibeFilterSet set = VibeFilterSetMake(bands, sampleRate, options);
     return VibeFilterSetResponseDB(&set, frequency, sampleRate);
 }
 
@@ -508,8 +536,12 @@ static double VibeRefinePeak(const VibeFilterSet *set, double a, double b, doubl
 }
 
 double VibeListeningAutomaticPreampDBAtRate(NSArray<VibeEQBand *> *bands, double sampleRate) {
+    return VibeAutomaticGain(bands, sampleRate, 0);
+}
+
+static double VibeAutomaticGain(NSArray<VibeEQBand *> *bands, double sampleRate, VibeEQOptions options) {
     double rate = VibeListeningRateOrPreview(sampleRate);
-    VibeFilterSet set = VibeFilterSetMake(bands, rate);
+    VibeFilterSet set = VibeFilterSetMake(bands, rate, options);
     if (set.count == 0) {
         return 0;
     }

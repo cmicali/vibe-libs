@@ -209,6 +209,7 @@ static inline int64_t VibeTrackEndFrameInFile(id<VibePlayableItem> track, AudioF
     // The level meter: queue-confined intent and installation. The
     // publisher is stable for the player's lifetime.
     BOOL                    _levelsWanted;
+    BOOL                    _outputMeterWanted;
     VibeAudioLevelNormalizationMode _levelNormalizationMode;
     AudioLevelPublisher     *_levelPublisher;
     AudioLevelMeter           *_levelMeter;

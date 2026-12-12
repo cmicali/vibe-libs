@@ -90,6 +90,13 @@ typedef NS_ENUM(NSInteger, VibeEQDragMode) {
 
 #pragma mark - Values
 
+- (void)setEqOptions:(VibeEQOptions)options {
+    if (_eqOptions == options) return;
+    _eqOptions = options;
+    _sampledBands = nil;
+    [self invalidateCurve];
+}
+
 - (void)setSampleRate:(double)sampleRate {
     double rate = VibeListeningRateOrPreview(sampleRate);
     if (_sampleRate != rate) {
@@ -219,7 +226,7 @@ static NSString *VibeEQNodeAccessibilityValue(VibeEQBand *band, NSLocale *locale
 - (NSData *)responseForBand:(VibeEQBand *)band {
     NSMutableData *response = [NSMutableData dataWithLength:_frequencies.length];
     if (band.neutral) return response;
-    VibeListeningBiquad filter = VibeListeningBiquadMake(band.type, band.frequency, band.gainDB, band.q, _sampleRate);
+    VibeListeningBiquad filter = VibeEQFilter(band.type, band.frequency, band.gainDB, band.q, _sampleRate, _eqOptions);
     const double *hz = _frequencies.bytes;
     double *db = response.mutableBytes;
     NSUInteger count = response.length / sizeof(double);

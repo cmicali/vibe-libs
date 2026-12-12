@@ -228,6 +228,14 @@ static VibeEQPreset *Headphone(NSString *name) {
     XCTAssertFalse([applied isKindOfClass:[VibeMutableListeningSettings class]]);
 }
 
+- (void)testImportedPreampKeepsTheAutomaticHeadroom {
+    VibeEQPreset *preset = [VibeEQPresetFile presetFromEqualizerAPOText:
+        @"Preamp: -6.5 dB\nFilter 1: ON PK Fc 1000 Hz Gain 6 dB Q 1\n" name:@"Boost" error:NULL];
+    VibeListeningSettings *applied = [preset applyingToSettings:VibeListeningSettings.neutralSettings sampleRate:48000];
+    XCTAssertTrue(applied.preampAutomatic);
+    XCTAssertEqualWithAccuracy([applied effectivePreampDBAtRate:48000], -7.5, 1e-6);
+}
+
 - (void)testAHeadphonesPreampTurnsManualOnlyWhenItCutsMore {
     NSArray *bands = @[ Band(VibeEQBandTypePeak, 1000, 4, 1) ];
     double automatic = VibeListeningAutomaticPreampDBAtRate(bands, kVibeListeningPreviewRate);
@@ -295,6 +303,22 @@ static VibeEQPreset *Headphone(NSString *name) {
     XCTAssertEqual(read.preampDB, 0);
 }
 
+- (void)testShapeOptionsFollowThePresetAndLimitingStaysWithTheDevice {
+    VibeMutableListeningSettings *s = [VibeListeningSettings.neutralSettings mutableCopy];
+    s.eqEnabled = YES;
+    s.bands = @[Band(VibeEQBandTypePeak, 10000, 3, 1)];
+    VibeEQPreset *fixed = [VibeEQPreset presetWithName:@"Fixed" settings:s];
+    s.eqOptions = VibeEQAdaptiveQ | VibeEQNaturalTreble;
+    VibeEQPreset *edited = [VibeEQPreset presetWithName:@"Edited" settings:s];
+    VibeEQPreset *read = [[VibeEQPreset alloc] initWithPropertyList:edited.propertyList];
+    XCTAssertEqualObjects(read, edited);
+    XCTAssertFalse([fixed matchesSettings:s sampleRate:48000]);
+    s.eqOptions |= VibeEQPeakLimiter;
+    VibeListeningSettings *applied = [fixed applyingToSettings:s sampleRate:48000];
+    XCTAssertEqual(applied.eqOptions, VibeEQPeakLimiter);
+    XCTAssertEqualObjects([read applyingToSettings:applied sampleRate:48000], s);
+}
+
 - (void)testAUserPresetComesFromTheSettings {
     VibeMutableListeningSettings *settings = [[VibeListeningSettings neutralSettings] mutableCopy];
     settings.eqEnabled = YES;
@@ -305,7 +329,7 @@ static VibeEQPreset *Headphone(NSString *name) {
     XCTAssertTrue([automatic.identifier hasPrefix:@"user."]);
     XCTAssertEqualObjects(automatic.bands, settings.bands);
     XCTAssertEqualWithAccuracy(automatic.preampDB,
-                               VibeListeningAutomaticPreampDBAtRate(settings.bands, kVibeListeningPreviewRate), 1e-9);
+                               [settings automaticPreampDBAtRate:kVibeListeningPreviewRate], 1e-9);
     XCTAssertTrue([automatic matchesSettings:settings sampleRate:kVibeListeningPreviewRate]);
     XCTAssertTrue([[automatic applyingToSettings:settings sampleRate:kVibeListeningPreviewRate] preampAutomatic]);
 
@@ -332,8 +356,8 @@ static VibeEQPreset *Headphone(NSString *name) {
     settings.eqEnabled = YES;
     settings.bands = [VibeListeningSettings graphicBandsWithGains:@[ @0, @0, @0, @0, @0, @0, @1, @3, @5, @6 ]];
     VibeEQPreset *preset = [VibeEQPreset presetWithName:@"Mine" settings:settings];
-    XCTAssertGreaterThan(VibeListeningAutomaticPreampDBAtRate(settings.bands, 44100), preset.preampDB + 0.05);
-    XCTAssertLessThan(VibeListeningAutomaticPreampDBAtRate(settings.bands, 96000), preset.preampDB - 0.4);
+    XCTAssertGreaterThan([settings automaticPreampDBAtRate:44100], preset.preampDB + 0.05);
+    XCTAssertLessThan([settings automaticPreampDBAtRate:96000], preset.preampDB - 0.4);
     for (NSNumber *rate in @[ @22050, @44100, @48000, @96000, @192000 ]) {
         XCTAssertTrue([preset matchesSettings:settings sampleRate:rate.doubleValue], @"%@", rate);
         XCTAssertTrue([preset applyingToSettings:settings sampleRate:rate.doubleValue].preampAutomatic, @"%@", rate);
@@ -368,7 +392,7 @@ static VibeEQPreset *Headphone(NSString *name) {
     edited.preampDB = -20;
     XCTAssertFalse([bassBoost matchesSettings:edited sampleRate:rate]);
     // A manual preamp at the automatic value plays the same, so it matches.
-    edited.preampDB = VibeListeningAutomaticPreampDBAtRate(bassBoost.bands, rate);
+    edited.preampDB = [edited automaticPreampDBAtRate:rate];
     XCTAssertTrue([bassBoost matchesSettings:edited sampleRate:rate]);
     edited.preampAutomatic = YES;
     edited.bands = [VibeListeningSettings graphicBandsWithGains:@[ @6, @5, @4, @2, @0, @0, @0, @0, @0, @1 ]];
@@ -384,7 +408,7 @@ static VibeEQPreset *Headphone(NSString *name) {
     edited.bands = bassBoost.bands;
     XCTAssertFalse([quiet matchesSettings:edited sampleRate:rate], @"automatic");
     edited.preampAutomatic = NO;
-    edited.preampDB = VibeListeningAutomaticPreampDBAtRate(bassBoost.bands, rate);
+    edited.preampDB = [edited automaticPreampDBAtRate:rate];
     XCTAssertFalse([quiet matchesSettings:edited sampleRate:rate], @"manual at the automatic value");
     edited.preampDB = -20;
     XCTAssertTrue([quiet matchesSettings:edited sampleRate:rate]);

@@ -149,17 +149,16 @@ static OSStatus VibeMasterBusRenderSlice(VibeMasterBus *master, const AudioTimeS
     }
     // Both stages run before the meter, so a level display shows what is heard.
     VibeListeningStage *listening = atomic_load_explicit(&master->listening, memory_order_seq_cst);
-    if (listening && VibeListeningStageChannels(listening) == channels) {
-        float *buffers[2] = { list->mBuffers[0].mData, list->mBuffers[channels - 1].mData };
+    float *buffers[2] = { list->mBuffers[0].mData, list->mBuffers[channels - 1].mData };
+    BOOL hasListening = listening && VibeListeningStageChannels(listening) == channels;
+    if (hasListening) {
         processed |= VibeListeningStageRender(listening, buffers, frames);
     }
     VibeLoudnessEqualizer *loudness = atomic_load_explicit(&master->loudness, memory_order_seq_cst);
     if (loudness && VibeLoudnessEqualizerChannels(loudness) == channels) {
-        float *buffers[2] = { list->mBuffers[0].mData, list->mBuffers[channels - 1].mData };
         processed |= VibeLoudnessEqualizerRender(loudness, buffers, frames);
     }
     VibeLoudnessCompensation *compensation = atomic_load_explicit(&master->compensation, memory_order_seq_cst);
-    float *buffers[2] = { list->mBuffers[0].mData, list->mBuffers[channels - 1].mData };
     BOOL hasCompensation = compensation && VibeLoudnessCompensationChannels(compensation) == channels;
     if (hasCompensation) {
         VibeLoudnessCompensationRender(compensation, buffers, frames);
@@ -167,11 +166,11 @@ static OSStatus VibeMasterBusRenderSlice(VibeMasterBus *master, const AudioTimeS
     }
     VibeLevelMeter *meter = atomic_load_explicit(&master->meter, memory_order_seq_cst);
     if (meter) {
-        float *feed[2] = { list->mBuffers[0].mData, list->mBuffers[channels - 1].mData };
-        VibeLevelMeterRender(meter, feed, channels, frames, &stamp);
+        VibeLevelMeterRender(meter, buffers, channels, frames, &stamp);
     }
     VibeMasterBusVolumeEffect volume = VibeMasterBusApplyVolume(master, list, channels, frames);
     if (hasCompensation) processed |= VibeLoudnessCompensationProtectOutput(compensation, buffers, frames);
+    if (hasListening) processed |= VibeListeningStageOutput(listening, buffers, frames);
     atomic_store_explicit(&master->soundEffectsProcessing, status == noErr && (pitched || processed), memory_order_relaxed);
     // A direct slice can straddle two files. Use its frame marks unless a
     // later stage processed the slice as a whole.
