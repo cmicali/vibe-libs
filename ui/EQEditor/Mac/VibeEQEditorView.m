@@ -231,6 +231,7 @@ static const CGFloat kGap = 10;
         _graphicView.bands = bands;
     }
     if (source != _curveView) {
+        _curveView.eqOptions = _settings.eqOptions;
         _curveView.bands = bands;
     }
     if (source != _bandList) {

@@ -63,9 +63,23 @@ enum { kVibeListeningMaxBands = 20 };
 static const double kVibeListeningPreampMinDB = -24;
 static const double kVibeListeningPreampMaxDB = 0;
 
+typedef NS_OPTIONS(NSUInteger, VibeEQOptions) {
+    VibeEQAdaptiveQ = 1,
+    VibeEQNaturalTreble = 2,
+    VibeEQPeakLimiter = 4,
+};
+
+typedef struct {
+    // Linear amplitudes. The first two channels are L and R. Mono repeats L.
+    float sample[2], rms[2], truePeak[2];
+    float peak, gainReductionDB, matchDB;
+} VibeOutputLevels;
+
 @interface VibeListeningSettings : NSObject <NSCopying, NSMutableCopying, NSSecureCoding>
 
 @property (nonatomic, readonly) BOOL eqEnabled;
+@property (nonatomic, readonly) VibeEQOptions eqOptions;
+- (double)automaticPreampDBAtRate:(double)rate;
 @property (nonatomic, readonly, copy) NSArray<VibeEQBand *> *bands;  // at most 20
 @property (nonatomic, readonly) BOOL preampAutomatic;                // YES by default
 @property (nonatomic, readonly) double preampDB;                     // the manual value, 0 to -24
@@ -101,6 +115,7 @@ static const double kVibeListeningPreampMaxDB = 0;
 @interface VibeMutableListeningSettings : VibeListeningSettings
 
 @property (nonatomic) BOOL eqEnabled;
+@property (nonatomic) VibeEQOptions eqOptions;
 @property (nonatomic, copy) NSArray<VibeEQBand *> *bands;
 @property (nonatomic) BOOL preampAutomatic;
 @property (nonatomic) double preampDB;

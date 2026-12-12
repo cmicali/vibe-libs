@@ -67,6 +67,9 @@ NS_ASSUME_NONNULL_BEGIN
 // The listening stage's output passed full scale within the last second it
 // played. The delegate hears of a change.
 @property (readonly) BOOL listeningClipping;
+// Enable while showing the post-volume meter. Off by default.
+@property (nonatomic) BOOL outputMeterEnabled;
+@property (readonly) VibeOutputLevels outputLevels;
 
 // A playing or fading voice's latest render used pitch or a sound effect.
 // Output volume, format conversion, and dither are separate output stages.

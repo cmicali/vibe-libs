@@ -1535,6 +1535,23 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
         && atomic_load_explicit(&_masterBus->soundEffectsProcessing, memory_order_relaxed);
 }
 
+- (void)setOutputMeterEnabled:(BOOL)enabled {
+    if (_outputMeterEnabled == enabled) return;
+    _outputMeterEnabled = enabled;
+    dispatch_async(_queue, ^{
+        self->_outputMeterWanted = enabled;
+        [self applyListeningOnQueue];
+    });
+}
+
+- (VibeOutputLevels)outputLevels {
+    os_unfair_lock_lock(&_stateLock);
+    VibeListeningStage *stage = atomic_load_explicit(&_masterBus->listening, memory_order_acquire);
+    VibeOutputLevels levels = stage ? VibeListeningStageLevels(stage) : (VibeOutputLevels){0};
+    os_unfair_lock_unlock(&_stateLock);
+    return levels;
+}
+
 - (BOOL)listeningClipping {
     os_unfair_lock_lock(&_stateLock);
     BOOL clipping = _listeningClipping;

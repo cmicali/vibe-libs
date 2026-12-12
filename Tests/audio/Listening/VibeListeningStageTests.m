@@ -99,6 +99,7 @@ static void RenderPlanes(VibeListeningStage *stage, NSArray<NSMutableData *> *pl
             buffers[c] = Plane(planes, c) + offset;
         }
         VibeListeningStageRender(stage, buffers, MIN(slice, frames - offset));
+        VibeListeningStageOutput(stage, buffers, MIN(slice, frames - offset));
     }
 }
 
@@ -308,7 +309,7 @@ static NSArray<NSArray<NSNumber *> *> *CycleLevelsDB(VibeListeningStage *stage, 
         }
     }
     XCTAssertLessThanOrEqual(peak, 1.0f);
-    XCTAssertGreaterThan(peak, 0.99f, @"the tone sits at the curve's peak");
+    XCTAssertEqualWithAccuracy(peak, pow(10, -1.5 / 20), 0.001);
     XCTAssertEqual(VibeListeningStageClips(stage), 0u);
 }
 
@@ -328,13 +329,13 @@ static NSArray<NSArray<NSNumber *> *> *CycleLevelsDB(VibeListeningStage *stage, 
         s.eqEnabled = YES;
         s.bands = @[Band(VibeEQBandTypeLowShelf, 20, 12, sqrt(0.5))];
     });
-    XCTAssertEqualWithAccuracy([bass effectivePreampDBAtRate:48000], -12, 1e-5);
-    XCTAssertEqualWithAccuracy([self measuredDBAt:10 rate:48000 settings:bass], -0.897, 0.01);
+    XCTAssertEqualWithAccuracy([bass effectivePreampDBAtRate:48000], -13.5, 1e-5);
+    XCTAssertEqualWithAccuracy([self measuredDBAt:10 rate:48000 settings:bass], -2.397, 0.01);
     VibeListeningSettings *treble = Edited(^(VibeMutableListeningSettings *s) {
         s.eqEnabled = YES;
         s.bands = [VibeListeningSettings graphicBandsWithGains:@[@0,@0,@0,@0,@0,@0,@1,@3,@5,@6]];
     });
-    XCTAssertEqualWithAccuracy([self measuredDBAt:16000 rate:96000 settings:treble], -0.025, 0.01);
+    XCTAssertEqualWithAccuracy([self measuredDBAt:16000 rate:96000 settings:treble], -1.525, 0.01);
     VibeEQBand *high = Band(VibeEQBandTypeHighShelf, 20000, 12, sqrt(0.5));
     XCTAssertEqualWithAccuracy(VibeListeningAutomaticPreampDBAtRate(@[high], 96000), -12, 1e-6);
 }
@@ -360,11 +361,13 @@ static NSArray<NSArray<NSNumber *> *> *CycleLevelsDB(VibeListeningStage *stage, 
                 peak = fmax(peak, fabs(planes[0][j]));
             }
         })[0];
-        // Each bass cycle stays within 1 dB of the input level: over 0.445.
+        // Compare each bass cycle with the input after the 1.5 dB reserve.
+        double reserve = -[s automaticPreampDBAtRate:48000] - 12;
+        XCTAssertEqualWithAccuracy(reserve, 1.5, 1e-5);
         for (NSUInteger k = 48000 / kCycleFrames; bass && k < levels.count; k++) {
-            XCTAssertGreaterThan(levels[k].doubleValue, 20 * log10(0.445 / kToneAmplitude), @"cycle %lu", k);
+            XCTAssertGreaterThan(levels[k].doubleValue + reserve, 20 * log10(0.445 / kToneAmplitude), @"cycle %lu", k);
         }
-        XCTAssertLessThan(peak, 0.51);
+        XCTAssertLessThan(peak * pow(10, reserve / 20), 0.51);
     }
 }
 
@@ -940,6 +943,108 @@ static void ReferenceBS2B(double cutHz, double feedDB, double rate, float *left,
 }
 
 #pragma mark - Clipping
+
+- (void)testStereoMeterIsCalibratedAcrossRatesAndRenderSizes {
+    for (NSNumber *rate in @[@44100, @48000, @96000, @192000]) {
+        for (NSNumber *size in @[@127, @1024]) {
+            uint32_t hz = rate.unsignedIntValue;
+            VibeListeningStage *stage = [self stageWithChannels:2 rate:hz settings:EQ(@[])];
+            NSArray *planes = Planes(2, hz / 2);
+            for (uint32_t i = 0; i < hz / 2; i++) {
+                double ramp = fmin(1, i / (0.02 * hz));
+                // At one quarter of the rate these samples miss the crest by 3.01 dB.
+                Plane(planes, 0)[i] = ramp * 1.2 * sin(M_PI * (0.5 * i + 0.25));
+                Plane(planes, 1)[i] = ramp * 0.1 * sin(2 * M_PI * 1000 * i / hz);
+            }
+            RenderPlanes(stage, planes, size.unsignedIntValue);
+            VibeOutputLevels levels = VibeListeningStageLevels(stage);
+            XCTAssertEqualWithAccuracy(levels.sample[0], 1.2 / sqrt(2), 1e-6);
+            XCTAssertEqualWithAccuracy(levels.rms[0], 1.2 / sqrt(2), 1e-6);
+            XCTAssertEqualWithAccuracy(levels.rms[1], 0.1 / sqrt(2), 1e-6);
+            XCTAssertEqualWithAccuracy(20 * log10(levels.truePeak[0]), 20 * log10(1.2), 0.01);
+            XCTAssertEqualWithAccuracy(20 * log10(levels.truePeak[1]), -20, 0.01);
+            XCTAssertEqual(VibeListeningStageClips(stage), 0u);
+            XCTAssertEqual(VibeListeningStageLatency(stage), 0);
+        }
+    }
+}
+
+- (void)testMeterRetainsASingleSampleAndClearsAfterSilence {
+    VibeListeningStage *stage = [self stageWithChannels:2 rate:48000 settings:EQ(@[])];
+    NSArray *planes = Planes(2, 14400);
+    Plane(planes, 1)[501] = -1.25f;
+    RenderPlanes(stage, planes, 257);
+    VibeOutputLevels levels = VibeListeningStageLevels(stage);
+    XCTAssertEqual(levels.truePeak[1], 1.25f);
+    XCTAssertEqual(levels.truePeak[0], 0);
+    XCTAssertEqual(levels.sample[1], 0);
+    XCTAssertEqualWithAccuracy(levels.rms[1], 1.25 / sqrt(14400), 1e-7);
+    XCTAssertEqual(VibeListeningStageClips(stage), 1u);
+    RenderPlanes(stage, Planes(2, 48000), 511);
+    levels = VibeListeningStageLevels(stage);
+    XCTAssertEqual(levels.truePeak[1], 0);
+    XCTAssertEqual(levels.rms[1], 0);
+}
+
+- (void)testAutoLeavesRoomForSaturatedBassWithoutLimiting {
+    VibeMutableListeningSettings *s = [EQ(@[Band(VibeEQBandTypePeak, 60, 3, 1)]) mutableCopy];
+    s.preampAutomatic = YES;
+    VibeListeningStage *stage = [self stageWithChannels:1 rate:48000 settings:s];
+    NSArray *planes = Planes(1, 48000);
+    for (int i = 0; i < 48000; i++) Plane(planes, 0)[i] = 0.99355 * tanh(3 * sin(2 * M_PI * i / 800));
+    RenderPlanes(stage, planes, 257);
+    XCTAssertEqual(VibeListeningStageClips(stage), 0u);
+    XCTAssertEqual(VibeListeningStageLatency(stage), 0);
+    XCTAssertEqual(VibeListeningStageLevels(stage).gainReductionDB, 0);
+    XCTAssertEqualWithAccuracy([s automaticPreampDBAtRate:48000], -4.5, 1e-5);
+    s.bands = @[Band(VibeEQBandTypePeak, 200, -3, 1)];
+    XCTAssertEqualWithAccuracy([s automaticPreampDBAtRate:48000], -1.5, 1e-5);
+}
+
+- (void)testLimiterHoldsAcrossRepeatedBassPeaksAndReleases {
+    VibeMutableListeningSettings *s = [EQ(@[Band(VibeEQBandTypePeak, 60, 3, 1)]) mutableCopy];
+    s.eqOptions = VibeEQPeakLimiter;
+    VibeListeningStage *stage = [self stageWithChannels:1 rate:48000 settings:s];
+    NSArray *planes = Planes(1, 48000);
+    for (int i = 0; i < 48000; i++) Plane(planes, 0)[i] = 0.99355 * tanh(3 * sin(2 * M_PI * i / 800));
+    RenderPlanes(stage, planes, 113);
+    float peak = 0;
+    for (int i = 12000; i < 48000; i++) peak = fmaxf(peak, fabsf(Plane(planes, 0)[i]));
+    XCTAssertEqualWithAccuracy(peak, 0.89125, 0.001);
+    RenderPlanes(stage, Planes(1, 48000), 257);
+    XCTAssertEqual(VibeListeningStageLevels(stage).gainReductionDB, 0);
+    s.eqOptions = 0;
+    VibeListeningStageSetSettings(stage, s);
+    RenderPlanes(stage, Planes(1, 4800), 127);
+    XCTAssertEqual(VibeListeningStageLatency(stage), 0);
+}
+
+- (void)testLinkedLimiterCatchesPeaksBetweenSamples {
+    VibeMutableListeningSettings *s = [EQ(@[Band(VibeEQBandTypePeak, 12000, 3, 1)]) mutableCopy];
+    s.eqOptions = VibeEQPeakLimiter;
+    VibeListeningStage *stage = [self stageWithChannels:2 rate:48000 settings:s];
+    NSArray *planes = Planes(2, 48000);
+    for (int i = 0; i < 48000; i++) {
+        Plane(planes, 0)[i] = 0.9 * sin(M_PI * (0.5 * i + 0.25));
+        Plane(planes, 1)[i] = 0.5 * Plane(planes, 0)[i];
+    }
+    RenderPlanes(stage, planes, 127);
+    XCTAssertEqualWithAccuracy(VibeListeningStageLatency(stage), 0.005, 1e-6);
+    XCTAssertGreaterThan(VibeListeningStageLevels(stage).gainReductionDB, 2.9);
+    XCTAssertEqualWithAccuracy(fabs(Plane(planes, 0)[47000]) * sqrt(2), 0.89125, 0.005);
+    XCTAssertEqualWithAccuracy(Plane(planes, 0)[47000], Plane(planes, 1)[47000] * 2, 1e-6);
+}
+
+- (void)testAdaptiveQAndNaturalTrebleKeepTheBellCenter {
+    VibeMutableListeningSettings *s = [EQ(@[Band(VibeEQBandTypePeak, 16000, 12, 1)]) mutableCopy];
+    double upper = [self measuredDBAt:21500 rate:48000 settings:s];
+    s.eqOptions = VibeEQNaturalTreble;
+    XCTAssertGreaterThan([self measuredDBAt:21500 rate:48000 settings:s], upper);
+    double lower = [self measuredDBAt:10000 rate:48000 settings:s];
+    s.eqOptions |= VibeEQAdaptiveQ;
+    XCTAssertLessThan([self measuredDBAt:10000 rate:48000 settings:s], lower);
+    XCTAssertEqualWithAccuracy([self measuredDBAt:16000 rate:48000 settings:s], 12, 0.01);
+}
 
 - (void)testClippingTurnsOnAndOff {
     VibeListeningSettings *boost = EQ(@[Band(VibeEQBandTypePeak, 1000, 12, 1)]);

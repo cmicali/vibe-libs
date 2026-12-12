@@ -14,6 +14,7 @@
 #import "VibeEQEditorMath.h"
 #import "VibeEQEditorParts.h"
 #import "VibeEQEditorView.h"
+#import "VibeListeningBiquad.h"
 
 @interface VibeFocusReportingCurve : VibeEQCurveView
 @property (nonatomic) NSRect reportedMask;
@@ -530,6 +531,38 @@
     XCTAssertEqual(curve.rangeDB, 24);
     _editor.settings = [self settingsWithBands:@[boost]];
     XCTAssertEqual(curve.rangeDB, 12);
+}
+
+- (void)testFilterOptionsRedrawTheSameBandsAtThePlaybackGain {
+    VibeEQBand *bell = [VibeEQBand bandWithType:VibeEQBandTypePeak frequency:12000 gainDB:11 q:0.8];
+    VibeMutableListeningSettings *settings = [[self settingsWithBands:@[bell]] mutableCopy];
+    _window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    [self showParametric:settings];
+    VibeEQCurveView *curve = _editor.curveView;
+    for (NSNumber *rate in @[@44100, @48000, @96000]) {
+        _editor.sampleRate = rate.doubleValue;
+        for (NSNumber *flags in @[@0, @(VibeEQAdaptiveQ), @(VibeEQAdaptiveQ | VibeEQNaturalTreble),
+                                  @(VibeEQNaturalTreble), @0]) {
+            settings.eqOptions = flags.unsignedIntegerValue;
+            _editor.settings = settings;
+            XCTAssertEqual(curve.eqOptions, settings.eqOptions);
+            NSBitmapImageRep *image = VibeRenderView(curve);
+            NSRect plot = curve.plotRect;
+            VibeListeningBiquad filter = VibeEQFilter(bell.type, bell.frequency, bell.gainDB, bell.q,
+                                                      _editor.sampleRate, settings.eqOptions);
+            for (NSNumber *frequency in @[@6000, @18000]) {
+                CGFloat x = floor(VibeEQXForFrequency(frequency.doubleValue, NSMinX(plot), NSWidth(plot)));
+                double hz = VibeEQFrequencyForX(x + 0.5, NSMinX(plot), NSWidth(plot));
+                double db = VibeListeningBiquadResponseDB(filter, hz, _editor.sampleRate);
+                CGFloat y = VibeEQYForGain(db, NSMinY(plot), NSHeight(plot), curve.rangeDB);
+                BOOL found = NO;
+                for (int dy = -1; dy <= 1; dy++) {
+                    if (VibeColorsClose(VibePixel(image, NO, x, y + dy), NSColor.whiteColor, 0.2)) found = YES;
+                }
+                XCTAssertTrue(found, @"%@ Hz, options %@, %@ Hz playback", frequency, flags, rate);
+            }
+        }
+    }
 }
 
 - (void)testChangingOnlyThePlaybackRateRedrawsTheCombinedResponse {

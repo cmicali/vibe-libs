@@ -409,6 +409,11 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     return varispeed ? VibeVarispeedDelayFrames(varispeed) / _masterFormat.sampleRate : 0;
 }
 
+- (NSTimeInterval)listeningLatencyOnQueue {
+    VibeListeningStage *stage = atomic_load_explicit(&_masterBus->listening, memory_order_relaxed);
+    return stage ? VibeListeningStageLatency(stage) : 0;
+}
+
 - (NSTimeInterval)loudnessLatencyOnQueue {
     VibeLoudnessEqualizer *loudness = atomic_load_explicit(&_masterBus->loudness, memory_order_relaxed);
     return loudness ? VibeLoudnessEqualizerLatencyFrames(loudness) / VibeLoudnessEqualizerSampleRate(loudness) : 0;
@@ -693,15 +698,17 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     BOOL fits = listening && VibeListeningStageChannels(listening) == channels
             && VibeListeningStageSampleRate(listening) == format.sampleRate;
     if (listening && (!allowed || !fits)) {
+        // A UI meter read holds this lock until it has copied the snapshot.
+        os_unfair_lock_lock(&_stateLock);
         VibeListeningStage *old = atomic_exchange_explicit(&_masterBus->listening, NULL, memory_order_seq_cst);
+        os_unfair_lock_unlock(&_stateLock);
         [self afterRenderLeavesOnQueue:^{ VibeListeningStageFree(old); }];
         listening = NULL;
         _listeningPublished = nil;
     }
     if (allowed) {
-        // Built at the first settings that change samples, and kept once
-        // neutral, so the change fades out.
-        if (!listening && !settings.neutral) {
+        // The output meter follows the music even with the EQ bypassed.
+        if (!listening && (_outputMeterWanted || !settings.neutral)) {
             listening = VibeListeningStageCreate(channels, format.sampleRate);
             if (!listening) {
                 LogError(@"AudioPlayer: no listening stage for %u channels at %.0f Hz", channels, format.sampleRate);
@@ -711,6 +718,7 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
             }
         }
         // Every open re-applies, so only a change builds new filters.
+        if (listening) VibeListeningStageSetMeterEnabled(listening, _outputMeterWanted);
         if (listening && ![settings isEqual:_listeningPublished]) {
             if (VibeListeningStageSetSettings(listening, settings)) {
                 _listeningPublished = settings;

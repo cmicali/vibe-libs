@@ -484,7 +484,7 @@ static const NSTimeInterval kSignalProbePollSeconds = 0.1;
 - (void)noteRetiringAudioSilentOnQueue {
 #if VIBE_VERBOSE_LOGGING
     AudioTimeStamp time = [self outputRenderTimeOnQueue];
-    NSTimeInterval latency = [self varispeedLatencyOnQueue] + [self loudnessLatencyOnQueue];
+    NSTimeInterval latency = [self varispeedLatencyOnQueue] + [self loudnessLatencyOnQueue] + [self listeningLatencyOnQueue];
     if ((time.mFlags & kAudioTimeStampSampleTimeValid) && latency > 0) {
         time.mSampleTime += ceil(latency * _masterFormat.sampleRate);
     }

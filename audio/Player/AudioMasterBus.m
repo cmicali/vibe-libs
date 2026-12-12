@@ -172,6 +172,8 @@ static OSStatus VibeMasterBusRenderSlice(VibeMasterBus *master, const AudioTimeS
     }
     VibeMasterBusVolumeEffect volume = VibeMasterBusApplyVolume(master, list, channels, frames);
     if (hasCompensation) processed |= VibeLoudnessCompensationProtectOutput(compensation, buffers, frames);
+    if (listening && VibeListeningStageChannels(listening) == channels)
+        processed |= VibeListeningStageOutput(listening, buffers, frames);
     atomic_store_explicit(&master->soundEffectsProcessing, status == noErr && (pitched || processed), memory_order_relaxed);
     // A direct slice can straddle two files. Use its frame marks unless a
     // later stage processed the slice as a whole.

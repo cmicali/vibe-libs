@@ -295,6 +295,22 @@ static VibeEQPreset *Headphone(NSString *name) {
     XCTAssertEqual(read.preampDB, 0);
 }
 
+- (void)testShapeOptionsFollowThePresetAndLimitingStaysWithTheDevice {
+    VibeMutableListeningSettings *s = [VibeListeningSettings.neutralSettings mutableCopy];
+    s.eqEnabled = YES;
+    s.bands = @[Band(VibeEQBandTypePeak, 10000, 3, 1)];
+    VibeEQPreset *fixed = [VibeEQPreset presetWithName:@"Fixed" settings:s];
+    s.eqOptions = VibeEQAdaptiveQ | VibeEQNaturalTreble;
+    VibeEQPreset *edited = [VibeEQPreset presetWithName:@"Edited" settings:s];
+    VibeEQPreset *read = [[VibeEQPreset alloc] initWithPropertyList:edited.propertyList];
+    XCTAssertEqualObjects(read, edited);
+    XCTAssertFalse([fixed matchesSettings:s sampleRate:48000]);
+    s.eqOptions |= VibeEQPeakLimiter;
+    VibeListeningSettings *applied = [fixed applyingToSettings:s sampleRate:48000];
+    XCTAssertEqual(applied.eqOptions, VibeEQPeakLimiter);
+    XCTAssertEqualObjects([read applyingToSettings:applied sampleRate:48000], s);
+}
+
 - (void)testAUserPresetComesFromTheSettings {
     VibeMutableListeningSettings *settings = [[VibeListeningSettings neutralSettings] mutableCopy];
     settings.eqEnabled = YES;

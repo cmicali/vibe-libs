@@ -33,6 +33,31 @@
     return (frames + 255) / 256 * 256; // the first whole slice the declick has left
 }
 
+- (void)testTheClipWarningFollowsTheVolumeRampBeforeDither {
+    [self makePlayerWithBitPerfect:NO];
+    _player.volume = 0.5f;
+    [self playTrack:[VibeTestTrack withURL:_files[1]]];
+    [self render:4096];
+    _player.outputMeterEnabled = YES;
+    [self render:1024];
+    XCTAssertGreaterThan(_player.outputLevels.peak, 0);
+    XCTAssertFalse(_player.soundEffectsProcessing);
+    // The slowly rising file starts at 0.125. The shelf takes it over
+    // full scale, but the half-volume fader divides it by eight.
+    VibeMutableListeningSettings *s = [VibeListeningSettings.neutralSettings mutableCopy];
+    s.eqEnabled = YES;
+    s.preampAutomatic = NO;
+    s.bands = @[[VibeEQBand bandWithType:VibeEQBandTypeLowShelf frequency:1000 gainDB:20 q:0.7]];
+    _player.listening = s;
+    [self render:8192];
+    XCTAssertFalse(_player.listeningClipping);
+    XCTAssertEqualWithAccuracy(_player.outputLevels.peak, VibeCodedSample(1, 13311) * 10 / 8, 0.003);
+    XCTAssertEqual(_player.outputLevels.gainReductionDB, 0);
+    _player.volume = 1;
+    [self render:8192];
+    XCTAssertTrue(_player.listeningClipping);
+}
+
 #pragma mark - Dither
 
 // A file played as it is reaches the output bit for bit, dither on: the

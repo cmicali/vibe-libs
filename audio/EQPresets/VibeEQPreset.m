@@ -12,7 +12,12 @@ static NSString *const kSourceKey = @"source";
 static NSString *const kBandsKey = @"bands";
 static NSString *const kPreampKey = @"preampDB";
 
-@implementation VibeEQPreset
+static NSString *const kShapeKey = @"filterOptions";
+static const VibeEQOptions kShapeMask = VibeEQAdaptiveQ | VibeEQNaturalTreble;
+
+@implementation VibeEQPreset {
+    VibeEQOptions _shape;
+}
 
 - (instancetype)initWithIdentifier:(NSString *)identifier
                               name:(NSString *)name
@@ -41,12 +46,14 @@ static const double kVibeEQPresetSavedRate = kVibeListeningPreviewRate;
 + (instancetype)presetWithName:(NSString *)name settings:(VibeListeningSettings *)settings {
     double preamp = settings.preampAutomatic ? VibeListeningAutomaticPreampDBAtRate(settings.bands, kVibeEQPresetSavedRate)
                                              : settings.preampDB;
-    return [[self alloc] initWithIdentifier:[@"user." stringByAppendingString:NSUUID.UUID.UUIDString]
+    VibeEQPreset *preset = [[self alloc] initWithIdentifier:[@"user." stringByAppendingString:NSUUID.UUID.UUIDString]
                                        name:name
                                        kind:VibeEQPresetKindUser
                                      source:nil
                                       bands:settings.bands
                                    preampDB:preamp];
+    preset->_shape = settings.eqOptions & kShapeMask;
+    return preset;
 }
 
 // Manual only when it cuts more than the automatic preamp would, both at the
@@ -66,6 +73,7 @@ static const double kVibeEQPresetSavedRate = kVibeListeningPreviewRate;
 }
 
 - (BOOL)matchesSettings:(VibeListeningSettings *)settings sampleRate:(double)sampleRate {
+    if (self.kind != VibeEQPresetKindBuiltIn && (settings.eqOptions & kShapeMask) != _shape) return NO;
     if (!settings.eqEnabled || ![settings.bands isEqualToArray:self.bands]) {
         return NO;
     }
@@ -84,6 +92,8 @@ static const double kVibeEQPresetSavedRate = kVibeListeningPreviewRate;
 - (VibeListeningSettings *)applyingToSettings:(VibeListeningSettings *)settings sampleRate:(double)sampleRate {
     VibeMutableListeningSettings *applied = [settings mutableCopy];
     applied.bands = self.bands;
+    // Imported curves have no shape options. Keep their specified Q.
+    if (self.kind != VibeEQPresetKindBuiltIn) applied.eqOptions = (settings.eqOptions & ~kShapeMask) | _shape;
     applied.eqEnabled = YES;
     BOOL manual = [self appliesManualPreampAtRate:sampleRate];
     applied.preampAutomatic = !manual;
@@ -103,7 +113,7 @@ static const double kVibeEQPresetSavedRate = kVibeListeningPreviewRate;
         return NO;
     }
     VibeEQPreset *other = object;
-    return [self.identifier isEqualToString:other.identifier] && [self.name isEqualToString:other.name] &&
+    return _shape == other->_shape && [self.identifier isEqualToString:other.identifier] && [self.name isEqualToString:other.name] &&
            self.kind == other.kind && (self.source == other.source || [self.source isEqualToString:other.source]) &&
            [self.bands isEqualToArray:other.bands] && self.preampDB == other.preampDB;
 }
@@ -128,6 +138,7 @@ static NSString *const kKindNames[] = {
         kPreampKey : @(self.preampDB),
     } mutableCopy];
     plist[kSourceKey] = self.source;
+    if (_shape) plist[kShapeKey] = @(_shape);
     return [plist copy];
 }
 
@@ -148,12 +159,14 @@ static NSString *const kKindNames[] = {
         return nil;
     }
     // The settings read the same "bands" key, and never throw.
-    return [self initWithIdentifier:identifier
+    self = [self initWithIdentifier:identifier
                                name:name
                                kind:kind
                              source:[source isKindOfClass:[NSString class]] ? source : nil
                               bands:[[VibeListeningSettings alloc] initWithPropertyList:plist].bands
                            preampDB:[preamp isKindOfClass:[NSNumber class]] ? [preamp doubleValue] : 0];
+    if (self && [plist[kShapeKey] isKindOfClass:NSNumber.class]) _shape = [plist[kShapeKey] unsignedIntegerValue] & kShapeMask;
+    return self;
 }
 
 #pragma mark - Coding
@@ -169,6 +182,7 @@ static NSString *const kKindNames[] = {
     [coder encodeObject:self.source forKey:kSourceKey];
     [coder encodeObject:self.bands forKey:kBandsKey];
     [coder encodeDouble:self.preampDB forKey:kPreampKey];
+    [coder encodeInteger:_shape forKey:kShapeKey];
 }
 
 - (instancetype)initWithCoder:(NSCoder *)coder {
@@ -178,12 +192,14 @@ static NSString *const kKindNames[] = {
     if (identifier == nil || name == nil || bands == nil) {
         return nil;
     }
-    return [self initWithIdentifier:identifier
+    self = [self initWithIdentifier:identifier
                                name:name
                                kind:[coder decodeIntegerForKey:kKindKey]
                              source:[coder decodeObjectOfClass:[NSString class] forKey:kSourceKey]
                               bands:bands
                            preampDB:[coder decodeDoubleForKey:kPreampKey]];
+    if (self && [coder containsValueForKey:kShapeKey]) _shape = [coder decodeIntegerForKey:kShapeKey] & kShapeMask;
+    return self;
 }
 
 @end
