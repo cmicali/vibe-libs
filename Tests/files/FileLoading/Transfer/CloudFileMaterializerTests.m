@@ -484,6 +484,91 @@ static CloudFileAvailabilityWait Probe(CloudFileAvailability *availability, uint
     XCTAssertNil([availability readyBytesAt:0 length:10], @"finished: the part is the file by now");
 }
 
+// A transfer may write its part file out of order: a range apart from the
+// start is ready on its own, the gaps wait, and the ranges join as they meet.
+- (void)testATransferWritesRangesInAnyOrder {
+    NSData *file = WindowPattern(1000);
+    NSURL *part = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"CloudFileMaterializerTests-%@.part", NSUUID.UUID.UUIDString]]];
+    [self addTeardownBlock:^{
+        [NSFileManager.defaultManager removeItemAtURL:part error:NULL];
+    }];
+    XCTAssertTrue([file writeToURL:part atomically:NO]);
+    CloudFileAvailability *availability = [[CloudFileAvailability alloc] initWithPartURL:part size:1000];
+    [availability noteWrittenBytes:100];
+    [availability noteWrittenBytesAt:500 length:100];
+    [availability noteWrittenBytesAt:800 length:900];
+    uint8_t buffer[64];
+    uint64_t copied = 99;
+    XCTAssertEqual(Probe(availability, 520, 80, buffer, 64, &copied), CloudFileAvailabilityReady);
+    XCTAssertEqual(copied, 0u, @"read from the disk");
+    XCTAssertEqual(Probe(availability, 520, 81, buffer, 64, &copied), CloudFileAvailabilityInterrupted);
+    XCTAssertEqual(Probe(availability, 400, 150, buffer, 64, &copied), CloudFileAvailabilityInterrupted);
+    XCTAssertEqual(Probe(availability, 950, 500, buffer, 64, &copied), CloudFileAvailabilityReady, @"clipped to the size");
+
+    XCTAssertEqual(availability.writtenBytes, 100u, @"from byte 0 alone");
+    XCTAssertEqual(availability.diskBytes, 400u);
+    XCTAssertEqual(availability.progressBytes, 400u);
+    XCTAssertEqual([availability writtenEndAt:0], 100u);
+    XCTAssertEqual([availability writtenEndAt:100], 100u, @"a gap: the offset itself");
+    XCTAssertEqual([availability writtenEndAt:550], 600u);
+    XCTAssertEqual([availability heldEndAt:550], 600u);
+    XCTAssertEqualObjects([availability readyBytesAt:550 length:200], [file subdataWithRange:NSMakeRange(550, 50)]);
+    XCTAssertNil([availability readyBytesAt:300 length:50]);
+
+    [availability noteWrittenBytesAt:50 length:450];
+    XCTAssertEqual(availability.writtenBytes, 600u, @"the first range met the second");
+    XCTAssertEqual(availability.diskBytes, 800u, @"a repeated byte counts once");
+    [availability noteWrittenBytesAt:700 length:100];
+    XCTAssertEqual(availability.writtenBytes, 600u);
+    [availability noteWrittenBytesAt:600 length:100];
+    XCTAssertEqual(availability.writtenBytes, 1000u);
+    XCTAssertEqual(availability.diskBytes, 1000u);
+    [availability finishWithError:nil];
+    XCTAssertEqual([availability writtenEndAt:10], 1000u);
+}
+
+// A transfer that writes ranges asks what a blocked wait wants: the newest
+// wait's range, then an older one's once that is served, then none. Two waits
+// that block at once don't keep waking each other.
+- (void)testATransferIsToldTheRangeEachBlockedWaitWants {
+    CloudFileAvailability *availability = [[CloudFileAvailability alloc] initWithPartURL:[NSURL fileURLWithPath:@"/p"] size:1000];
+    [availability noteWrittenBytes:100];
+    uint64_t wanted = 0, length = 99, position = 0;
+    XCTAssertTrue([availability waitForWorkUntil:NSDate.distantPast wanted:&wanted length:&length readerPosition:&position]);
+    XCTAssertEqual(length, 0u, @"no wait is blocked");
+
+    __block _Atomic NSUInteger asks = 0;
+    BOOL (^count)(void) = ^BOOL {
+        atomic_fetch_add(&asks, 1);
+        return NO;
+    };
+    CloudFileAvailabilityWait first = CloudFileAvailabilityFailed, second = CloudFileAvailabilityFailed;
+    dispatch_semaphore_t early = [self wait:availability at:100 length:50 interrupted:count result:&first error:NULL];
+    [self assertStillWaiting:early];
+    dispatch_semaphore_t late = [self wait:availability at:700 length:50 interrupted:count result:&second error:NULL];
+    [self assertStillWaiting:late];
+    XCTAssertLessThan(atomic_load(&asks), 10u, @"each is woken a few times, not for good");
+
+    XCTAssertTrue([availability waitForWorkUntil:NSDate.distantPast wanted:&wanted length:&length readerPosition:&position]);
+    XCTAssertEqual(wanted, 700u);
+    XCTAssertEqual(length, 50u);
+    [availability noteWrittenBytesAt:700 length:60];
+    [self awaitReturn:late];
+    XCTAssertEqual(second, CloudFileAvailabilityReady);
+    [self assertStillWaiting:early];
+    XCTAssertTrue([availability waitForWorkUntil:NSDate.distantPast wanted:&wanted length:&length readerPosition:&position]);
+    XCTAssertEqual(wanted, 100u);
+    XCTAssertEqual(length, 50u);
+    [availability noteWrittenBytes:150];
+    [self awaitReturn:early];
+    XCTAssertEqual(first, CloudFileAvailabilityReady);
+    XCTAssertTrue([availability waitForWorkUntil:NSDate.distantPast wanted:&wanted length:&length readerPosition:&position]);
+    XCTAssertEqual(length, 0u);
+    [availability finishWithError:nil];
+    XCTAssertFalse([availability waitForWorkUntil:NSDate.distantPast wanted:&wanted length:&length readerPosition:&position]);
+}
+
 - (void)testAvailabilityCallsBackWhenItsLastReaderGoes {
     CloudFileAvailability *availability = [[CloudFileAvailability alloc] initWithPartURL:[NSURL fileURLWithPath:@"/p"] size:100];
     __block NSUInteger gone = 0;

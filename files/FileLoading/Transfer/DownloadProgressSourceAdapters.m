@@ -85,7 +85,7 @@ static NSString *VibeDownloadingStatus(NSURL *url) {
             CloudFileAvailability *stream = [CloudFileMaterializer availabilityForURL:url];
             dataless = YES;
             logical = stream.size > 0 ? (long long)stream.size : logical;
-            allocated = (long long)stream.writtenBytes;
+            allocated = (long long)stream.diskBytes;
         }
         if (firstTick) {
             firstTick = NO;
