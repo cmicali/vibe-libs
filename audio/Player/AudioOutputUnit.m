@@ -142,10 +142,12 @@ static OSStatus VibeCreateOutputUnit(VibeOutputUnitState *state, AudioUnit *unit
 #endif
 @end
 
-// TRAP: RemoteIO reports IsRunning, and the HAL a device's properties, on a
-// thread of its own, and removing a listener does not wait for a report in
-// flight. So a listener's refCon is a token, never the unit: a unit already
-// deallocating is not found.
+// TRAP: RemoteIO reports IsRunning on a thread of its own. The HAL reports a
+// device's properties on main, or on its own thread when the process set its
+// run loop to NULL, as the device manager does. Removing a listener does not
+// wait for a report in flight. So a listener's refCon is a token, never the
+// unit: a unit already deallocating is not found. A listener only dispatches
+// to the unit's queue, so it never waits on main.
 static os_unfair_lock VibeListenerUnitsLock = OS_UNFAIR_LOCK_INIT;
 static NSMapTable<NSNumber *, AudioOutputUnit *> *VibeListenerUnits; // weak values
 static _Atomic uintptr_t VibeListenerTokens;
@@ -180,6 +182,7 @@ static const UInt32 kVibeLatencySelectorCount = sizeof(kVibeLatencySelectors) / 
 #if TARGET_OS_OSX
     AudioDeviceID _boundDeviceID; // the device the last landed bind set
     AudioDeviceID _watchedDeviceID; // the device whose delays the listener watches
+    _Atomic bool _latencyReadPending; // the listener's read is queued
 #endif
     OSStatus _configureStatus;  // the last configure's refusal, until one lands
     _Atomic bool _dead;         // markDead: nothing messages the instance again
@@ -205,7 +208,9 @@ static void VibeOutputUnitRunningChanged(void *refCon, AudioUnit unit, AudioUnit
                                          AudioUnitScope scope, AudioUnitElement element) {
     dispatch_queue_t queue = nil;
     void *held = VibeRetainListenerUnit(refCon, &queue);
-    [(__bridge AudioOutputUnit *)held reportSystemStop];
+    @autoreleasepool {
+        [(__bridge AudioOutputUnit *)held reportSystemStop];
+    }
     // TRAP: the reference taken here is dropped on the unit's queue: were it
     // the last, a dealloc inside RemoteIO's own callback would dispose the
     // instance calling it.
@@ -214,17 +219,27 @@ static void VibeOutputUnitRunningChanged(void *refCon, AudioUnit unit, AudioUnit
     }
 }
 #else
-// The HAL's thread: the read and the release run on the unit's queue.
+// Main or the HAL's thread, whichever the process's HAL run loop names: it
+// only dispatches. The read and the release run on the unit's queue. One
+// change notifies once per scope, so one read is queued at a time.
 static OSStatus VibeOutputUnitLatencyChanged(AudioObjectID object, UInt32 count, const AudioObjectPropertyAddress *addresses,
                                              void *refCon) {
     dispatch_queue_t queue = nil;
     void *held = VibeRetainListenerUnit(refCon, &queue);
-    if (held) {
-        dispatch_async(queue, ^{
-            AudioOutputUnit *outputUnit = (__bridge_transfer AudioOutputUnit *)held;
-            [outputUnit halReadLatencies];
-        });
+    if (!held) {
+        return noErr;
     }
+    AudioOutputUnit *outputUnit = (__bridge AudioOutputUnit *)held;
+    if (atomic_exchange_explicit(&outputUnit->_latencyReadPending, true, memory_order_acq_rel)) {
+        dispatch_async_f(queue, held, (dispatch_function_t)CFRelease);
+        return noErr;
+    }
+    dispatch_async(queue, ^{
+        AudioOutputUnit *pending = (__bridge_transfer AudioOutputUnit *)held;
+        // Cleared before the read, so a change during it queues another.
+        atomic_store_explicit(&pending->_latencyReadPending, false, memory_order_release);
+        [pending halReadLatencies];
+    });
     return noErr;
 }
 

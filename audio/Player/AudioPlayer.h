@@ -259,7 +259,8 @@ NS_ASSUME_NONNULL_BEGIN
 // drain (100 ms) of an output start, a bind, or a stage's change. On macOS
 // it also follows the bound device changing its latency, safety offset or
 // buffer size. On iOS it follows a route change once the app calls
-// recoverOutput. Just after a track change, position restarts at the new
+// recoverOutput. A Bluetooth route often reports its delay after the route
+// change, so on iOS the value can lag until the next start. Just after a track change, position restarts at the new
 // track's start while the listener still hears the old track's tail. So
 // position minus this is negative for one delay: clamp it at 0.
 @property (readonly) NSTimeInterval outputLatency;

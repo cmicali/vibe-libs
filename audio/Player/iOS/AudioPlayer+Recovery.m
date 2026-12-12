@@ -84,11 +84,11 @@
 // restart reschedules nothing.
 - (void)recoverOutput {
     dispatch_async(_queue, ^{
+        [self->_outputUnit readLatencies]; // the new route's delay, for outputLatency, whatever the state
         if (self->_state != VibePlayerStatePlaying || !self->_voice) {
             LogInfo(@"AudioPlayer: output recovery: nothing playing, the next start follows the route");
             return;
         }
-        [self->_outputUnit readLatencies]; // the new route's delay, for outputLatency
         if (![self followOutputRateOnQueue]) {
             return; // reset or parked, and said why
         }

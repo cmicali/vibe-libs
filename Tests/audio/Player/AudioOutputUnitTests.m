@@ -448,8 +448,10 @@ static int32_t VibeGate(AudioOutputUnit *unit) {
     XCTAssertGreaterThanOrEqual(unit.presentationLatency, 0.0);
     XCTAssertLessThan(unit.presentationLatency + unit.bufferLatency, 5.0);
 
-    // A buffer this process asks for is its own, so the change is the
-    // device's listener's to see, with no bind or start. It is put back.
+    // A buffer this process asks for is its own, so the bound unit's device
+    // listener sees the change, with no new bind or start. The HAL reports
+    // it on main unless something in the process set the HAL's run loop to
+    // NULL, so the wait runs the run loop. It is put back.
     AudioObjectPropertyAddress bufferAddress = { kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal,
                                                  kAudioObjectPropertyElementMain };
     UInt32 frames = 0;
@@ -462,7 +464,7 @@ static int32_t VibeGate(AudioOutputUnit *unit) {
                 && AudioObjectGetPropertyData(device, &bufferAddress, 0, NULL, &size, &landed) == noErr && landed > frames) {
             NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:VIBE_TEST_HANG_TIMEOUT];
             while (unit.bufferLatency == before && deadline.timeIntervalSinceNow > 0) {
-                [NSThread sleepForTimeInterval:0.01];
+                [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
             }
             NSTimeInterval seen = unit.bufferLatency;
             AudioObjectSetPropertyData(device, &bufferAddress, 0, NULL, sizeof(frames), &frames);
