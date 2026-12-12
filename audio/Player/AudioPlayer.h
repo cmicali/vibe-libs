@@ -246,16 +246,22 @@ NS_ASSUME_NONNULL_BEGIN
 // stop. 0 while Stopped or Loading. duration is the track's window.
 @property (readonly) NSTimeInterval position;
 
-// How long the listener hears the render after it, in seconds, while the
-// output runs, and 0 while it is stopped. position is what the voice has
-// rendered, so while Playing the listener hears about position minus this.
-// It adds the output's delay to the delay of the varispeed, loudness and
-// listening stages while each is engaged. On macOS the output's delay is the
-// device's latency, safety offset and stream latency, plus its IO buffer. On
-// iOS it is the session's outputLatency plus its IOBufferDuration. The FX
-// units' delay is not counted. It has no callback: read it with position. It
-// settles within a drain (100 ms) of an output start, a device change or a
-// stage's change.
+// How long the listener hears the render after it, in seconds. position is
+// what the voice has rendered, so while Playing the listener hears about
+// position minus this. It adds the output's delay to the delay of the
+// varispeed, loudness and listening stages while each is engaged. On macOS
+// the output's delay is the device's latency, safety offset and stream
+// latency, plus its IO buffer. On iOS it is the session's outputLatency plus
+// its IOBufferDuration. The FX units declare no delay, so none is counted.
+// It is 0 before the first start and after the idle stop. A stop that a
+// restart follows, as a format change or an FX toggle makes, keeps the last
+// value. It has no callback: read it with position. It settles within a
+// drain (100 ms) of an output start, a bind, or a stage's change. On macOS
+// it also follows the bound device changing its latency, safety offset or
+// buffer size. On iOS it follows a route change once the app calls
+// recoverOutput. Just after a track change, position restarts at the new
+// track's start while the listener still hears the old track's tail. So
+// position minus this is negative for one delay: clamp it at 0.
 @property (readonly) NSTimeInterval outputLatency;
 
 // Whether a gapless successor is queued on the current voice.

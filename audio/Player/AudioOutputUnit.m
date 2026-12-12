@@ -5,9 +5,7 @@
 
 #import "AudioOutputUnitInternal.h"
 #import "VibeMacros.h"
-#if !TARGET_OS_OSX
 #import <os/lock.h>
-#endif
 #include <unistd.h>
 
 // Every unit's run generations, so that one names a single start or stop of
@@ -136,22 +134,32 @@ static OSStatus VibeCreateOutputUnit(VibeOutputUnitState *state, AudioUnit *unit
 
 @interface AudioOutputUnit ()
 @property (atomic, copy, readwrite, nullable) NSArray<NSNumber *> *channelMap;
-#if TARGET_OS_OSX
 @property (atomic, readwrite) NSTimeInterval presentationLatency;
 @property (atomic, readwrite) NSTimeInterval bufferLatency;
-#endif
+- (void)halReadLatencies;
 #if !TARGET_OS_OSX
 - (void)reportSystemStop;
 #endif
 @end
 
-#if !TARGET_OS_OSX
-// TRAP: RemoteIO reports IsRunning on a thread of its own, and removing the
-// listener does not wait for a report in flight, so the listener's refCon is
-// a token, never the unit: a unit already deallocating is not found.
-static os_unfair_lock VibeRunningListenersLock = OS_UNFAIR_LOCK_INIT;
-static NSMapTable<NSNumber *, AudioOutputUnit *> *VibeRunningListeners; // weak values
-static _Atomic uintptr_t VibeRunningListenerTokens;
+// TRAP: RemoteIO reports IsRunning, and the HAL a device's properties, on a
+// thread of its own, and removing a listener does not wait for a report in
+// flight. So a listener's refCon is a token, never the unit: a unit already
+// deallocating is not found.
+static os_unfair_lock VibeListenerUnitsLock = OS_UNFAIR_LOCK_INIT;
+static NSMapTable<NSNumber *, AudioOutputUnit *> *VibeListenerUnits; // weak values
+static _Atomic uintptr_t VibeListenerTokens;
+
+// The unit the token names, retained, or NULL. The caller drops the reference
+// on the unit's queue.
+static void *VibeRetainListenerUnit(void *refCon, dispatch_queue_t *queue);
+
+#if TARGET_OS_OSX
+// The bound device's delays that the unit watches, every scope and element.
+static const AudioObjectPropertySelector kVibeLatencySelectors[] = {
+    kAudioDevicePropertyLatency, kAudioDevicePropertySafetyOffset, kAudioDevicePropertyBufferFrameSize,
+};
+static const UInt32 kVibeLatencySelectorCount = sizeof(kVibeLatencySelectors) / sizeof(kVibeLatencySelectors[0]);
 #endif
 
 @implementation AudioOutputUnit {
@@ -171,34 +179,64 @@ static _Atomic uintptr_t VibeRunningListenerTokens;
     OSStatus _bindStatus;       // the last bind's refusal, until a bind lands; macOS only
 #if TARGET_OS_OSX
     AudioDeviceID _boundDeviceID; // the device the last landed bind set
+    AudioDeviceID _watchedDeviceID; // the device whose delays the listener watches
 #endif
     OSStatus _configureStatus;  // the last configure's refusal, until one lands
     _Atomic bool _dead;         // markDead: nothing messages the instance again
-#if !TARGET_OS_OSX
-    uintptr_t _runningListenerToken;
-#endif
+    uintptr_t _listenerToken;
+}
+
+static void *VibeRetainListenerUnit(void *refCon, dispatch_queue_t *queue) {
+    void *held = NULL;
+    @autoreleasepool {
+        os_unfair_lock_lock(&VibeListenerUnitsLock);
+        AudioOutputUnit *outputUnit = [VibeListenerUnits objectForKey:@((uintptr_t)refCon)];
+        os_unfair_lock_unlock(&VibeListenerUnitsLock);
+        if (outputUnit) {
+            *queue = outputUnit->_halQueue;
+            held = (__bridge_retained void *)outputUnit;
+        }
+    }
+    return held;
 }
 
 #if !TARGET_OS_OSX
 static void VibeOutputUnitRunningChanged(void *refCon, AudioUnit unit, AudioUnitPropertyID property,
                                          AudioUnitScope scope, AudioUnitElement element) {
-    void *held = NULL;
     dispatch_queue_t queue = nil;
-    @autoreleasepool {
-        os_unfair_lock_lock(&VibeRunningListenersLock);
-        AudioOutputUnit *outputUnit = [VibeRunningListeners objectForKey:@((uintptr_t)refCon)];
-        os_unfair_lock_unlock(&VibeRunningListenersLock);
-        [outputUnit reportSystemStop];
-        if (outputUnit) {
-            queue = outputUnit->_halQueue;
-            held = (__bridge_retained void *)outputUnit;
-        }
-    }
+    void *held = VibeRetainListenerUnit(refCon, &queue);
+    [(__bridge AudioOutputUnit *)held reportSystemStop];
     // TRAP: the reference taken here is dropped on the unit's queue: were it
     // the last, a dealloc inside RemoteIO's own callback would dispose the
     // instance calling it.
     if (held) {
         dispatch_async_f(queue, held, (dispatch_function_t)CFRelease);
+    }
+}
+#else
+// The HAL's thread: the read and the release run on the unit's queue.
+static OSStatus VibeOutputUnitLatencyChanged(AudioObjectID object, UInt32 count, const AudioObjectPropertyAddress *addresses,
+                                             void *refCon) {
+    dispatch_queue_t queue = nil;
+    void *held = VibeRetainListenerUnit(refCon, &queue);
+    if (held) {
+        dispatch_async(queue, ^{
+            AudioOutputUnit *outputUnit = (__bridge_transfer AudioOutputUnit *)held;
+            [outputUnit halReadLatencies];
+        });
+    }
+    return noErr;
+}
+
+static void VibeWatchLatencies(AudioDeviceID device, BOOL watch, uintptr_t token) {
+    for (UInt32 i = 0; i < kVibeLatencySelectorCount; i++) {
+        AudioObjectPropertyAddress address = { kVibeLatencySelectors[i], kAudioObjectPropertyScopeWildcard,
+                                               kAudioObjectPropertyElementWildcard };
+        if (watch) {
+            AudioObjectAddPropertyListener(device, &address, VibeOutputUnitLatencyChanged, (void *)token);
+        } else {
+            AudioObjectRemovePropertyListener(device, &address, VibeOutputUnitLatencyChanged, (void *)token);
+        }
     }
 }
 #endif
@@ -218,14 +256,14 @@ static void VibeOutputUnitRunningChanged(void *refCon, AudioUnit unit, AudioUnit
     // Default QoS, as the player queue: the waits here are for a device's IO
     // thread, and the player queue is the only thing that ever waits on this.
     _halQueue = dispatch_queue_create("vibe-libs.player.output-unit", DISPATCH_QUEUE_SERIAL);
+    _listenerToken = atomic_fetch_add_explicit(&VibeListenerTokens, 1, memory_order_relaxed) + 1;
+    os_unfair_lock_lock(&VibeListenerUnitsLock);
+    if (!VibeListenerUnits) VibeListenerUnits = [NSMapTable strongToWeakObjectsMapTable];
+    [VibeListenerUnits setObject:self forKey:@(_listenerToken)];
+    os_unfair_lock_unlock(&VibeListenerUnitsLock);
 #if !TARGET_OS_OSX
-    _runningListenerToken = atomic_fetch_add_explicit(&VibeRunningListenerTokens, 1, memory_order_relaxed) + 1;
-    os_unfair_lock_lock(&VibeRunningListenersLock);
-    if (!VibeRunningListeners) VibeRunningListeners = [NSMapTable strongToWeakObjectsMapTable];
-    [VibeRunningListeners setObject:self forKey:@(_runningListenerToken)];
-    os_unfair_lock_unlock(&VibeRunningListenersLock);
     AudioUnitAddPropertyListener(_unit, kAudioOutputUnitProperty_IsRunning, VibeOutputUnitRunningChanged,
-                                 (void *)_runningListenerToken);
+                                 (void *)_listenerToken);
 #endif
     return self;
 }
@@ -236,13 +274,17 @@ static void VibeOutputUnitRunningChanged(void *refCon, AudioUnit unit, AudioUnit
     if (_unit) {
         BOOL dead = atomic_load_explicit(&_dead, memory_order_seq_cst);
         atomic_store_explicit(&_state->gate, 0, memory_order_seq_cst);
-#if !TARGET_OS_OSX
-        os_unfair_lock_lock(&VibeRunningListenersLock);
-        [VibeRunningListeners removeObjectForKey:@(_runningListenerToken)];
-        os_unfair_lock_unlock(&VibeRunningListenersLock);
+        os_unfair_lock_lock(&VibeListenerUnitsLock);
+        [VibeListenerUnits removeObjectForKey:@(_listenerToken)];
+        os_unfair_lock_unlock(&VibeListenerUnitsLock);
+#if TARGET_OS_OSX
+        if (_watchedDeviceID != kAudioObjectUnknown) {
+            VibeWatchLatencies(_watchedDeviceID, NO, _listenerToken);
+        }
+#else
         if (!dead) {
             AudioUnitRemovePropertyListenerWithUserData(_unit, kAudioOutputUnitProperty_IsRunning,
-                                                        VibeOutputUnitRunningChanged, (void *)_runningListenerToken);
+                                                        VibeOutputUnitRunningChanged, (void *)_listenerToken);
         }
 #endif
         [self halStopUnit];
@@ -369,15 +411,9 @@ static double VibeMillisecondsSinceUptime(uint64_t began) {
     dispatch_sync(_halQueue, ^{});
 }
 
-#if !TARGET_OS_OSX
-- (NSTimeInterval)presentationLatency {
-    return AVAudioSession.sharedInstance.outputLatency;
+- (void)readLatencies {
+    dispatch_async(_halQueue, ^{ [self halReadLatencies]; });
 }
-
-- (NSTimeInterval)bufferLatency {
-    return AVAudioSession.sharedInstance.IOBufferDuration;
-}
-#endif
 
 #pragma mark The unit's queue
 
@@ -409,6 +445,13 @@ static double VibeMillisecondsSinceUptime(uint64_t began) {
 
 - (void)halReadLatencies {
     AudioDeviceID device = _boundDeviceID;
+    // The listener follows the bound device, so a delay the device changes
+    // in place is read again here.
+    if (_watchedDeviceID != device) {
+        if (_watchedDeviceID != kAudioObjectUnknown) VibeWatchLatencies(_watchedDeviceID, NO, _listenerToken);
+        if (device != kAudioObjectUnknown) VibeWatchLatencies(device, YES, _listenerToken);
+        _watchedDeviceID = device;
+    }
     if (device == kAudioObjectUnknown) {
         self.presentationLatency = 0;
         self.bufferLatency = 0;
@@ -427,6 +470,13 @@ static double VibeMillisecondsSinceUptime(uint64_t began) {
             + (stream != kAudioObjectUnknown
                ? VibeSecondsOfLatency(device, kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal, stream, rate) : 0);
     self.bufferLatency = VibeSecondsOfLatency(device, kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeOutput, 0, rate);
+}
+#else
+// Calls into the media server, so read here and kept, never at each drain.
+- (void)halReadLatencies {
+    AVAudioSession *session = AVAudioSession.sharedInstance;
+    self.presentationLatency = session.outputLatency;
+    self.bufferLatency = session.IOBufferDuration;
 }
 #endif
 
@@ -471,9 +521,7 @@ static double VibeMillisecondsSinceUptime(uint64_t began) {
     }
     _initialized = YES;
     [self halReadChannelMap];
-#if TARGET_OS_OSX
     [self halReadLatencies];
-#endif
 }
 
 - (void)halReadChannelMap {
@@ -518,9 +566,7 @@ static double VibeMillisecondsSinceUptime(uint64_t began) {
             atomic_store_explicit(&_startedGeneration, generation, memory_order_release);
             double milliseconds = VibeMillisecondsSinceUptime(began);
             LogTiming(milliseconds > 100, @"AudioOutputUnit: start on device %u took %.1f ms", deviceID, milliseconds);
-#if TARGET_OS_OSX
             [self halReadLatencies]; // a started device may have resized its buffer
-#endif
             return;
         }
         atomic_store_explicit(&_state->gate, 0, memory_order_seq_cst);

@@ -1767,15 +1767,18 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
     });
 }
 
-// A unit's latencies are fields its own queue fills after each bind,
-// configure and start (iOS reads the session), so a drain after those
-// settles the sum. The FX units declare no delay, so none is counted.
+// A unit's latencies are fields its own queue fills, so a drain after a bind,
+// configure or start settles the sum. TRAP: a stopped output keeps the last
+// sum. A rebuild stops and restarts the output, and a 0 in between would
+// jump a synced display by the whole delay. Only the idle edge and
+// termination zero it.
 - (void)publishOutputLatencyOnQueue {
-    NSTimeInterval latency = 0;
-    if ([self renderingOnQueue]) {
-        latency = _outputUnit.presentationLatency + _outputUnit.bufferLatency
-                + [self varispeedLatencyOnQueue] + [self loudnessLatencyOnQueue] + [self listeningLatencyOnQueue];
+    BOOL rendering = [self renderingOnQueue];
+    if (!rendering && !_terminating) {
+        return;
     }
+    NSTimeInterval latency = rendering ? _outputUnit.presentationLatency + _outputUnit.bufferLatency
+            + [self varispeedLatencyOnQueue] + [self loudnessLatencyOnQueue] + [self listeningLatencyOnQueue] : 0;
     os_unfair_lock_lock(&_stateLock);
     _outputLatency = latency;
     os_unfair_lock_unlock(&_stateLock);
@@ -1785,6 +1788,9 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
     os_unfair_lock_lock(&_stateLock);
     BOOL changed = _outputIdle != idle;
     _outputIdle = idle;
+    if (idle) {
+        _outputLatency = 0;
+    }
     os_unfair_lock_unlock(&_stateLock);
     if (!changed || !idle) {
         return;
