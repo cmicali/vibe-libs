@@ -215,9 +215,8 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
     TrackPageCell *page = (TrackPageCell *)cell;
     NSUInteger index = (NSUInteger)indexPath.item;
 
-    // TRAP: dequeue is NOT the last word. A prefetched page is configured off
-    // screen and misses deliveries, since refreshPageAtIndex: reaches only live
-    // cells.
+    // Pages have a fixed size. Configure here once, since a prefetched
+    // page can miss deliveries between dequeue and display.
     [self configurePage:page atIndex:index];
 
     if (page.waveformView.delegate != self) {
@@ -342,7 +341,6 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
     TrackPageCell *cell = [collectionView
             dequeueReusableCellWithReuseIdentifier:TrackPageCell.reuseIdentifier
                                       forIndexPath:indexPath];
-    [self configurePage:cell atIndex:(NSUInteger)indexPath.item];
     cell.chromeAlpha = [self chromeAlpha];
     return cell;
 }
