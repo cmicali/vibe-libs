@@ -519,7 +519,8 @@ static NSDictionary<VibeTagField, NSString *> *_Nullable DecodedTexts(NSCoder *c
         NSInteger key = keyValue ? [keyValue integerValue] : -1;
         self.key = (key >= 0 && key < 24) ? key : -1;
         if ([coder containsValueForKey:@"initialKeyTexts"]) {
-            id texts = [coder decodeObjectForKey:@"initialKeyTexts"];
+            NSSet *classes = [NSSet setWithObjects:NSArray.class, NSString.class, nil];
+            id texts = [coder decodeObjectOfClasses:classes forKey:@"initialKeyTexts"];
             if (![texts isKindOfClass:NSArray.class]) return nil;
             for (id text in texts) if (![text isKindOfClass:NSString.class]) return nil;
             self.initialKeyTexts = texts;
