@@ -109,8 +109,9 @@
 }
 
 // Seeks beyond, inside and behind the blocks a read-ahead holds each land on
-// their frame. Beyond waits for a block never read, inside reads nothing,
-// and behind reads again a block the read-ahead dropped.
+// their frame. Beyond waits for a block never read. Inside and behind read
+// nothing: the file is shorter than the span, so no block of it is dropped.
+// AudioFileHandleReadAheadTests reads a dropped one again.
 - (void)testSeeksAroundAReadAheadsBlocksLandExactly {
     NSURL *url = [self networkNoiseOfSeconds:8 name:@"seeks.wav"];
     NSString *name = url.lastPathComponent;
@@ -137,11 +138,6 @@
                          skip:0 tolerance:0];
     };
     [_player seekToPosition:6.0];
-    // The thread drops blocks only after it installs one, at the reader's
-    // position from before that read. The seek's read must wait at 6.0 s
-    // before the stall is released. Otherwise the thread can fetch to the end
-    // at the old position, drop nothing, and still hold block 1 for the seek
-    // behind.
     [self settleUntil:^BOOL { return [self currentVoiceSnapshot].waitingForBytes; }];
     XCTAssertEqual([script readsOf:name at:8 * kReadAheadBlock], 0u, @"beyond what is held");
     [script releaseStalls];
@@ -151,10 +147,9 @@
     [_player seekToPosition:7.5];
     land(7.5, 2);
     XCTAssertEqual([script readsOf:name at:10 * kReadAheadBlock], 1u, @"inside what is held");
-    XCTAssertEqual([script readsOf:name at:kReadAheadBlock], 1u);
     [_player seekToPosition:1.0];
     land(1.0, 3);
-    XCTAssertEqual([script readsOf:name at:kReadAheadBlock], 2u, @"behind, dropped and read again");
+    XCTAssertEqual([script readsOf:name at:kReadAheadBlock], 1u, @"behind, and still held");
     XCTAssertNil(_playError);
 }
 
