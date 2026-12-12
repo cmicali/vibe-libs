@@ -64,6 +64,7 @@ static NSSet<VibeTagField> *ExtraTagNameSet(void) {
 @property (assign, readwrite) NSInteger bitDepth;
 @property (assign, readwrite) float bpm;
 @property (assign, readwrite) VibeMusicalKey key;
+@property (copy, nullable, readwrite) NSArray<NSString *> *initialKeyTexts;
 @property (copy, nullable, readwrite) NSString *album;
 @property (copy, nullable, readwrite) NSString *albumArtist;
 @property (copy, nullable, readwrite) NSString *genre;
@@ -298,6 +299,7 @@ static NSNumber *_Nullable SoundCheckGain(NSString *_Nullable text) {
     copy.bitDepth = self.bitDepth;
     copy.bpm = self.bpm;
     copy.key = self.key;
+    copy.initialKeyTexts = self.initialKeyTexts;
     copy.album = self.album;
     copy.albumArtist = self.albumArtist;
     copy.genre = self.genre;
@@ -357,6 +359,7 @@ static void EncodePresentCount(NSCoder *coder, NSInteger value, NSString *key) {
     // As an object, not encodeInteger: an absent integer decodes as 0, which
     // as a key means C major, whereas an absent object is unambiguously nil.
     [coder encodeObject:@(self.key) forKey:@"key"];
+    if (self.initialKeyTexts) [coder encodeObject:self.initialKeyTexts forKey:@"initialKeyTexts"];
     // The tag fields only when present, so most entries stay small.
     EncodePresent(coder, self.album, @"album");
     EncodePresent(coder, self.albumArtist, @"albumArtist");
@@ -515,6 +518,12 @@ static NSDictionary<VibeTagField, NSString *> *_Nullable DecodedTexts(NSCoder *c
         if (keyValue && ![keyValue isKindOfClass:[NSNumber class]]) return nil;
         NSInteger key = keyValue ? [keyValue integerValue] : -1;
         self.key = (key >= 0 && key < 24) ? key : -1;
+        if ([coder containsValueForKey:@"initialKeyTexts"]) {
+            id texts = [coder decodeObjectForKey:@"initialKeyTexts"];
+            if (![texts isKindOfClass:NSArray.class]) return nil;
+            for (id text in texts) if (![text isKindOfClass:NSString.class]) return nil;
+            self.initialKeyTexts = texts;
+        }
         // Only successful parses are cached.
         self.parsedOK = YES;
     }
@@ -682,10 +691,12 @@ static NSDictionary<VibeTagField, NSString *> *_Nullable DecodedTexts(NSCoder *c
         // which the same lookup finds. An unparseable value stays None, so
         // analysis fills in.
         TagLib::StringList keyValues = properties.value(VibeTagFieldInitialKey.UTF8String);
-        if (!keyValues.isEmpty()) {
-            self.key = VibeMusicalKeyFromString(
-                    [NSString stringWithStdString:keyValues.front().to8Bit(true)]);
+        NSMutableArray<NSString *> *texts = [NSMutableArray arrayWithCapacity:keyValues.size()];
+        for (const auto &value : keyValues) {
+            [texts addObject:[NSString stringWithStdString:value.to8Bit(true)] ?: @""];
         }
+        self.initialKeyTexts = texts;
+        self.key = VibeMusicalKeyFromString(texts.firstObject ?: @"");
         self.fileType = fileTypeForTagLibFile(file);
         [self readFieldsFromProperties:properties carriesID3v2:tagLibFileCarriesID3v2(file)];
         self.ratings = VibeTagRatingFields(file, properties);

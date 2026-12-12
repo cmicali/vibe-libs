@@ -809,6 +809,25 @@ static NSURL *EncodeLossless(NSURL *url, AudioFormatID codec, NSInteger depth) {
 
 #pragma mark - Tags beat analysis
 
+- (void)testOriginalKeyStringsSurviveCopyAndArchive {
+    NSURL *url = [self write:VibeTagFixtureFLAC art:sArt];
+    NSArray *texts = @[@"  unknown  ", @"A♭m", @"08a"];
+    {
+        TagLib::FLAC::File file(url.fileSystemRepresentation);
+        TagLib::PropertyMap properties = file.properties();
+        TagLib::StringList values;
+        for (NSString *text in texts) values.append(VibeTagString(text));
+        properties["INITIALKEY"] = values;
+        file.setProperties(properties);
+        XCTAssertTrue(file.save());
+    }
+    AudioTrackMetadata *metadata = Parse(url, NULL);
+    XCTAssertEqual(metadata.key, VibeMusicalKeyNone);
+    XCTAssertEqualObjects(metadata.initialKeyTexts, texts);
+    XCTAssertEqualObjects(CacheRoundTrip(metadata).initialKeyTexts, texts);
+    XCTAssertEqualObjects(((AudioTrackMetadata *)[metadata copy]).initialKeyTexts, texts);
+}
+
 // A tempo outside (0, 1000) and a key no spelling reads are untagged, so
 // analysis fills both in.
 - (void)testAnUnusableTempoOrKeyStaysUntagged {

@@ -72,6 +72,8 @@ FOUNDATION_EXPORT NSArray<VibeTagField> *VibeMetadataExtraTagNames(void);
 // VibeMusicalKeyNone when untagged or unparseable; every init path must set
 // it, since the zero default is C major.
 @property (assign, readonly) VibeMusicalKey key;
+// In tag order. An old cache entry has nil. A read with no field has an empty array.
+@property (copy, nullable, readonly) NSArray<NSString *> *initialKeyTexts;
 
 // The album's tags, as tagged. Every number is 0 when untagged. The year is
 // the date tag's leading year. A count comes from "3/12" or from its own tag.
