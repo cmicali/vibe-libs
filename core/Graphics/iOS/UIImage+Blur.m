@@ -5,7 +5,7 @@
 
 #import "UIImage+Blur.h"
 #import "UIImage+DominantColor.h"
-#import "PlatformImage.h"
+#import "PlatformImagePrivate.h"
 
 #import <objc/runtime.h>
 
@@ -41,7 +41,7 @@
     if (memoized) {
         return memoized;
     }
-    CGImageRef blurred = VibeCreateBlurredBackdrop(self.CGImage);
+    CGImageRef blurred = VibeCreateBlurredBackdropOfImage(self);
     if (!blurred) {
         return nil;
     }

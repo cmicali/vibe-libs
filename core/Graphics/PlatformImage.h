@@ -2,9 +2,8 @@
 //  PlatformImage.h
 //  vibe-libs
 //
-//  The bounded image decode, pixel sampling, the backdrop blur, and the
-//  shared preparation queue. Free functions because the image class differs
-//  per platform.
+//  The bounded image decode, pixel sampling, and the backdrop blur. Free
+//  functions because the image class differs per platform.
 //
 
 #import <CoreGraphics/CoreGraphics.h>
@@ -60,16 +59,5 @@ FOUNDATION_EXPORT BOOL VibeImageLowerBandIsDark(VibeImage *_Nullable image, CGFl
 // input. Opaque, in device RGB. The first draw can decode the source, so call
 // it off main.
 FOUNDATION_EXPORT CGImageRef _Nullable VibeCreateBlurredBackdrop(CGImageRef _Nullable source) CF_RETURNS_RETAINED;
-
-// Call on main. Runs `produce` once per image and key on a shared worker queue,
-// at `priority`, and hands its result to every completion on main. The
-// result is memoized on the image under `key`. A later call can raise the
-// priority of work still queued. `produce` gets nil if the image is gone.
-FOUNDATION_EXPORT void VibePrepareImageResult(VibeImage *image, SEL key, NSOperationQueuePriority priority,
-                                              id _Nullable (^produce)(VibeImage *_Nullable image),
-                                              void (^_Nullable completion)(id _Nullable result));
-
-// Whether the work for `key` on `image` has finished. Call on main.
-FOUNDATION_EXPORT BOOL VibeImageResultPrepared(VibeImage *image, SEL key);
 
 NS_ASSUME_NONNULL_END

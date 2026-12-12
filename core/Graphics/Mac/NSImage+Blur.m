@@ -4,7 +4,7 @@
 //
 
 #import "NSImage+Blur.h"
-#import "PlatformImage.h"
+#import "PlatformImagePrivate.h"
 
 #import <objc/runtime.h>
 
@@ -25,7 +25,7 @@
     if (memoized) {
         return memoized;
     }
-    CGImageRef blurred = VibeCreateBlurredBackdrop([self CGImageForProposedRect:NULL context:nil hints:nil]);
+    CGImageRef blurred = VibeCreateBlurredBackdropOfImage(self);
     if (!blurred) {
         return nil;
     }

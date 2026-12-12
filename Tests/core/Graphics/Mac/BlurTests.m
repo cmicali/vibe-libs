@@ -200,14 +200,18 @@ static NSImage *ImageOf(CGImageRef image) {
     XCTAssertNil([NSImage new].vibeBlurredBackdrop);
 }
 
-- (void)testTheBackdropIsMemoized {
+- (void)testTheBackdropIsTheSharedOneMemoized {
     CGImageRef source = PatternImage(120, 120, NO, NO);
     NSImage *image = ImageOf(source);
-    CGImageRelease(source);
     NSImage *backdrop = image.vibeBlurredBackdrop;
     XCTAssertNotNil(backdrop);
     XCTAssertEqual(image.vibeBlurredBackdrop, backdrop);
     XCTAssertEqual(backdrop.size.width, 64);
+    CGImageRef expected = VibeCreateBlurredBackdrop(source);
+    CGImageRef actual = [backdrop CGImageForProposedRect:NULL context:nil hints:nil];
+    XCTAssertEqualObjects(Bytes(actual), Bytes(expected));
+    CGImageRelease(expected);
+    CGImageRelease(source);
 }
 
 - (void)testPreparationCallsBackOnMainWithTheMemoizedBackdrop {

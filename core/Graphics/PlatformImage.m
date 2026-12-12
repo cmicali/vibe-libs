@@ -4,6 +4,7 @@
 //
 
 #import "PlatformImage.h"
+#import "PlatformImagePrivate.h"
 #import <Accelerate/Accelerate.h>
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -347,8 +348,8 @@ VibeColor *VibeDominantColorOfImage(VibeImage *image) {
 #endif
 }
 
-// The long side, in pixels, the source is downsampled to before blurring:
-// the whole cost.
+// The long side, in pixels, the source is downsampled to before blurring.
+// The blur's cost scales with it, and the full-size source is never blurred.
 static const CGFloat kBackdropExtent = 64;
 
 // A fraction of the box, so the softness is scale-free.
@@ -418,6 +419,10 @@ CGImageRef VibeCreateBlurredBackdrop(CGImageRef source) {
     CGImageRef blurred = CGBitmapContextCreateImage(ctx);
     CGContextRelease(ctx);
     return blurred;
+}
+
+CGImageRef VibeCreateBlurredBackdropOfImage(VibeImage *image) {
+    return VibeCreateBlurredBackdrop(image ? VibeCGImageOfImage(image) : NULL);
 }
 
 typedef void (^VibeImageResultDelivery)(id);
