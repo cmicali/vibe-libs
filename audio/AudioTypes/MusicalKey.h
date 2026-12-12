@@ -79,6 +79,31 @@ static inline NSString *VibeMusicalKeySignName(VibeMusicalKey key) {
     return sign ? [name stringByReplacingCharactersInRange:NSMakeRange(1, 1) withString:sign] : name;
 }
 
+// Open Key starts at C major (1d) and A minor (1m), the eighth Camelot pair.
+static inline NSString *VibeMusicalKeyOpenKeyName(VibeMusicalKey key) {
+    NSInteger position = VibeMusicalKeyCamelotNumber(key);
+    if (!position) return @"";
+    return [NSString stringWithFormat:@"%ld%@", (long)((position + 4) % 12 + 1),
+            VibeMusicalKeyIsMinor(key) ? @"m" : @"d"];
+}
+
+typedef NS_ENUM(NSInteger, VibeKeyNotation) {
+    VibeKeyNotationCamelot,
+    VibeKeyNotationMusical,
+    VibeKeyNotationOpenKey,
+    VibeKeyNotationMusicalSigns,
+};
+
+static inline NSString *VibeMusicalKeyName(VibeMusicalKey key, VibeKeyNotation notation) {
+    switch (notation) {
+        case VibeKeyNotationMusical: return VibeMusicalKeyMusicalName(key);
+        case VibeKeyNotationMusicalSigns: return VibeMusicalKeySignName(key);
+        case VibeKeyNotationOpenKey: return VibeMusicalKeyOpenKeyName(key);
+        case VibeKeyNotationCamelot: return VibeMusicalKeyCamelotName(key);
+    }
+    return @"";
+}
+
 // Parses the free-text key strings found in real tags: musical names in any
 // common spelling ("Am", "F#m", "Bbm", "A minor", "Cmaj", German "H"),
 // Camelot ("8A", "08a") and Traktor's Open Key ("1d", "10m"). Returns

@@ -150,6 +150,21 @@
 
 #pragma mark - Rejects
 
+- (void)testNamesInEveryNotation {
+    NSArray *names = @[@"1d", @"8d", @"3d", @"10d", @"5d", @"12d", @"7d", @"2d", @"9d", @"4d", @"11d", @"6d",
+                       @"10m", @"5m", @"12m", @"7m", @"2m", @"9m", @"4m", @"11m", @"6m", @"1m", @"8m", @"3m"];
+    for (NSInteger key = 0; key < 24; key++) {
+        XCTAssertEqualObjects(VibeMusicalKeyName(key, VibeKeyNotationOpenKey), names[(NSUInteger)key]);
+        for (NSNumber *notation in @[@(VibeKeyNotationCamelot), @(VibeKeyNotationMusical),
+                                     @(VibeKeyNotationMusicalSigns), @(VibeKeyNotationOpenKey)]) {
+            NSString *name = VibeMusicalKeyName(key, (VibeKeyNotation)notation.integerValue);
+            XCTAssertEqual(VibeMusicalKeyFromString(name), key, @"%@", name);
+        }
+    }
+    XCTAssertEqualObjects(VibeMusicalKeyOpenKeyName(VibeMusicalKeyNone), @"");
+    XCTAssertEqualObjects(VibeMusicalKeyOpenKeyName(24), @"");
+}
+
 - (void)testParseRejectsGarbage {
     XCTAssertEqual(VibeMusicalKeyFromString(@""), VibeMusicalKeyNone);
     XCTAssertEqual(VibeMusicalKeyFromString(@"   "), VibeMusicalKeyNone);
