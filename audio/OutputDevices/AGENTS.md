@@ -20,6 +20,8 @@ There are no shared files. The two halves have nothing in common but their job, 
 
 `audio/Player` binds its output unit to a device, runs bit-perfect output, and recovers its output on iOS. Those categories read the player's private state, so they sit in its `Mac/` and `iOS/` halves. `audio/Player/AGENTS.md` describes them.
 
+**The output's delay is the player's report, not this piece's.** `AudioPlayer.outputLatency` adds what the output declares to the delay of the player's own stages. On the mac the player's output unit reads the bound device's latency, safety offset, stream latency, and IO buffer. On iOS it reads the session's `outputLatency` and `IOBufferDuration`. Each figure is what the driver or the session declares, never a measurement. A Bluetooth or AirPlay output declares its own, much longer delay, and nothing here has checked those figures against what is heard.
+
 ## Mac/: the output devices
 
 ### AudioDeviceManager

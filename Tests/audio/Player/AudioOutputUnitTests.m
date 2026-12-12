@@ -427,6 +427,34 @@ static int32_t VibeGate(AudioOutputUnit *unit) {
     [unit stop];
 }
 
+// The unit's queue reads the bound device's delays after the bind. The
+// buffer is never empty, and a speaker's delay is well under a second. A
+// machine with no output device skips.
+- (void)testABindToTheDefaultOutputReadsItsLatencies {
+    AudioObjectPropertyAddress address = { kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal,
+                                           kAudioObjectPropertyElementMain };
+    AudioDeviceID device = kAudioObjectUnknown;
+    UInt32 size = sizeof(device);
+    OSStatus status = AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, NULL, &size, &device);
+    if (status != noErr || device == kAudioObjectUnknown) {
+        XCTSkip(@"no default output device");
+    }
+    AudioOutputUnit *unit = [[AudioOutputUnit alloc] init];
+    XCTAssertEqual(unit.presentationLatency, 0.0);
+    XCTAssertEqual(unit.bufferLatency, 0.0);
+    [unit bindToDevice:device];
+    [unit waitUntilIdle];
+    NSLog(@"default output %u: presentation %.2f ms, buffer %.2f ms", device,
+          unit.presentationLatency * 1000, unit.bufferLatency * 1000);
+    XCTAssertGreaterThan(unit.bufferLatency, 0.0);
+    XCTAssertGreaterThanOrEqual(unit.presentationLatency, 0.0);
+    XCTAssertLessThan(unit.presentationLatency + unit.bufferLatency, 5.0);
+    [unit forgetDevice];
+    [unit waitUntilIdle];
+    XCTAssertEqual(unit.presentationLatency, 0.0, @"an unbound unit has no delay");
+    XCTAssertEqual(unit.bufferLatency, 0.0);
+}
+
 - (void)testOutputUnitIsUnboundAtInitAndStopsSafelyBeforeAnyStart {
     AudioOutputUnit *unit = [[AudioOutputUnit alloc] init];
     XCTAssertNotNil(unit);

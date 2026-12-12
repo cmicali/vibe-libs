@@ -246,6 +246,18 @@ NS_ASSUME_NONNULL_BEGIN
 // stop. 0 while Stopped or Loading. duration is the track's window.
 @property (readonly) NSTimeInterval position;
 
+// How long the listener hears the render after it, in seconds, while the
+// output runs, and 0 while it is stopped. position is what the voice has
+// rendered, so while Playing the listener hears about position minus this.
+// It adds the output's delay to the delay of the varispeed, loudness and
+// listening stages while each is engaged. On macOS the output's delay is the
+// device's latency, safety offset and stream latency, plus its IO buffer. On
+// iOS it is the session's outputLatency plus its IOBufferDuration. The FX
+// units' delay is not counted. It has no callback: read it with position. It
+// settles within a drain (100 ms) of an output start, a device change or a
+// stage's change.
+@property (readonly) NSTimeInterval outputLatency;
+
 // Whether a gapless successor is queued on the current voice.
 @property (readonly, getter=isGaplessArmed) BOOL gaplessArmed;
 

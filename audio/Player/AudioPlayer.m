@@ -1750,6 +1750,7 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
     BOOL changed = _outputAudioActive != active;
     _outputAudioActive = active;
     os_unfair_lock_unlock(&_stateLock);
+    [self publishOutputLatencyOnQueue];
 #if TARGET_OS_OSX
     // Every publication and voice end funnels here: the bit-perfect report's
     // "a track is playing" edge.
@@ -1764,6 +1765,20 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
             [delegate audioPlayer:self didChangeOutputAudioActive:active];
         }
     });
+}
+
+// A unit's latencies are fields its own queue fills after each bind,
+// configure and start (iOS reads the session), so a drain after those
+// settles the sum. The FX units declare no delay, so none is counted.
+- (void)publishOutputLatencyOnQueue {
+    NSTimeInterval latency = 0;
+    if ([self renderingOnQueue]) {
+        latency = _outputUnit.presentationLatency + _outputUnit.bufferLatency
+                + [self varispeedLatencyOnQueue] + [self loudnessLatencyOnQueue] + [self listeningLatencyOnQueue];
+    }
+    os_unfair_lock_lock(&_stateLock);
+    _outputLatency = latency;
+    os_unfair_lock_unlock(&_stateLock);
 }
 
 - (void)publishOutputIdleOnQueue:(BOOL)idle {
