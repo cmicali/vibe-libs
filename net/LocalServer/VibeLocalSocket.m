@@ -32,14 +32,15 @@
 - (void)active {
     if (_client.stopped || _closing || _awaitingPong) return;
     [_client deadline:16];
-    dispatch_source_set_timer(_ping, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC),
+    // Ping earlier so a roaming peer has ten seconds to reply within the same fifteen-second limit.
+    dispatch_source_set_timer(_ping, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC),
                               DISPATCH_TIME_FOREVER, NSEC_PER_SEC / 10);
 }
 
 - (void)ping {
     if (_client.stopped || _closing || _awaitingPong) return;
     _awaitingPong = YES;
-    [_client deadline:5];
+    [_client deadline:10];
     nw_protocol_metadata_t metadata = nw_ws_create_metadata(nw_ws_opcode_ping);
     __weak VibeLocalSocket *weakSelf = self;
     nw_ws_metadata_set_pong_handler(metadata, _client.queue, ^(nw_error_t error) {
