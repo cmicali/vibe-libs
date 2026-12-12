@@ -1,11 +1,11 @@
 # media/Playlists
 
-CUE sheets, also embedded in FLAC, and M3U playlists, read and written as records. It depends on `audio/AudioTypes`, for the playable extensions and the CD frame rate, and on `core/Common`, for the path spelling. Nothing here logs. None of it reads an app's settings, strings, or types.
+CUE sheets, also embedded in FLAC, and M3U playlists, read and written as records. It depends on `audio/AudioTypes`, for the playable extensions and the CD frame rate, and on `core/Common`, for the path spelling and the text decoding. Nothing here logs. None of it reads an app's settings, strings, or types.
 
 | File | Owns |
 | --- | --- |
 | `VibePlaylistEntry.{h,m}` | the record: a file whole, or a CUE sheet's window of one with the sheet's names, plus the length and names the writer's `#EXTINF` line takes. A plain value, made once and never changed, so it crosses threads freely |
-| `VibePlaylistFile.{h,m}` | the M3U reader and writer, the text decoding, the entry rungs, and the extensions it expands. `VibePlaylistFile.h` states each method's contract |
+| `VibePlaylistFile.{h,m}` | the M3U reader and writer, the entry rungs, and the extensions it expands. `VibePlaylistFile.h` states each method's contract. The text decoding is `core/Common`'s `VibeTextDecoding` |
 | `VibePlaylistFile+CUE.m` | the CUE reader, and the sheet a FLAC carries |
 | `VibePlaylistFileInternal.h` | the entry rungs and the name cleanup the two files share. Nothing else imports it |
 
@@ -27,9 +27,9 @@ The playable extensions are `audio/AudioTypes`' `PlayableExtensions`. The entry 
 
 An opened playlist that lists nothing playable gives no entries. A sheet naming an image the decoders do not open (APE, WavPack) lists nothing. An M3U gives file references only, and `#EXTINF` is ignored. The exception is the cue entries the writer wrote into it (below).
 
-These files come from other people's software, so the next two traps are load-bearing.
+These files come from other people's software, so the decoding order and the next trap are load-bearing.
 
-**TRAP: BOM-less UTF-16 must be decided *before* UTF-8 is tried.** A UTF-16 sheet of ASCII names has no byte above 0x7F. It decodes as UTF-8 *successfully*, with a NUL between every character, and the playlist opens empty. The order is BOM'd UTF-16, BOM-less UTF-16 signature, UTF-8, NUL-based UTF-16 fallback, CP1252, Latin-1. Latin-1 maps every byte, so a non-empty file always decodes.
+**The text is `core/Common`'s `VibeTextFromData`.** The order is BOM'd UTF-16, BOM-less UTF-16 signature, UTF-8, NUL-based UTF-16 fallback, CP1252, Latin-1. Latin-1 maps every byte, so a non-empty file always decodes. Its trap, that BOM-less UTF-16 is decided before UTF-8, is in `core/Common/AGENTS.md`.
 
 **TRAP: a name may not reach `NSURL` carrying a NUL or an unpaired surrogate.** Both turn up in truncated and mis-encoded files. `NSURL` answers nil for such a component, and a nil candidate raises on the caller's worker. `VibeStrippedOfUnpathableCharacters` drops them while the name is still a string. A `%00` in a `file://` M3U entry is dropped before `NSURL` parses it, because `.path` decodes it to a NUL on older Foundation and keeps it literal on macOS 26.
 
