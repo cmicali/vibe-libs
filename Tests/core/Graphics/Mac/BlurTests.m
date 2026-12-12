@@ -108,8 +108,17 @@ static CGImageRef SolidImage(size_t width, size_t height, CGFloat white) CF_RETU
     return image;
 }
 
+// TRAP: only each row's pixels. A row's padding past them is never written,
+// so it differs from run to run.
 static NSData *Bytes(CGImageRef image) {
-    return CFBridgingRelease(CGDataProviderCopyData(CGImageGetDataProvider(image)));
+    NSData *all = CFBridgingRelease(CGDataProviderCopyData(CGImageGetDataProvider(image)));
+    size_t rowBytes = CGImageGetBytesPerRow(image);
+    size_t pixelBytes = CGImageGetWidth(image) * CGImageGetBitsPerPixel(image) / 8;
+    NSMutableData *pixels = [NSMutableData dataWithCapacity:pixelBytes * CGImageGetHeight(image)];
+    for (size_t y = 0; y < CGImageGetHeight(image); y += 1) {
+        [pixels appendBytes:(const uint8_t *)all.bytes + y * rowBytes length:pixelBytes];
+    }
+    return pixels;
 }
 
 static NSImage *ImageOf(CGImageRef image) {
