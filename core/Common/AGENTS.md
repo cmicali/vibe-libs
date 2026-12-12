@@ -2,7 +2,7 @@
 
 What every other piece may use, and nothing else. Every piece may import from it, so it depends on nothing. **Every file here is featureless.** If you can name the feature a file serves, it belongs in that feature's piece. Nothing here may call anything stateful: a singleton, a setting, a grant, or a panel.
 
-It holds the macros (`VibeMacros.h`), the work tally, the stall sampler, path spelling, the disk key, file emptiness and identity, the fixed-slot work lanes, a weak proxy, the display-paced update timer, the helper macros, the integer token parser, build provenance and its script, the form label's colon rule, and a thread's materialization policy (`VibeMaterializing.h`), which every reader of cloud files shares.
+It holds the macros (`VibeMacros.h`), the work tally, the stall sampler, path spelling, the disk key, file emptiness and identity, the fixed-slot work lanes, a weak proxy, the display-paced update timer, the helper macros, the integer token parser, text decoding, build provenance and its script, the form label's colon rule, and a thread's materialization policy (`VibeMaterializing.h`), which every reader of cloud files shares.
 
 ## The realtime-effects brackets
 
@@ -72,6 +72,12 @@ It holds the macros (`VibeMacros.h`), the work tally, the stall sampler, path sp
 - **`HelperMacros.h`** holds `clampRange`, `clampMin`, `run_on_main_thread`, the `VibeScheduler` block type, and, on the mac, `StateForBOOL`. `StateForBOOL` names AppKit's control states, so a file that uses it imports AppKit. There are no lowercase `min` and `max`, which would shadow `std::min` and `std::max`.
 - **`IntegerTokenRules.h`**'s `VibeParseNonnegativeInteger` reads a token of digits only. A debug seam and a debug channel share it without either importing the other.
 - **`NSString+FormLabel`**'s `vibeFormLabel` drops a trailing form colon, so one localized string serves a form row and a label that stands alone. One rule covers French's no-break space before the colon and CJK's fullwidth colon. SettingsWindow's rows and section headers use it, and so do an app's iOS screens that show the same strings. That is why it sits here and not in the macOS-only piece.
+
+## Text decoding
+
+**`VibeTextDecoding` turns a text file's bytes into a string**, for files from other people's software. `VibeUnicodeTextFromData` runs the Unicode checks: a UTF-16 BOM, a BOM-less UTF-16 signature, UTF-8, then UTF-16 when the bytes hold a NUL. `VibeSingleByteTextFromData` is the fallbacks: Windows-1252, then Latin-1. `VibeTextFromData` is both, in that order, which is how `media/Playlists` reads a sheet or a playlist. `media/Lyrics` puts a guess at an older encoding between the two halves. Latin-1 maps every byte, so a step after it would never run.
+
+**TRAP: BOM-less UTF-16 must be decided *before* UTF-8 is tried.** A UTF-16 file of ASCII has no byte above 0x7F. It decodes as UTF-8 *successfully*, with a NUL between every character, and a playlist opens empty. The code comment carries the trap too.
 
 ## The template's linker setting
 
