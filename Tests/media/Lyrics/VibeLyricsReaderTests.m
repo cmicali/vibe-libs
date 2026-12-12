@@ -41,8 +41,19 @@ static NSString *Repeated(NSString *piece, NSUInteger count) {
 }
 
 - (void)testABracketThatIsNoTimeIsNoLine {
-    VibeLyrics *lyrics = Read(@"[00:01]one\n[00:02.]dot\n[0a:03]letter\n[00:04.1234]long\n[-00:05]minus\n[00:06]two\n");
+    VibeLyrics *lyrics = Read(@"[00:01]one\n[00:02.]dot\n[0a:03]letter\n[-00:05]minus\n[00:06]two\n");
     XCTAssertEqualObjects(Texts(lyrics), (@[@"one", @"two"]));
+}
+
+- (void)testFractionDigitsPastTheThirdAreSkipped {
+    VibeLyrics *lyrics = Read(@"[00:12.3456]a\n[00:13.99999]b\n");
+    XCTAssertEqualObjects(Texts(lyrics), (@[@"a", @"b"]));
+    XCTAssertEqualObjects(Times(lyrics), (@[@12.345, @13.999]));
+}
+
+- (void)testMinutesTakeUpToNineDigits {
+    XCTAssertEqualObjects(Times(Read(@"[999999999:00]a\n")), @[@(999999999.0 * 60)]);
+    XCTAssertEqualObjects(Texts(Read(@"[1000000000:00]a\n[00:01]b\n")), @[@"b"], @"ten digits are no time");
 }
 
 - (void)testSeveralTimesOnALineMakeALineEachWithOneText {
@@ -136,6 +147,14 @@ static NSString *Repeated(NSString *piece, NSUInteger count) {
     XCTAssertTrue(NSEqualRanges([words rangeAtIndex:0], NSMakeRange(0, 4)));
 }
 
+- (void)testSeveralTimesAfterTheLastWordFoldIntoTheClosingTime {
+    VibeLyrics *lyrics = Read(@"[00:10]<00:10.00>Come <00:10.50>home<00:11.00><00:11.50> <00:12.00>\n");
+    VibeLyricsWords *words = lyrics.lines[0].words;
+    XCTAssertEqual(words.count, 2u, @"no empty word");
+    XCTAssertEqualWithAccuracy(words.closingOffset, 2, 1e-9, @"the last time closes the line");
+    XCTAssertTrue(NSEqualRanges([words rangeAtIndex:1], NSMakeRange(5, 4)));
+}
+
 - (void)testALineOfOnlyAClosingTimeIsOneWord {
     VibeLyrics *lyrics = Read(@"[00:10]Hey<00:11.00>\n");
     VibeLyricsWords *words = lyrics.lines[0].words;
@@ -163,6 +182,18 @@ static NSString *Repeated(NSString *piece, NSUInteger count) {
     XCTAssertEqualObjects(lyrics.album, @"A Record");
     XCTAssertEqual(lyrics.length, 225);
     XCTAssertEqualObjects(Texts(lyrics), @[@"a"]);
+}
+
+- (void)testASectionLabelWithAColonIsTextInAPlainFile {
+    VibeLyrics *lyrics = Read(@"[ti:Plain]\n[Verse 1: Name]\nFirst line\n[Chorus:All]\n[ThisKeyIsLong:x]\n");
+    XCTAssertEqualObjects(lyrics.title, @"Plain");
+    XCTAssertEqualObjects(Texts(lyrics), (@[@"[Verse 1: Name]", @"First line", @"[ThisKeyIsLong:x]"]),
+                          @"a key of 1 to 10 letters, digits, or # with no space is a tag");
+}
+
+- (void)testASectionLabelWithAColonIsTextInASyncedFile {
+    VibeLyrics *lyrics = Read(@"[#:a comment]\n[00:01][Verse 1: Name]\n[00:02]First line\n");
+    XCTAssertEqualObjects(Texts(lyrics), (@[@"[Verse 1: Name]", @"First line"]));
 }
 
 - (void)testAbsentTagsAreNilAndNAN {

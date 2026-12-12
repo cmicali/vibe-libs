@@ -24,13 +24,15 @@ FOUNDATION_EXPORT const NSUInteger VibeLyricsMaxWordTimes;       // every word t
 // limit, or hold no line.
 //
 // A line takes times as [mm:ss.xx], [mm:ss.xxx], [mm:ss], or [mm:ss:xx], with
-// minutes of any width. Each time before its text makes a line, and lines
-// are sorted by time, in file order for equal times. Word times are
-// <mm:ss.xx> before each word, and one after the last word is its closing
-// time. The first time written on a line anchors its word times, so each
+// minutes of up to nine digits. A fraction is read to the millisecond. Each
+// time before its text makes a line, and lines are sorted by time, in file
+// order for equal times. Word times are <mm:ss.xx> before each word. The
+// last of the times after the last word is its closing time. The first time written on a line anchors its word times, so each
 // repeat keeps their spacing. A time with no text marks a gap. [offset:] is
-// in milliseconds, and a positive one moves every line sooner. The ti, ar,
-// al, and length tags are kept. A file with no line times keeps its text
+// in milliseconds, and a positive one moves every line sooner. An ID tag is
+// [key:value] alone on a line, with a key of 1 to 10 ASCII letters, digits,
+// or #. The ti, ar, al, and length tags are kept. Any other bracketed line,
+// such as [Verse 1: Name], is text. A file with no line times keeps its text
 // lines as plain lyrics. In a synced file, a line with no time is dropped.
 + (nullable VibeLyrics *)lyricsFromData:(NSData *)data;
 

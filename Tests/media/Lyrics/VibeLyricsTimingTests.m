@@ -42,6 +42,20 @@ static VibeLyrics *Read(NSString *text) {
     XCTAssertTrue(isnan([lyrics endOfLineAtIndex:3 duration:NAN]));
 }
 
+- (void)testALineEndSkipsManyEqualStarts {
+    enum { count = 10002 };
+    static double starts[count];
+    for (NSUInteger index = 0; index < count; index++) {
+        starts[index] = index == 0 ? 1 : index == count - 1 ? 9 : 5;
+    }
+    XCTAssertEqual(VibeLyricsLineEnd(starts, count, 0, 0), 5);
+    XCTAssertEqual(VibeLyricsLineEnd(starts, count, 1, 0), 9);
+    XCTAssertEqual(VibeLyricsLineEnd(starts, count, 5000, 0), 9);
+    XCTAssertEqual(VibeLyricsLineEnd(starts, count, count - 2, 0), 9);
+    XCTAssertTrue(isnan(VibeLyricsLineEnd(starts, count, count - 1, 0)));
+    XCTAssertEqual(VibeLyricsLineEnd(starts, count, count - 1, 20), 20);
+}
+
 - (void)testTheRulesOverNoLines {
     XCTAssertEqual(VibeLyricsLineIndexAtTime(NULL, 0, 1), NSNotFound);
 }

@@ -34,10 +34,19 @@ static inline NSUInteger VibeLyricsLineIndexAtTime(const double *_Nullable start
 // own, a timed blank line's included. With no later start, the duration when
 // it is above 0 and after the line's start, else NAN.
 static inline double VibeLyricsLineEnd(const double *starts, NSUInteger count, NSUInteger index, double duration) {
-    for (NSUInteger next = index + 1; next < count; next++) {
-        if (starts[next] > starts[index]) {
-            return starts[next];
+    // The first start above this one, by binary search, since thousands of
+    // lines may share one time.
+    NSUInteger low = index + 1, high = count;
+    while (low < high) {
+        NSUInteger middle = low + (high - low) / 2;
+        if (starts[middle] > starts[index]) {
+            high = middle;
+        } else {
+            low = middle + 1;
         }
+    }
+    if (low < count) {
+        return starts[low];
     }
     return duration > 0 && duration > starts[index] ? duration : NAN;
 }

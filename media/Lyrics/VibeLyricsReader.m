@@ -34,6 +34,10 @@ static BOOL IsDigit(unichar c) {
     return c >= '0' && c <= '9';
 }
 
+static BOOL IsTagKeyCharacter(unichar c) {
+    return IsDigit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '#';
+}
+
 // One to maxDigits digits at *pos.
 static BOOL ReadNumber(const unichar *c, NSUInteger *pos, NSUInteger end, NSUInteger maxDigits,
                        int64_t *value, NSUInteger *digits) {
@@ -52,8 +56,8 @@ static BOOL ReadNumber(const unichar *c, NSUInteger *pos, NSUInteger end, NSUInt
     return YES;
 }
 
-// mm:ss, mm:ss.f, or mm:ss:f at *pos, where f is one to three digits of a
-// second. *pos moves past it.
+// mm:ss, mm:ss.f, or mm:ss:f at *pos, where mm is up to nine digits and f
+// is a fraction of a second, read to the millisecond. *pos moves past it.
 static BOOL ReadTime(const unichar *c, NSUInteger *pos, NSUInteger end, int64_t *milliseconds) {
     NSUInteger p = *pos, digits = 0;
     int64_t minutes = 0, seconds = 0, fraction = 0;
@@ -69,6 +73,10 @@ static BOOL ReadTime(const unichar *c, NSUInteger *pos, NSUInteger end, int64_t 
         ReadNumber(c, &p, end, 3, &fraction, &digits);
         for (; digits < 3; digits++) {
             fraction *= 10;
+        }
+        // Digits past the third are below a millisecond.
+        while (p < end && IsDigit(c[p])) {
+            p++;
         }
     }
     *pos = p;
@@ -190,12 +198,14 @@ static int CompareOccurrences(const void *a, const void *b) {
         NSUInteger timeCount = lineTimes.length / sizeof(int64_t);
 
         if (timeCount == 0) {
+            // An ID tag's key is 1 to 10 ASCII letters, digits, or #. So a
+            // plain line such as [Verse 1: Name] stays text.
             NSUInteger colon = start + 1;
-            while (colon < end && c[colon] != ':' && c[colon] != '[' && c[colon] != ']') {
+            while (colon < end && colon <= start + 10 && IsTagKeyCharacter(c[colon])) {
                 colon++;
             }
-            BOOL isTag = end - start >= 3 && c[start] == '[' && c[end - 1] == ']' && colon < end - 1
-                && c[colon] == ':' && colon > start + 1 && !IsDigit(c[start + 1]);
+            BOOL isTag = end - start >= 3 && c[start] == '[' && c[end - 1] == ']' && colon > start + 1
+                && colon < end - 1 && c[colon] == ':';
             if (!isTag) {
                 NSRange range = NSMakeRange(start, end - start);
                 [plainRanges appendBytes:&range length:sizeof range];
@@ -265,10 +275,13 @@ static int CompareOccurrences(const void *a, const void *b) {
         if (written > 0 && trailing > leading) {
             const LyricsWordTime *w = wordTimes.bytes;
             NSUInteger count = written;
-            // A time with only space after it closes the last word.
+            // Times with only space after them close the last word. The last
+            // of them is the closing time.
             NSTimeInterval closing = NAN;
             if (w[count - 1].at >= trailing) {
                 closing = (w[count - 1].milliseconds - anchor) / 1000.0;
+            }
+            while (count > 0 && w[count - 1].at >= trailing) {
                 count--;
             }
             // Text before the first word time starts with the line.

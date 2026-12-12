@@ -77,7 +77,7 @@ NSString *VibeUnicodeTextFromData(NSData *data) {
         text = [[NSString alloc] initWithData:data
                                      encoding:LikelyUTF16Encoding(bytes, data.length)];
     }
-    if ([text hasPrefix:@"﻿"]) {
+    if ([text hasPrefix:@"\uFEFF"]) {
         text = [text substringFromIndex:1];
     }
     return text;
