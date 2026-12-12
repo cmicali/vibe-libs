@@ -369,6 +369,7 @@
         self->_player.declick = NO;
         [self play:first paused:NO position:0];
     }];
+    _blockSize = 4096; // half a minute of audio inside the hang guard
     [self settleUntil:^BOOL { return [self currentVoiceSnapshot].written >= 16384; }];
     XCTAssertTrue(((AudioFileHandle *)[_player valueForKey:@"file"]).lengthIsEstimated, @"started before the rest is here");
     XCTAssertEqual([self count:@"settled"], 0u);
