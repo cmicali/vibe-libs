@@ -2,10 +2,11 @@
 //  PlatformImage.h
 //  vibe-libs
 //
-//  The bounded image decode and pixel sampling. Free functions because the
-//  image class differs per platform.
+//  The bounded image decode, pixel sampling, and the backdrop blur. Free
+//  functions because the image class differs per platform.
 //
 
+#import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import "PlatformTypes.h"
 
@@ -52,5 +53,11 @@ FOUNDATION_EXPORT VibeColor *_Nullable VibeDominantColorOfImage(VibeImage *_Null
 // opaque pixels, or the image cannot be rasterized: what shows there is
 // whatever is behind the image.
 FOUNDATION_EXPORT BOOL VibeImageLowerBandIsDark(VibeImage *_Nullable image, CGFloat fraction, BOOL backdropIsDark);
+
+// A blurred, darkened copy for a static backdrop: downsampled to a 64 px long
+// side, three box passes, then black at 0.45 alpha. NULL for NULL or empty
+// input. Opaque, in device RGB. The first draw can decode the source, so call
+// it off main.
+FOUNDATION_EXPORT CGImageRef _Nullable VibeCreateBlurredBackdrop(CGImageRef _Nullable source) CF_RETURNS_RETAINED;
 
 NS_ASSUME_NONNULL_END

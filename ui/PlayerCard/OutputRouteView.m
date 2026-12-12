@@ -119,8 +119,15 @@ static const CGFloat kRoutePressedAlpha = 0.35;
 }
 
 - (void)setRouteKind:(VibeOutputRouteKind)kind deviceName:(NSString *)name {
-    _symbolName = [VibeOutputRouteSymbolName(kind, name) copy];
-    _showsDeviceName = VibeOutputRouteShowsDeviceName(kind, name);
+    _routePicker.accessibilityLabel = VibePlayerCardLabelText(VibePlayerCardLabelOutputRoute);
+    NSString *symbol = VibeOutputRouteSymbolName(kind, name);
+    BOOL showsName = VibeOutputRouteShowsDeviceName(kind, name);
+    if ([_symbolName isEqualToString:symbol] && _showsDeviceName == showsName
+            && (!showsName || [_nameLabel.text isEqualToString:name])) {
+        return;
+    }
+    _symbolName = [symbol copy];
+    _showsDeviceName = showsName;
 
     UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration
             configurationWithPointSize:kRouteGlyphPointSize
@@ -130,8 +137,6 @@ static const CGFloat kRoutePressedAlpha = 0.35;
     _nameLabel.hidden = !_showsDeviceName;
     _content.alpha = _showsDeviceName ? kRouteActiveAlpha : kRouteRestingAlpha;
 
-    // Ours, not AVKit's: one wording across every route.
-    _routePicker.accessibilityLabel = VibePlayerCardLabelText(VibePlayerCardLabelOutputRoute);
     _routePicker.accessibilityValue = _showsDeviceName ? name : nil;
 }
 

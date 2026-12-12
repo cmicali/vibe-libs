@@ -2,7 +2,7 @@
 
 Coverage-guided fuzz targets for the code that reads a user's files. A crash here is a file that would crash an app's scan, its play, or its first look at a playlist. Each target calls the entry point an app calls, on a file of its own, so the read takes a local file's path. It is not a piece: it has no template and no test bundle.
 
-The pieces' XCTest fuzz suites (`AudioTrackMetadataFuzzTests`, `VibePlaylistFileFuzzTests`, and `AudioFileHandleFuzzTests`) are different. They run seeded mutations aimed at known traps, check what comes back, and run in `make test`. These targets search by coverage under sanitizers, for as long as they are given.
+The pieces' XCTest fuzz suites (`AudioTrackMetadataFuzzTests`, `VibePlaylistFileFuzzTests`, `VibeLyricsFuzzTests`, and `AudioFileHandleFuzzTests`) are different. They run seeded mutations aimed at known traps, check what comes back, and run in `make test`. These targets search by coverage under sanitizers, for as long as they are given.
 
 ## The targets
 
@@ -13,6 +13,7 @@ The pieces' XCTest fuzz suites (`AudioTrackMetadataFuzzTests`, `VibePlaylistFile
 | `cue` | `Targets/FuzzCue.m` | a sheet beside its audio, `cueEntriesForSheetAtURL:knownFiles:`, with each FILE resolved through the rungs. An input whose last byte is odd resolves against a walk's listing. |
 | `m3u` | `Targets/FuzzM3U.m` | an M3U as an app imports it (`m3uItemsInData:relativeToDirectory:`), and as the walk reads it (`entriesForPlaylistAtURL:`). |
 | `flac-cue` | `Targets/FuzzFLACCue.m` | a FLAC's own sheet, `cueEntriesEmbeddedInFLACAtURL:`. |
+| `lrc` | `Targets/FuzzLRC.m` | a song's lyrics, `+[VibeLyricsReader lyricsFromData:]`, then each line's and word's times. An input of odd length passes a duration. |
 | `art` | `Targets/FuzzArt.m` | `core/Graphics`' bounded decode at the thumbnail, display, and archived sizes, which embedded art and covers beside the files share, then the encode, the pixel size, and the dominant color. ImageIO is not instrumented, so only this repo's code guides the search. |
 
 The extension in each name picks the parser, as a file's does. A decode target takes its tag target's seeds. `Targets/FuzzInput.h` writes each input to a file in a folder of the process's own, which goes at exit.

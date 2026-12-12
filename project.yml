@@ -739,6 +739,30 @@ targets:
     templateAttributes:
       excludedPlatform: Mac
 
+  # media/Lyrics, tested on macOS. The fuzz tests take their generator from
+  # Tests/Support.
+  LyricsTests:
+    type: bundle.unit-test
+    platform: macOS
+    templates: [VibeLibsLyrics]
+    templateAttributes:
+      excludedPlatform: iOS
+    sources:
+      - path: Tests/media/Lyrics
+        excludes: ["**/*.md"]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        HEADER_SEARCH_PATHS: ["$(inherited)", "$(SRCROOT)/Tests/Support"]
+
+  # media/Lyrics built for iOS.
+  Lyrics-iOS:
+    type: library.static
+    platform: iOS
+    templates: [VibeLibsLyrics]
+    templateAttributes:
+      excludedPlatform: Mac
+
   # media/FolderScan, tested on macOS, over temporary folders. The
   # embedded-sheet tests take their FLAC writers from Tests/Support. DEBUG is
   # on in every configuration, so the dataless test can set FileLoading's
@@ -1406,6 +1430,8 @@ schemes:
         PlayQueue-iOS: all
         PlaylistsTests: [test]
         Playlists-iOS: all
+        LyricsTests: [test]
+        Lyrics-iOS: all
         FolderScanTests: [test]
         FolderScan-iOS: all
         WaveformTests: [test]
@@ -1464,7 +1490,7 @@ schemes:
                 FXTests, MeterTests, LoudnessEqualizerTests, ListeningTests, LoudnessCompensationTests, DitherTests,
                 EQPresetsTests, FileLoadingTests, DiskCacheTests,
                 HTTPTests, RemoteFilesTests, DropboxTests, ShareLinksTests, DecodeTests, PlayerTests, TagsTests,
-                MetadataTests, PlayQueueTests, PlaylistsTests, FolderScanTests, WaveformTests, WaveformLoadingTests,
+                MetadataTests, PlayQueueTests, PlaylistsTests, LyricsTests, FolderScanTests, WaveformTests, WaveformLoadingTests,
                 WaveformStylesTests, WaveformViewTests, ControlsTests, SettingsWindowTests, ShortcutsTests, DropWellsTests,
                 EQEditorTests, SandboxAccessTests, NowPlayingTests, WidgetStateTests, WidgetTests, AppOpeningTests, UpdatesTests,
                 DebugChannelTests, DebugVerbsTests,

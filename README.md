@@ -6,7 +6,7 @@ The first pieces come from [Vibe](https://github.com/cmicali/vibe). Anything in 
 
 ## The pieces
 
-**The first fifty-nine pieces are here.** Each came from Vibe, but for libwavpack, the Monkey's Audio SDK, `audio/LoudnessEqualizer`, `audio/Listening`, `audio/LoudnessCompensation`, `audio/Dither`, `audio/EQPresets`, and `ui/EQEditor`. The ten under `third_party/` are vendored libraries. The plan for the rest is [docs/plan.md](docs/plan.md).
+**The first sixty pieces are here.** Each came from Vibe, but for libwavpack, the Monkey's Audio SDK, `audio/LoudnessEqualizer`, `audio/Listening`, `audio/LoudnessCompensation`, `audio/Dither`, `audio/EQPresets`, `ui/EQEditor`, and `media/Lyrics`. The ten under `third_party/` are vendored libraries. The plan for the rest is [docs/plan.md](docs/plan.md).
 
 | Piece | What it holds |
 | --- | --- |
@@ -36,6 +36,7 @@ The first pieces come from [Vibe](https://github.com/cmicali/vibe). Anything in 
 | `media/Metadata` | The tag record, its cache and scan, embedded art and thumbnails, and folder art. |
 | `media/PlayQueue` | Play order, shuffle, and repeat. |
 | `media/Playlists` | CUE and M3U readers, and an M3U writer. |
+| `media/Lyrics` | An LRC reader: lines, word times, and tags, with the timing a lyrics view needs. |
 | `media/FolderScan` | The folder walk. |
 | `waveform/Waveform` | The waveform summary, its reads, raster, and archive. |
 | `waveform/WaveformLoading` | The waveform loader, its cache, and the observers on its pass. |

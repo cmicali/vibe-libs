@@ -39,9 +39,9 @@ NS_ASSUME_NONNULL_BEGIN
 // YES for a (lowercased) M3U playlist's extension: m3u, m3u8.
 + (BOOL)isM3UExtension:(NSString *)extension;
 
-// Decodes playlist bytes to text: a UTF-16 BOM, then a BOM-less UTF-16
-// signature, UTF-8, a NUL-based UTF-16 fallback, then Windows-1252 and Latin-1.
-// Latin-1 ensures non-empty input decodes.
+// Decodes playlist bytes to text with core/Common's VibeTextFromData: a UTF-16
+// BOM, then a BOM-less UTF-16 signature, UTF-8, a NUL-based UTF-16 fallback,
+// then Windows-1252 and Latin-1. Latin-1 ensures non-empty input decodes.
 + (nullable NSString *)textFromData:(NSData *)data;
 
 // A lookup bucket folded for case and Unicode normalization, never a file's

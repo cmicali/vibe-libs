@@ -4,9 +4,11 @@
 //
 
 #import "PlatformImage.h"
+#import "PlatformImagePrivate.h"
 #import <Accelerate/Accelerate.h>
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <objc/runtime.h>
 
 #if TARGET_OS_OSX
 #import <AppKit/AppKit.h>
@@ -344,4 +346,145 @@ VibeColor *VibeDominantColorOfImage(VibeImage *image) {
     // UIColor's component initializer is already sRGB.
     return [UIColor colorWithRed:red green:green blue:blue alpha:1];
 #endif
+}
+
+// The long side, in pixels, the source is downsampled to before blurring.
+// The blur's cost scales with it, and the full-size source is never blurred.
+static const CGFloat kBackdropExtent = 64;
+
+// A fraction of the box, so the softness is scale-free.
+static const CGFloat kBackdropBlurFraction = 0.14;
+
+// Black over the blur, so light text reads over any artwork.
+static const CGFloat kBackdropDarkening = 0.45;
+
+// Three box passes approximate a gaussian. vImage cannot convolve in place,
+// so the passes ping-pong through a scratch buffer.
+static void VibeBoxBlurContext(CGContextRef ctx, size_t width, size_t height) {
+    CGFloat radius = kBackdropExtent * kBackdropBlurFraction;
+    uint32_t kernel = (uint32_t)floor(radius * 3 * sqrt(2 * M_PI) / 4 + 0.5);
+    kernel |= 1;  // vImage requires an odd kernel
+    if (kernel < 3) {
+        return;
+    }
+    size_t bytesPerRow = CGBitmapContextGetBytesPerRow(ctx);
+    void *scratchBytes = malloc(bytesPerRow * height);
+    if (!scratchBytes) {
+        return;
+    }
+    vImage_Buffer inBuffer = {
+        .data = CGBitmapContextGetData(ctx), .width = width, .height = height,
+        .rowBytes = bytesPerRow
+    };
+    vImage_Buffer scratch = {
+        .data = scratchBytes, .width = width, .height = height, .rowBytes = bytesPerRow
+    };
+    vImage_Flags flags = kvImageEdgeExtend;
+    vImageBoxConvolve_ARGB8888(&inBuffer, &scratch, NULL, 0, 0, kernel, kernel, NULL, flags);
+    vImageBoxConvolve_ARGB8888(&scratch, &inBuffer, NULL, 0, 0, kernel, kernel, NULL, flags);
+    vImageBoxConvolve_ARGB8888(&inBuffer, &scratch, NULL, 0, 0, kernel, kernel, NULL, flags);
+    memcpy(inBuffer.data, scratchBytes, bytesPerRow * height);
+    free(scratchBytes);
+}
+
+CGImageRef VibeCreateBlurredBackdrop(CGImageRef source) {
+    if (!source) {
+        return NULL;
+    }
+    size_t sourceWidth = CGImageGetWidth(source);
+    size_t sourceHeight = CGImageGetHeight(source);
+    if (sourceWidth == 0 || sourceHeight == 0) {
+        return NULL;
+    }
+    CGFloat scale = kBackdropExtent / (CGFloat)MAX(sourceWidth, sourceHeight);
+    size_t width = MAX((size_t)lround((CGFloat)sourceWidth * scale), (size_t)1);
+    size_t height = MAX((size_t)lround((CGFloat)sourceHeight * scale), (size_t)1);
+
+    // Opaque: no premultiplication for the box passes to handle.
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGBitmapInfo bitmapInfo = (CGBitmapInfo)kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little;
+    CGContextRef ctx = CGBitmapContextCreate(NULL, width, height, 8, 0, space, bitmapInfo);
+    CGColorSpaceRelease(space);
+    if (!ctx) {
+        return NULL;
+    }
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, width, height), source);
+
+    VibeBoxBlurContext(ctx, width, height);
+
+    CGContextSetRGBFillColor(ctx, 0, 0, 0, kBackdropDarkening);
+    CGContextFillRect(ctx, CGRectMake(0, 0, width, height));
+
+    CGImageRef blurred = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    return blurred;
+}
+
+CGImageRef VibeCreateBlurredBackdropOfImage(VibeImage *image) {
+    return VibeCreateBlurredBackdrop(image ? VibeCGImageOfImage(image) : NULL);
+}
+
+typedef void (^VibeImageResultDelivery)(id);
+
+@interface VibeImagePreparation : NSObject
+@property (nonatomic) NSMutableArray<VibeImageResultDelivery> *waiting;
+@property (nonatomic, weak) NSBlockOperation *operation;
+@property (nonatomic) id result;
+@end
+@implementation VibeImagePreparation
+@end
+
+BOOL VibeImageResultPrepared(VibeImage *image, SEL key) {
+    VibeImagePreparation *work = objc_getAssociatedObject(image, key);
+    return work && !work.waiting;
+}
+
+void VibePrepareImageResult(VibeImage *image, SEL key, NSOperationQueuePriority priority,
+                            id (^produce)(VibeImage *), void (^completion)(id)) {
+    NSCAssert(NSThread.isMainThread, @"Artwork is requested on main");
+    VibeImagePreparation *work = objc_getAssociatedObject(image, key);
+    if (work) {
+        if (work.operation && priority > work.operation.queuePriority) {
+            work.operation.queuePriority = priority;
+            if (priority >= NSOperationQueuePriorityHigh) work.operation.qualityOfService = NSQualityOfServiceUserInitiated;
+        }
+        if (completion) {
+            if (work.waiting) {
+                [work.waiting addObject:[completion copy]];
+            } else {
+                completion(work.result);
+            }
+        }
+        return;
+    }
+    work = [VibeImagePreparation new];
+    work.waiting = [NSMutableArray array];
+    if (completion) {
+        [work.waiting addObject:[completion copy]];
+    }
+    objc_setAssociatedObject(image, key, work, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    static NSOperationQueue *queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = [NSOperationQueue new];
+        queue.name = @"vibe.artwork.preparation";
+        queue.maxConcurrentOperationCount = 2;
+    });
+    __weak VibeImage *weakImage = image;
+    NSBlockOperation *operation = [NSBlockOperation blockOperationWithBlock:^{
+        id result = produce(weakImage);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            work.result = result;
+            work.operation = nil;
+            NSArray<VibeImageResultDelivery> *waiting = work.waiting;
+            work.waiting = nil;
+            for (VibeImageResultDelivery deliver in waiting) deliver(result);
+        });
+    }];
+    operation.queuePriority = priority;
+    operation.qualityOfService = priority >= NSOperationQueuePriorityHigh
+            ? NSQualityOfServiceUserInitiated : NSQualityOfServiceUtility;
+    work.operation = operation;
+    [queue addOperation:operation];
 }
