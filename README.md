@@ -6,7 +6,7 @@ The first pieces come from [Vibe](https://github.com/cmicali/vibe). Anything in 
 
 ## The pieces
 
-**The first fifty-nine pieces are here.** Each came from Vibe, but for libwavpack, the Monkey's Audio SDK, `audio/LoudnessEqualizer`, `audio/Listening`, `audio/LoudnessCompensation`, `audio/Dither`, `audio/EQPresets`, and `ui/EQEditor`. The ten under `third_party/` are vendored libraries. The plan for the rest is [docs/plan.md](docs/plan.md).
+**The first sixty-two pieces are here.** Each came from Vibe, but for `net/Pairing`, `net/LocalServer`, `net/LocalClient`, libwavpack, the Monkey's Audio SDK, `audio/LoudnessEqualizer`, `audio/Listening`, `audio/LoudnessCompensation`, `audio/Dither`, `audio/EQPresets`, and `ui/EQEditor`. The ten under `third_party/` are vendored libraries. The plan for the rest is [docs/plan.md](docs/plan.md).
 
 | Piece | What it holds |
 | --- | --- |
@@ -15,6 +15,9 @@ The first pieces come from [Vibe](https://github.com/cmicali/vibe). Anything in 
 | `files/FileLoading` | Local, iCloud, and network-share files, read even while they download, and a fake cloud for tests. |
 | `files/DiskCache` | A bounded disk cache over SQLite, and the removal of the stores the releases before it left. |
 | `files/HTTP` | Ranged HTTP transfers. |
+| `net/Pairing` | Pair two devices with matching digits or a shared account key. |
+| `net/LocalServer` | Serve HTTPS ranges and WebSocket messages on a local network. |
+| `net/LocalClient` | Browse nearby services and make key-pinned requests, downloads, and WebSocket connections. |
 | `files/RemoteFiles` | A local placeholder for a file on a server, fetched by range. |
 | `files/ShareLinks` | The rules for opening a web link, share-link rewrites, iCloud Drive's lookup, and a fake web server. |
 | `files/SandboxAccess` | A sandboxed mac app's folder grants, kept as security-scoped bookmarks, with the panel that asks for one. macOS only. |

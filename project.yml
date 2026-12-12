@@ -416,6 +416,64 @@ targets:
     templateAttributes:
       excludedPlatform: Mac
 
+  LocalClientTests:
+    type: bundle.unit-test
+    platform: macOS
+    templates: [VibeLibsLocalClient]
+    templateAttributes:
+      excludedPlatform: iOS
+    sources:
+      - path: Tests/net/LocalClient
+        excludes: ["**/*.md"]
+    dependencies:
+      - sdk: Network.framework
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+
+  LocalClient-iOS:
+    type: library.static
+    platform: iOS
+    templates: [VibeLibsLocalClient]
+    templateAttributes:
+      excludedPlatform: Mac
+
+  LocalServerTests:
+    type: bundle.unit-test
+    platform: macOS
+    templates: [VibeLibsLocalServer]
+    templateAttributes:
+      excludedPlatform: iOS
+    sources:
+      - path: Tests/net/LocalServer
+        excludes: ["**/*.md"]
+    dependencies:
+      - sdk: Network.framework
+      - sdk: Security.framework
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+
+  PairingTests:
+    type: bundle.unit-test
+    platform: macOS
+    templates: [VibeLibsPairing]
+    templateAttributes:
+      excludedPlatform: iOS
+    sources:
+      - path: Tests/net/Pairing
+        excludes: ["**/*.md"]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+
+  Pairing-iOS:
+    type: library.static
+    platform: iOS
+    templates: [VibeLibsPairing]
+    templateAttributes:
+      excludedPlatform: Mac
+
   # files/HTTP, tested on macOS, over HTTPStub, which sits beside the tests.
   # HTTPStub scripts the answers of this piece's fake, which compiles only
   # under DEBUG. So the bundle defines it in every configuration. The hang and gate bounds match Vibe's.
@@ -1386,7 +1444,12 @@ schemes:
         FileLoading-iOS: all
         DiskCacheTests: [test]
         DiskCache-iOS: all
+        LocalClientTests: [test]
+        LocalClient-iOS: all
+        LocalServerTests: [test]
+        PairingTests: [test]
         HTTPTests: [test]
+        Pairing-iOS: all
         HTTP-iOS: all
         RemoteFilesTests: [test]
         RemoteFiles-iOS: all
@@ -1463,7 +1526,7 @@ schemes:
       targets: [CommonTests, GraphicsTests, AudioTypesTests, DSPTests, AnalysisTests, OutputDevicesTests,
                 FXTests, MeterTests, LoudnessEqualizerTests, ListeningTests, LoudnessCompensationTests, DitherTests,
                 EQPresetsTests, FileLoadingTests, DiskCacheTests,
-                HTTPTests, RemoteFilesTests, DropboxTests, ShareLinksTests, DecodeTests, PlayerTests, TagsTests,
+                LocalClientTests, LocalServerTests, PairingTests, HTTPTests, RemoteFilesTests, DropboxTests, ShareLinksTests, DecodeTests, PlayerTests, TagsTests,
                 MetadataTests, PlayQueueTests, PlaylistsTests, FolderScanTests, WaveformTests, WaveformLoadingTests,
                 WaveformStylesTests, WaveformViewTests, ControlsTests, SettingsWindowTests, ShortcutsTests, DropWellsTests,
                 EQEditorTests, SandboxAccessTests, NowPlayingTests, WidgetStateTests, WidgetTests, AppOpeningTests, UpdatesTests,

@@ -747,6 +747,16 @@ static NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
 
 #pragma mark - Session delegate
 
+- (void)URLSession:(NSURLSession *)session didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
+ completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))completion {
+    [self answerChallenge:challenge completion:completion];
+}
+
+- (void)answerChallenge:(NSURLAuthenticationChallenge *)challenge
+             completion:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))completion {
+    completion(NSURLSessionAuthChallengePerformDefaultHandling, nil);
+}
+
 // A refused redirect completes its task with the 3xx itself, so the step
 // that sees that answer fails the transfer with this failure instead.
 - (void)URLSession:(NSURLSession *)session
