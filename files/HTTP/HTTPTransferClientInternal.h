@@ -11,6 +11,9 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+// The version a download would use to resume this file.
+FOUNDATION_EXPORT NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url);
+
 @interface HTTPTransferClient ()
 
 // TRAP: a subclass's internal header imports this one and never redeclares
@@ -34,6 +37,11 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic) double retryDelayScale;
 
 #pragma mark Hooks
+
+// Both sessions use the same delegate. A subclass may pin a server for
+// this client alone. The default leaves authentication to the system.
+- (void)answerChallenge:(NSURLAuthenticationChallenge *)challenge
+             completion:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *_Nullable))completion;
 
 // The request for one attempt, any thread, exactly one of request and error.
 // The base adds the Range header. The default is a GET of the target, an

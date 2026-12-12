@@ -218,6 +218,35 @@ targetTemplates:
   # and VibeLibsDiskCache holds what replaced it (files/DiskCache/AGENTS.md).
   VibeLibsPINCache: {}
 
+  VibeLibsLocalClient:
+    templates: [VibeLibsCommon, VibeLibsHTTP, VibeLibsPairing]
+    sources:
+      - path: net/LocalClient
+        excludes: ["**/*.md", "${excludedPlatform}/**"]
+    settings:
+      base:
+        HEADER_SEARCH_PATHS: ["$(inherited)", "$(VIBE_LIBS_ROOT)/net/LocalClient"]
+
+  VibeLibsLocalServer:
+    sources:
+      - path: net/LocalServer
+        excludes: ["**/*.md", "${excludedPlatform}/**"]
+    settings:
+      base:
+        HEADER_SEARCH_PATHS: ["$(inherited)", "$(VIBE_LIBS_ROOT)/net/LocalServer"]
+    dependencies:
+      - sdk: CFNetwork.framework
+
+  VibeLibsPairing:
+    sources:
+      - path: net/Pairing
+        excludes: ["**/*.md", "${excludedPlatform}/**"]
+    settings:
+      base:
+        HEADER_SEARCH_PATHS: ["$(inherited)", "$(VIBE_LIBS_ROOT)/net/Pairing"]
+    dependencies:
+      - sdk: Security.framework
+
   # Ranged HTTP transfers: a download streamed into a file, a ranged read,
   # and a probe of the first bytes. Foundation only. The fake of ranged
   # serving compiles in every configuration. It wraps its body in #if DEBUG,

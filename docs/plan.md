@@ -209,6 +209,9 @@ The table is the map after the planned cuts. **The template for a piece is writt
 | files/FileLoading | audio/AudioTypes |
 | files/DiskCache | nothing but the system's SQLite |
 | files/HTTP | nothing |
+| net/Pairing | nothing |
+| net/LocalServer | nothing, macOS only |
+| net/LocalClient | files/HTTP, net/Pairing |
 | files/RemoteFiles | files/FileLoading, files/HTTP, audio/Decode |
 | files/ShareLinks | files/HTTP |
 | files/SandboxAccess | nothing, macOS only |

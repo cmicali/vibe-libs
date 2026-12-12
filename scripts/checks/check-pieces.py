@@ -68,7 +68,7 @@ import re
 import subprocess
 import sys
 
-GROUPS = ["core", "files", "audio", "media", "waveform", "ui", "system", "dev", "tools", "third_party"]
+GROUPS = ["core", "files", "net", "audio", "media", "waveform", "ui", "system", "dev", "tools", "third_party"]
 SOURCE = (".m", ".mm", ".c", ".cc", ".cpp")
 HEADER = (".h", ".hpp")
 CODE = SOURCE + HEADER
