@@ -969,12 +969,36 @@ static void ReferenceBS2B(double cutHz, double feedDB, double rate, float *left,
     }
 }
 
+- (void)testMeterBatchesMatchOneFrameAtATime {
+    NSArray *planes = Planes(2, 4831);
+    FillNoise(planes, 71, 1.2f);
+    VibeListeningStage *single = [self stageWithChannels:2 rate:96000 settings:EQ(@[])];
+    VibeListeningStage *batched = [self stageWithChannels:2 rate:96000 settings:EQ(@[])];
+    RenderPlanes(single, planes, 1);
+    RenderPlanes(batched, planes, 1025);
+    VibeOutputLevels expected = VibeListeningStageLevels(single);
+    VibeOutputLevels actual = VibeListeningStageLevels(batched);
+    for (int c = 0; c < 2; c++) {
+        XCTAssertEqual(actual.sample[c], expected.sample[c]);
+        XCTAssertEqual(actual.rms[c], expected.rms[c]);
+        XCTAssertEqual(actual.truePeak[c], expected.truePeak[c]);
+    }
+    XCTAssertEqual(VibeListeningStageClips(batched), VibeListeningStageClips(single));
+}
+
 - (void)testMeterSkipsHiddenAudioAndStartsWithAnEmptyHistory {
     VibeListeningStage *stage = [self stageWithChannels:2 rate:48000 settings:EQ(@[])];
     NSArray *planes = Planes(2, 4800);
     Plane(planes, 0)[100] = 0.75f;
     RenderPlanes(stage, planes, 256);
     XCTAssertEqual(VibeListeningStageLevels(stage).truePeak[0], 0.75f);
+    // A paused device sends no render callbacks between closing and reopening.
+    VibeListeningStageSetMeterEnabled(stage, NO);
+    VibeListeningStageSetMeterEnabled(stage, YES);
+    XCTAssertEqual(VibeListeningStageLevels(stage).truePeak[0], 0);
+    RenderPlanes(stage, Planes(2, 480), 256);
+    XCTAssertEqual(VibeListeningStageLevels(stage).truePeak[0], 0);
+    RenderPlanes(stage, planes, 256);
     VibeListeningStageSetMeterEnabled(stage, NO);
     RenderPlanes(stage, planes, 256);
     VibeListeningStageSetMeterEnabled(stage, YES);

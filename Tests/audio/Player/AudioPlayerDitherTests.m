@@ -10,6 +10,7 @@
 #import "AudioPlayer+Diagnostics.h"
 #import "CoreAudioUtil.h"
 #import "VibeLoudnessCompensation.h"
+#import "VibeListeningBiquad.h"
 #import <objc/runtime.h>
 #import <stdatomic.h>
 
@@ -551,7 +552,8 @@
     [self makePlayerWithBitPerfect:NO];
     VibeMutableListeningSettings *settings = [VibeListeningSettings.neutralSettings mutableCopy];
     settings.eqEnabled = YES;
-    settings.bands = [VibeListeningSettings graphicBandsWithGains:@[@(-6), @0, @0, @0, @0, @0, @0, @0, @0, @3]];
+    settings.eqOptions = VibeEQAdaptiveQ | VibeEQNaturalTreble;
+    settings.bands = @[[VibeEQBand bandWithType:VibeEQBandTypePeak frequency:12000 gainDB:6 q:1]];
     _player.listening = settings;
     _player.dither = YES;
     _player.loudnessCompensation = YES;
@@ -570,7 +572,8 @@
             double rate = [stage[@"sampleRate"] doubleValue];
             for (NSUInteger i = 0; i < curve.count; i += 8) {
                 double hz = 20 * pow(fmin(20000, rate / 2) / 20, i / 64.0);
-                double expected = isEQ ? VibeListeningResponseDB(settings.bands, hz, rate)
+                VibeListeningBiquad filter = VibeEQFilter(VibeEQBandTypePeak, 12000, 6, 1, rate, settings.eqOptions);
+                double expected = isEQ ? VibeListeningBiquadResponseDB(filter, hz, rate)
                     : VibeLoudnessCompensationResponseDB(hz, [stage[@"attenuationDB"] doubleValue], rate);
                 XCTAssertEqualWithAccuracy(curve[i].doubleValue, expected, 0.0001, @"%@ at %.0f Hz", stage[@"stage"], hz);
             }

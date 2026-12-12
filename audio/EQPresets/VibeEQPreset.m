@@ -44,7 +44,7 @@ static const VibeEQOptions kShapeMask = VibeEQAdaptiveQ | VibeEQNaturalTreble;
 static const double kVibeEQPresetSavedRate = kVibeListeningPreviewRate;
 
 + (instancetype)presetWithName:(NSString *)name settings:(VibeListeningSettings *)settings {
-    double preamp = settings.preampAutomatic ? VibeListeningAutomaticPreampDBAtRate(settings.bands, kVibeEQPresetSavedRate)
+    double preamp = settings.preampAutomatic ? [settings automaticPreampDBAtRate:kVibeEQPresetSavedRate]
                                              : settings.preampDB;
     VibeEQPreset *preset = [[self alloc] initWithIdentifier:[@"user." stringByAppendingString:NSUUID.UUID.UUIDString]
                                        name:name
@@ -60,15 +60,15 @@ static const double kVibeEQPresetSavedRate = kVibeListeningPreviewRate;
 // rate a preset is saved at and at this one. So a preset saved with the
 // automatic preamp stays automatic at every rate. The margin covers a value an
 // earlier search saved.
-- (BOOL)appliesManualPreampAtRate:(double)sampleRate {
+- (BOOL)appliesManualPreampForSettings:(VibeListeningSettings *)settings sampleRate:(double)sampleRate {
     // The automatic preamp is never above 0 dB.
     if (self.preampDB >= 0) {
         return NO;
     }
-    double saved = VibeListeningAutomaticPreampDBAtRate(self.bands, kVibeEQPresetSavedRate);
+    double saved = [settings automaticPreampDBAtRate:kVibeEQPresetSavedRate];
     double rate = VibeListeningRateOrPreview(sampleRate);
     double automatic = rate == kVibeEQPresetSavedRate ? saved
-                                                      : fmin(saved, VibeListeningAutomaticPreampDBAtRate(self.bands, rate));
+                                                      : fmin(saved, [settings automaticPreampDBAtRate:rate]);
     return self.preampDB < automatic - 1e-6;
 }
 
@@ -82,11 +82,11 @@ static const double kVibeEQPresetSavedRate = kVibeListeningPreviewRate;
     if (!settings.preampAutomatic && fabs(settings.preampDB - self.preampDB) < 1e-9) {
         return YES;
     }
-    if ([self appliesManualPreampAtRate:sampleRate]) {
+    if ([self appliesManualPreampForSettings:settings sampleRate:sampleRate]) {
         return NO;
     }
     return settings.preampAutomatic ||
-           fabs(settings.preampDB - VibeListeningAutomaticPreampDBAtRate(self.bands, sampleRate)) < 1e-9;
+           fabs(settings.preampDB - [settings automaticPreampDBAtRate:sampleRate]) < 1e-9;
 }
 
 - (VibeListeningSettings *)applyingToSettings:(VibeListeningSettings *)settings sampleRate:(double)sampleRate {
@@ -95,7 +95,7 @@ static const double kVibeEQPresetSavedRate = kVibeListeningPreviewRate;
     // Imported curves have no shape options. Keep their specified Q.
     if (self.kind != VibeEQPresetKindBuiltIn) applied.eqOptions = (settings.eqOptions & ~kShapeMask) | _shape;
     applied.eqEnabled = YES;
-    BOOL manual = [self appliesManualPreampAtRate:sampleRate];
+    BOOL manual = [self appliesManualPreampForSettings:applied sampleRate:sampleRate];
     applied.preampAutomatic = !manual;
     if (manual) {
         applied.preampDB = self.preampDB;

@@ -938,11 +938,11 @@ static NSArray<NSNumber *> *VibePathResponse(double rate, double (^gainDB)(doubl
     };
 
     if (includeCurves && listening && _listeningPublished.eqEnabled) {
-        NSArray *bands = _listeningPublished.bands;
+        VibeListeningSettings *settings = _listeningPublished;
         double rate = VibeListeningStageSampleRate(listening);
         NSMutableDictionary *stage = [listeningStage mutableCopy];
         stage[@"responseDB"] = VibePathResponse(rate, ^double(double hz) {
-            return VibeListeningResponseDB(bands, hz, rate);
+            return VibeListeningResponseDBWithOptions(settings.bands, hz, rate, settings.eqOptions);
         });
         listeningStage = stage;
     }

@@ -133,6 +133,8 @@ extern "C" {
 // The combined magnitude, in dB, of the enabled bands at `frequency`, as the
 // stage plays them at `sampleRate`.
 double VibeListeningResponseDB(NSArray<VibeEQBand *> *bands, double frequency, double sampleRate);
+double VibeListeningResponseDBWithOptions(NSArray<VibeEQBand *> *bands, double frequency, double sampleRate,
+                                          VibeEQOptions options);
 
 // Used for a preview before the host has a playback format.
 static const double kVibeListeningPreviewRate = 48000;

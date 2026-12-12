@@ -503,7 +503,12 @@ static double VibeFilterSetResponseDB(const VibeFilterSet *set, double frequency
 }
 
 double VibeListeningResponseDB(NSArray<VibeEQBand *> *bands, double frequency, double sampleRate) {
-    VibeFilterSet set = VibeFilterSetMake(bands, sampleRate, 0);
+    return VibeListeningResponseDBWithOptions(bands, frequency, sampleRate, 0);
+}
+
+double VibeListeningResponseDBWithOptions(NSArray<VibeEQBand *> *bands, double frequency, double sampleRate,
+                                          VibeEQOptions options) {
+    VibeFilterSet set = VibeFilterSetMake(bands, sampleRate, options);
     return VibeFilterSetResponseDB(&set, frequency, sampleRate);
 }
 
