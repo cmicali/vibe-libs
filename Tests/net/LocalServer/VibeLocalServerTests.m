@@ -1,10 +1,36 @@
 #import <XCTest/XCTest.h>
 #import "VibeLocalServer.h"
+#import "VibeLocalConnection.h"
+
+@interface VibeLocalTestConnection : VibeLocalConnection
+@end
+@implementation VibeLocalTestConnection
+- (NSString *)address { return @"first"; }
+@end
 
 @interface VibeLocalServerTests : XCTestCase
 @end
 
 @implementation VibeLocalServerTests
+
+- (void)testAddressLimitLeavesRoomForOtherClients {
+    NSMutableSet *clients = [NSMutableSet set];
+    for (NSUInteger i = 0; i < 8; i++) {
+        XCTAssertTrue([VibeLocalConnection canAcceptAddress:@"first" clients:clients]);
+        [clients addObject:[VibeLocalTestConnection new]];
+    }
+    XCTAssertFalse([VibeLocalConnection canAcceptAddress:@"first" clients:clients]);
+    XCTAssertTrue([VibeLocalConnection canAcceptAddress:@"second" clients:clients]);
+}
+
+- (void)testLengthRespectsTheRouteAndServerLimits {
+    XCTAssertEqual([VibeLocalRequest checkLength:@"0" limit:0], 0);
+    XCTAssertEqual([VibeLocalRequest checkLength:@"1" limit:0], 413);
+    XCTAssertEqual([VibeLocalRequest checkLength:@"4096" limit:4096], 0);
+    XCTAssertEqual([VibeLocalRequest checkLength:@"4097" limit:4096], 413);
+    XCTAssertEqual([VibeLocalRequest checkLength:@"8388609" limit:NSUIntegerMax], 413);
+    XCTAssertEqual([VibeLocalRequest checkLength:@"-1" limit:4096], 400);
+}
 
 - (VibeLocalResponse *)range:(NSString *)range ifRange:(NSString *)tag {
     return [VibeLocalResponse fileOfSize:5000000000 version:@"\"file\"" range:range ifRange:tag

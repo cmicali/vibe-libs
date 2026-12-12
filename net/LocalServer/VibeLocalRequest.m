@@ -26,10 +26,7 @@ static const size_t BodyLimit = 8 * 1024 * 1024;
         request.ended = nil;
     };
     request->_message = CFHTTPMessageCreateEmpty(NULL, true);
-    nw_endpoint_t endpoint = nw_connection_copy_endpoint(client.connection);
-    char *address = nw_endpoint_copy_address_string(endpoint);
-    request->_address = address ? @(address) : @"";
-    free(address);
+    request->_address = client.address;
     [client deadline:15];
     [request receive:route];
 }
@@ -65,6 +62,18 @@ static const size_t BodyLimit = 8 * 1024 * 1024;
     });
 }
 
++ (NSInteger)checkLength:(NSString *)length limit:(NSUInteger)limit {
+    if (!length.length || length.length > 10) return 400;
+    NSUInteger bytes = 0;
+    for (NSUInteger i = 0; i < length.length; i++) {
+        unichar digit = [length characterAtIndex:i];
+        if (digit < '0' || digit > '9') return 400;
+        bytes = bytes * 10 + digit - '0';
+        if (bytes > MIN(limit, BodyLimit)) return 413;
+    }
+    return 0;
+}
+
 - (void)process:(VibeLocalRoute)route complete:(BOOL)complete {
     if (!_method) {
         if (!CFHTTPMessageIsHeaderComplete(_message)) {
@@ -76,13 +85,10 @@ static const size_t BodyLimit = 8 * 1024 * 1024;
         if (!_method || !_url || [self header:@"Transfer-Encoding"]) return [self reject:400];
         NSString *length = [self header:@"Content-Length"];
         if (length) {
-            if (!length.length || length.length > 10) return [self reject:400];
-            for (NSUInteger i = 0; i < length.length; i++) {
-                unichar digit = [length characterAtIndex:i];
-                if (digit < '0' || digit > '9') return [self reject:400];
-                _expected = _expected * 10 + digit - '0';
-                if (_expected > BodyLimit) return [self reject:413];
-            }
+            NSUInteger limit = _client.bodyLimit ? _client.bodyLimit(self) : BodyLimit;
+            NSInteger error = [VibeLocalRequest checkLength:length limit:limit];
+            if (error) return [self reject:error];
+            _expected = (NSUInteger)length.integerValue;
         }
         NSData *first = CFBridgingRelease(CFHTTPMessageCopyBody(_message));
         _received = first.length;

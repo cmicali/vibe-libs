@@ -34,7 +34,7 @@ static const NSUInteger kErrorBodyMaxBytes = 64 * 1024;
 // under another one they stop resuming.
 static const char *const kVibeHTTPVersionAttribute = "com.commonwealthrecordings.Vibe.rev";
 
-static NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
+NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
     char version[256] = {0};
     ssize_t length = getxattr(url.fileSystemRepresentation, kVibeHTTPVersionAttribute, version,
                               sizeof(version) - 1, 0, 0);

@@ -50,6 +50,9 @@ typedef void (^VibeLocalRoute)(VibeLocalRequest *request, VibeLocalReply reply);
 @property (nonatomic, copy, nullable) NSString *serviceType;
 @property (nonatomic, copy, nullable) NSString *serviceName;
 @property (nonatomic, copy) NSDictionary<NSString *, NSData *> *serviceInfo;
+// Called on the server queue after parsing the headers, before waiting
+// for a body. Return zero for routes that take no body. The cap is 8 MiB.
+@property (nonatomic, copy, nullable) NSUInteger (^bodyLimit)(VibeLocalRequest *headers);
 // Return an opaque caller identity, or nil to reject the upgrade. The
 // server passes that same object to opened for the matching connection.
 @property (nonatomic, copy, nullable) id _Nullable (^acceptUpgrade)(NSDictionary<NSString *, NSString *> *lowercaseHeaders);

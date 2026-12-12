@@ -7,9 +7,21 @@
 - (instancetype)initWithConnection:(nw_connection_t)connection queue:(dispatch_queue_t)queue {
     if ((self = [super init])) {
         _connection = connection;
+        char *address = nw_endpoint_copy_address_string(nw_connection_copy_endpoint(connection));
+        _address = address ? @(address) : @"";
+        free(address);
         _queue = queue;
     }
     return self;
+}
+
++ (BOOL)canAcceptAddress:(NSString *)address clients:(NSSet<VibeLocalConnection *> *)clients {
+    if (clients.count >= 64) return NO;
+    NSUInteger count = 0;
+    for (VibeLocalConnection *other in clients) {
+        if ([other.address isEqual:address] && ++count >= 8) return NO;
+    }
+    return YES;
 }
 
 - (void)start:(dispatch_block_t)ready {

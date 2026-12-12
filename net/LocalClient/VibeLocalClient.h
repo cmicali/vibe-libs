@@ -7,6 +7,7 @@ typedef void (^VibeLocalDownloadProgress)(uint64_t written, int64_t size, NSStri
 
 @interface VibeLocalClient : NSObject
 + (NSInteger)statusOfDownloadError:(nullable NSError *)error;
++ (nullable NSString *)versionOfFile:(NSURL *)url;
 - (instancetype)init NS_UNAVAILABLE;
 // The caller approves each connection of this one attempt. No credential
 // travels until a separate client is made with a saved pin.

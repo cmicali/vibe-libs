@@ -82,8 +82,9 @@
 }
 
 - (void)accept:(nw_connection_t)connection events:(BOOL)events {
-    if (_clients.count >= 64) return nw_connection_cancel(connection);
     VibeLocalConnection *client = [[VibeLocalConnection alloc] initWithConnection:connection queue:_queue];
+    if (![VibeLocalConnection canAcceptAddress:client.address clients:_clients]) return nw_connection_cancel(connection);
+    client.bodyLimit = _bodyLimit;
     [_clients addObject:client];
     __weak VibeLocalConnection *weakClient = client;
     __weak VibeLocalServer *weakSelf = self;

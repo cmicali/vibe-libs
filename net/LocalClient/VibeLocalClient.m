@@ -98,6 +98,10 @@
     return self;
 }
 
++ (NSString *)versionOfFile:(NSURL *)url {
+    return VibeHTTPVersionOfFile(url);
+}
+
 + (NSInteger)statusOfDownloadError:(NSError *)error {
     return [error.userInfo[VibeHTTPErrorStatusCodeKey] integerValue];
 }

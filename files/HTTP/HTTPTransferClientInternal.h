@@ -11,6 +11,9 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+// The version a download would use to resume this file.
+FOUNDATION_EXPORT NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url);
+
 @interface HTTPTransferClient ()
 
 // TRAP: a subclass's internal header imports this one and never redeclares
