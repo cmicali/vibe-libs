@@ -398,7 +398,7 @@ targetTemplates:
 
   # CUE sheets, also embedded in FLAC, and M3U, read and written as records.
   # It lists AudioTypes for the playable extensions and the CD frame rate,
-  # and Common for the path spelling. Nothing here logs.
+  # and Common for the path spelling and the text decoding. Nothing here logs.
   VibeLibsPlaylists:
     templates: [VibeLibsCommon, VibeLibsAudioTypes]
     sources:
@@ -407,6 +407,17 @@ targetTemplates:
     settings:
       base:
         HEADER_SEARCH_PATHS: ["$(inherited)", "$(VIBE_LIBS_ROOT)/media/Playlists"]
+
+  # LRC lyrics read into lines, word times, and tags. It lists Common for the
+  # text decoding. Nothing here logs.
+  VibeLibsLyrics:
+    templates: [VibeLibsCommon]
+    sources:
+      - path: media/Lyrics
+        excludes: ["**/*.md", "${excludedPlatform}/**"]
+    settings:
+      base:
+        HEADER_SEARCH_PATHS: ["$(inherited)", "$(VIBE_LIBS_ROOT)/media/Lyrics"]
 
   # The folder walk: a file, a folder, or a playlist file into entries, with
   # CUE sheets beside the files and inside a large FLAC. It lists AudioTypes

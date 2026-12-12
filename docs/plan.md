@@ -74,8 +74,8 @@ vibe-libs/
 │   │                    path spelling and comparison, file identity and emptiness; the disk
 │   │                    key from a file's attributes; fixed-slot work lanes; a weak proxy; a
 │   │                    display-paced update timer; helper macros; the integer token parser;
-│   │                    build provenance and its script; the form label's colon rule, on
-│   │                    the shell track
+│   │                    a file's bytes decoded as text; build provenance and its script;
+│   │                    the form label's colon rule, on the shell track
 │   └── Graphics ●○      image and color aliases, bounded image decode, hex, blend and OKLCH;
 │                        Mac/ the Dock tile and the picture on the icon grid
 │                        colors, dominant color, blur, dark-mode helpers; Mac/ the typography
@@ -128,6 +128,7 @@ vibe-libs/
 │   ├── PlayQueue ●      play order, shuffle, repeat, and what follows a track's end, over
 │   │                    opaque entries of the app's own
 │   ├── Playlists ●      CUE sheets, also embedded in FLAC, and M3U, read and written as records
+│   ├── Lyrics           LRC lyrics read into lines, word times, and tags, and when each lights
 │   └── FolderScan ●     walk folders and links into files and CUE rows, and scan a catalog
 │
 ├── waveform/
@@ -232,6 +233,7 @@ The table is the map after the planned cuts. **The template for a piece is writt
 | media/Metadata | audio/AudioTypes, audio/Decode, media/Tags, files/DiskCache, files/FileLoading, core/Graphics, third_party/taglib |
 | media/PlayQueue | nothing: its entries are opaque objects (seam 19) |
 | media/Playlists | audio/AudioTypes |
+| media/Lyrics | nothing |
 | media/FolderScan | audio/AudioTypes, files/FileLoading, media/Playlists |
 | waveform/Waveform | nothing but Accelerate and Compression |
 | waveform/WaveformStyles | waveform/Waveform, core/Graphics |

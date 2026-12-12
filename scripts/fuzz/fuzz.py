@@ -48,6 +48,7 @@ for ext in ["flac", "mp3", "wav", "aiff", "ogg", "wv", "ape", "dsf"]:
 TARGETS["cue"] = target("VibeLibsPlaylists", "FuzzCue.m", dictionary="cue.dict")
 TARGETS["m3u"] = target("VibeLibsPlaylists", "FuzzM3U.m", dictionary="m3u.dict")
 TARGETS["flac-cue"] = target("VibeLibsPlaylists", "FuzzFLACCue.m", dictionary="flac-cue.dict")
+TARGETS["lrc"] = target("VibeLibsLyrics", "FuzzLRC.m", dictionary="lrc.dict")
 TARGETS["art"] = target("VibeLibsGraphics", "FuzzArt.m")
 
 # Xcode links these through modules, so no template names them.

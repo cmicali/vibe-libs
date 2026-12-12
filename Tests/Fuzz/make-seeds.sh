@@ -36,7 +36,7 @@ tags=(-metadata title="Fuzz Tone" -metadata artist="Seed Artist" -metadata album
 with_cover() { ff -i "$1" -i "$work/cover.$2" -map 0:a -map 1:v -c:v copy -disposition:v attached_pic "${@:4}" "$3"; }
 
 rm -rf "$seeds"
-mkdir -p "$seeds"/{tags-flac,tags-mp3,tags-m4a,tags-wav,tags-aiff,tags-ogg,tags-opus,tags-wv,tags-ape,flac-cue,cue,m3u,art,tags-dsf}
+mkdir -p "$seeds"/{tags-flac,tags-mp3,tags-m4a,tags-wav,tags-aiff,tags-ogg,tags-opus,tags-wv,tags-ape,flac-cue,cue,m3u,lrc,art,tags-dsf}
 
 # FLAC: plain, tagged, with a picture, with a sheet as a comment, and with a
 # binary CUESHEET block, which metaflac takes only for a 44.1 kHz stream.
@@ -142,6 +142,24 @@ file:///Users/Shared/Two%20Two.mp3
 M3U
 printf 'C:\\Music\\One.mp3\r\n.\\Two.flac\r\n\r\n..\\..\\Three.m4a\r\n' > "$seeds/m3u/windows.m3u"
 iconv -f UTF-8 -t UTF-16 "$seeds/m3u/extended.m3u8" > "$seeds/m3u/utf16.m3u"
+
+# LRC: tags, repeats, word times, a gap, and an offset; plain lyrics; UTF-16;
+# and GB18030.
+cat > "$seeds/lrc/synced.lrc" <<'LRC'
+[ti:Seed Song]
+[ar:Seed Artist]
+[al:Seed Album]
+[length:03:45]
+[offset:+120]
+[00:01.00]First line
+[00:05.50][00:40.000]<00:05.50>Come <00:06.00>home<00:06.50>
+[00:09]
+[00:12:25]Hey <00:13.00>you
+[123:00.5]Late line
+LRC
+printf 'Plain line one\r\n\r\n[Chorus]\r\nPlain line two\r\n' > "$seeds/lrc/plain.lrc"
+iconv -f UTF-8 -t UTF-16 "$seeds/lrc/synced.lrc" > "$seeds/lrc/utf16.lrc"
+printf '[ti:\xe6\x98\xa5]\n[00:01.00]\xe6\x98\xa5\xe5\xa4\xa9\xe6\x9d\xa5\xe4\xba\x86\n' | iconv -f UTF-8 -t GB18030 > "$seeds/lrc/gb18030.lrc"
 
 # DSF, which no encoder here writes, modulated by a script of its own.
 python3 -I "$here/make-dsf-seeds.py" "$seeds" "$work/cover.jpg"
