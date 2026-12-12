@@ -1217,6 +1217,114 @@ static NSUInteger MatchingBins(CodableAudioWaveform *waveform, CodableAudioWavef
     }
 }
 
+// The same MP3 on a network mount, longer than its read-ahead holds at once:
+// its waveform is laid out on the exact length, never the estimate.
+- (void)testAnUncountedMP3OnANetworkMountEndsOnTheExactLength {
+    NSURL *url = [_tempDirectory URLByAppendingPathComponent:@"mounted.mp3"];
+    // Its head's rate counts it at about a fifth over.
+    NSData *bytes = VibeMP3WithoutVBRHeader(12000, 48000, ^uint8_t(uint32_t frame) { return frame < 2000 ? 13 : 14; });
+    XCTAssertGreaterThan(bytes.length, 8u * 1024 * 1024);
+    XCTAssertTrue([bytes writeToURL:url atomically:YES]);
+    AVAudioFramePosition length = [[AudioFileHandle alloc] initForReading:url error:NULL].length;
+    _readAhead = [[VibeReadAheadScript alloc] initForPathsContaining:url.path];
+    WaveformCacheRecorder *recorder = [[WaveformCacheRecorder alloc] init];
+    [[self cacheWithRecorder:recorder] loadWaveformForTrack:[VibeTestTrack withURL:url]];
+    XCTAssertTrue([self eventually:^BOOL { return recorder.completions == 1 || recorder.failures > 0; }]);
+    XCTAssertEqual(recorder.failures, 0u);
+    XCTAssertGreaterThan(_readAhead.reads, 0u, @"it read ahead");
+    XCTAssertEqual(recorder.complete.waveform->totalFrames(), length);
+}
+
+// A headerless MP3 whose second half is at a lower rate than the head its
+// estimate reads, so the estimate is far short of its length.
+- (NSURL *)writeUnderestimatedMP3Named:(NSString *)name length:(AVAudioFramePosition *)length {
+    NSURL *url = [_tempDirectory URLByAppendingPathComponent:name];
+    NSData *bytes = VibeMP3WithoutVBRHeader(6000, 48000, ^uint8_t(uint32_t frame) { return frame < 3000 ? 14 : 9; });
+    XCTAssertTrue([bytes writeToURL:url atomically:YES]);
+    *length = [[AudioFileHandle alloc] initForReading:url error:NULL].length;
+    _readAhead = [[VibeReadAheadScript alloc] initForPathsContaining:url.path];
+    AudioFileHandle *estimated = [[AudioFileHandle alloc] initForReading:url interleaved:NO interrupted:^BOOL { return NO; } error:NULL];
+    XCTAssertTrue(estimated.lengthIsEstimated);
+    XCTAssertLessThan(estimated.length, *length * 3 / 4);
+    return url;
+}
+
+// Deep zoom near the end of such a file reads its blocks, though the handle
+// it opens for them estimates a length short of them.
+- (void)testDetailBlocksPastAShortEstimateLoad {
+    AVAudioFramePosition length = 0;
+    NSURL *url = [self writeUnderestimatedMP3Named:@"detail.mp3" length:&length];
+    CodableAudioWaveform *waveform = [_loader load:url.path];
+    XCTAssertEqual(waveform.waveform->totalFrames(), length);
+    const int64_t last = (length - 1) / wavecore::Detail::kBlockFrames;
+    XCTAssertTrue([[[AudioWaveformLoader alloc] init] loadDetailBlocks:[NSIndexSet indexSetWithIndex:(NSUInteger)last]
+                                                                ofFile:url.path intoWaveform:waveform]);
+    XCTAssertTrue(waveform.waveform->detail().hasBlock(last));
+}
+
+// A pause that lands while the pass waits for its exact length holds it, as
+// one during a read does. The resume ends on the whole waveform.
+- (void)testAPauseDuringTheWaitForTheExactLengthResumes {
+    AVAudioFramePosition length = 0;
+    NSURL *url = [self writeUnderestimatedMP3Named:@"paused.mp3" length:&length];
+    // Only the count reads this far: the pass stops at the short estimate.
+    uint64_t size = [NSFileManager.defaultManager attributesOfItemAtPath:url.path error:NULL].fileSize;
+    uint64_t last = (size - 16 * 1024) / kReadAheadBlock * kReadAheadBlock - kReadAheadBlock;
+    [_readAhead fail:EIO readsOf:url.lastPathComponent from:last until:size - 16 * 1024 - 1];
+    AudioWaveformLoader *loader = [[AudioWaveformLoader alloc] init];
+    dispatch_semaphore_t parked = dispatch_semaphore_create(0), done = dispatch_semaphore_create(0);
+    loader.parked = ^{
+        dispatch_semaphore_signal(parked);
+    };
+    __block CodableAudioWaveform *result = nil;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        result = [loader load:url.path];
+        dispatch_semaphore_signal(done);
+    });
+    // Every byte before those is here, so a wait is the count's.
+    XCTAssertTrue([self eventually:^BOOL {
+        AudioFileHandle *file = [loader valueForKey:@"file"];
+        return file.bytesWritten >= last && file.waitingForBytes;
+    }]);
+    [loader pause];
+    XCTAssertTrue([self await:parked], @"the pause holds the pass");
+    [_readAhead stopFailing];
+    [loader resume];
+    XCTAssertTrue([self await:done]);
+    XCTAssertTrue(loader.isComplete);
+    XCTAssertEqual(result.waveform->totalFrames(), length);
+}
+
+// A CUE row's pass first seeks to its window, which can wait for bytes. A
+// pause during that wait holds the pass too, and the resume completes it.
+- (void)testAPauseDuringTheSeekToACueWindowResumes {
+    NSURL *url = [_tempDirectory URLByAppendingPathComponent:@"cue.mp3"];
+    NSData *bytes = VibeMP3OfNoise(4000, YES);
+    XCTAssertTrue([bytes writeToURL:url atomically:YES]);
+    _readAhead = [[VibeReadAheadScript alloc] initForPathsContaining:url.path];
+    [_readAhead fail:EIO readsOf:url.lastPathComponent from:2 * kReadAheadBlock until:bytes.length - 16 * 1024 - 1];
+    AudioWaveformLoader *loader = [[AudioWaveformLoader alloc] init];
+    loader.cueStart = 60 * 75;
+    dispatch_semaphore_t parked = dispatch_semaphore_create(0), done = dispatch_semaphore_create(0);
+    loader.parked = ^{
+        dispatch_semaphore_signal(parked);
+    };
+    __block CodableAudioWaveform *result = nil;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        result = [loader load:url.path];
+        dispatch_semaphore_signal(done);
+    });
+    XCTAssertTrue([self eventually:^BOOL { return [(AudioFileHandle *)[loader valueForKey:@"file"] waitingForBytes]; }]);
+    [loader pause];
+    XCTAssertTrue([self await:parked], @"the pause holds the pass");
+    [_readAhead stopFailing];
+    [loader resume];
+    XCTAssertTrue([self await:done]);
+    XCTAssertTrue(loader.isComplete);
+    AVAudioFramePosition length = [[AudioFileHandle alloc] initForReading:url error:NULL].length;
+    XCTAssertEqual(result.waveform->totalFrames(), length - 60 * 44100);
+}
+
 // An estimate never costs a second decode: a bin's frames do not depend on
 // the length, so the pass keeps what it read and ends on the exact length.
 // Here four tail frames at a higher rate, past the head the estimate walks,

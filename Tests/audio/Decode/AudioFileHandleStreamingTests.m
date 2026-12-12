@@ -116,8 +116,8 @@
         return;
     }
     NSFileHandle *part = [NSFileHandle fileHandleForWritingToURL:_availability.partURL error:NULL];
-    [part seekToEndOfFile];
-    [part writeData:[_bytes subdataWithRange:NSMakeRange((NSUInteger)written, (NSUInteger)(end - written))]];
+    [part seekToFileOffset:written];
+    [part writeData:[_bytes subdataWithRange:NSMakeRange((NSUInteger)written,(NSUInteger)(end - written))]];
     [part closeFile];
     _written = end;
     [_availability noteWrittenBytes:end];
@@ -324,6 +324,36 @@ enum { VibeFetchRunning = 0, VibeFetchCompleted, VibeFetchFailed, VibeFetchCance
     }
 }
 
+// So does a constant rate MP3, whose packets before it are never walked. Once
+// the download completes, the length and a seek back are the whole file's.
+- (void)testASeekPastTheBytesWrittenOfAConstantRateMP3FetchesWhereItLands {
+    NSURL *source = [self sourceNamed:@"constant.mp3"];
+    XCTAssertTrue([VibeMP3OfNoise(3000, YES) writeToURL:source atomically:YES]);
+    const AVAudioFramePosition far = 2500 * 1152, back = 1500 * 1152;
+    VibeGrowingFile *file = [self stream:source prefix:0];
+    __block AudioFileHandle *handle = nil;
+    __block NSData *pcm = nil;
+    __block NSError *error = nil;
+    [self drive:file write:^{ [file writeWantedAnd:4096]; } reader:^{
+        NSError *readError = nil;
+        handle = [[AudioFileHandle alloc] initForReading:file.url error:&readError];
+        pcm = [handle seekToFrame:far error:&readError] ? VibeDecode(handle, 4096, 4096, &readError) : nil;
+        error = readError;
+    }];
+    XCTAssertNotNil(pcm, @"%@", error);
+    [self assertPCM:pcm equals:[self referenceOf:source from:far frames:4096] context:@"past the bytes written"];
+    XCTAssertLessThan(file.availability.diskBytes, (uint64_t)file.bytes.length / 2, @"it fetched what it skipped");
+    XCTAssertTrue(handle.lengthIsEstimated);
+
+    [file writeTo:file.bytes.length];
+    [file complete];
+    XCTAssertTrue([handle seekToFrame:back error:&error], @"%@", error);
+    [self assertPCM:VibeDecode(handle, 4096, INT64_MAX, &error) equals:[self referenceOf:source from:back frames:INT64_MAX]
+            context:@"back among the packets jumped"];
+    XCTAssertFalse(handle.lengthIsEstimated);
+    XCTAssertEqual(handle.length, [self openWhole:source].length);
+}
+
 // The head-only formats open on their head alone, MP3 among them: its open
 // reads no tag at the end. AIFF also reads at exactly the file's size, which
 // is the end, never a wait. A hang here is a wait the open should not have
@@ -383,10 +413,10 @@ enum { VibeFetchRunning = 0, VibeFetchCompleted, VibeFetchFailed, VibeFetchCance
 // and the window, never waiting for the download. Those are an M4A with its
 // moov last and a FLAC with no length. Each one's first second decodes with
 // the download still short of the end. The whole decode is the whole file's.
-// The download reaching the window drops it. The WAV's and the MP3s' opens
-// never ask the window. An MP3 with no VBR header opens on its head, on an
-// estimate from its head's frames, which for a constant rate is the length
-// that rate gives, and which reading to its end settles.
+// The download reaching the window drops it. The WAV's and a counted MP3's
+// opens never ask the window. An MP3 with no VBR header opens on an estimate
+// from its head's frames, less any tags in the window. For a constant rate it
+// is the length that rate gives, and reading to its end settles it.
 - (void)testATailReadingOpenOpensOnItsHeadAndTheWindow {
     const uint64_t head = 64 * 1024, window = 80 * 1024;
     NSDictionary<NSURL *, NSString *> *fixtures = [self tailFixtures];
@@ -406,7 +436,7 @@ enum { VibeFetchRunning = 0, VibeFetchCompleted, VibeFetchFailed, VibeFetchCance
         XCTAssertNotNil(handle, @"%@: %@", name, error);
         XCTAssertEqualObjects(handle.decoderName, fixtures[source], @"%@", name);
         XCTAssertEqual(waits, 0u, @"%@ waited to open", name);
-        if ([name hasSuffix:@"wav"] || [name hasSuffix:@"mp3"]) {
+        if ([name hasSuffix:@"wav"] || ([name hasSuffix:@"mp3"] && !handle.lengthIsEstimated)) {
             XCTAssertLessThan(file.availability.furthestOffsetAsked, file.windowOffset, @"%@ read its tail", name);
         }
         else {

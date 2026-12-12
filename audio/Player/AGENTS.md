@@ -233,7 +233,7 @@ The coordinator's accepted dataless verdict surfaces Loading for a provider file
 
 A persistent read error on bytes the open needs is retried, so that open fails at the open deadline as `VibeAudioErrorFileOpenTimedOut`. A dead server is then a wait, which the buffering hold and the stall below turn into a pause with `VibeAudioErrorConnectionLost`. A parked prefetch reads ahead too, and its progress counts against a stall only once the decoder reads it.
 
-**A streaming MP3 with no count that fits the file opens on an estimated length** (`lengthIsEstimated`), settled once its reads reach the stream's end or its download completes. The player follows the estimate:
+**An MP3 that streams, or is read ahead from a network mount, with no count that fits the file opens on an estimated length** (`lengthIsEstimated`), settled once its reads reach the stream's end or the rest of the file is here. The player follows the estimate:
 
 - **TRAP:** while the length is an estimate the player's window follows it (`republishEstimatedWindowOnQueue`, at every drain, a seek and a stall). It grows with the length and never shrinks, so the position never freezes at a short estimate, and a stall saves the position heard. Settled, the window is republished once more, exactly, with the optional `didSettleDurationOfTrack:`. The origin is untouched, so only the total moves.
 - **TRAP:** nothing is refused against an estimate. `VibeCueWindow` keeps a cue end past it and runs a window to the file's end at least a frame past its start. A start past it (a stall's replay of audio heard past it) is kept, the settlement's window reaching it (`finishPlayOnQueueWithFile:`).

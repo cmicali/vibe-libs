@@ -23,7 +23,7 @@
 //  on threads main waits on.
 //
 //  Reading facts are immutable after init, but for the length of a streaming
-//  MP3 with no VBR header: estimated from its head's frames
+//  or read-ahead MP3 with no VBR header: estimated from its head's frames
 //  (lengthIsEstimated), and settled by its decode (AudioFileHandle+MPEG.m).
 //  Writing advances length. Cursor, read, write and close operations belong
 //  to one consumer at a time, such as the app's voice bus once a voice starts.
@@ -175,9 +175,10 @@ FOUNDATION_EXPORT BOOL (^const VibeNeverWaitsForAStream)(void);
 // and for a tag whose CRC fails. The decode uses the tag's priming either way.
 @property (nonatomic, readonly, nullable) NSString *headerFrameEncoder;
 // Any thread: YES while length is a guess, a streaming MP3's with no VBR
-// header, constant rate or not, until the decode settles it: at the first
-// read once the download is complete, or where the reads reach the stream's
-// end, whichever is first; or awaitExactLength: does. A guessed length is
+// header, or one read ahead from a network mount, constant rate or not, until
+// the decode settles it: at the first read once the rest of the file is here,
+// or where the reads reach the stream's end, whichever is first; or
+// awaitExactLength: does. A guessed length is
 // kept ahead of the cursor, a seek's included, so the reads run to the
 // stream's true end, short or long of it, and grows as they pass it.
 @property (nonatomic, readonly) BOOL lengthIsEstimated;
@@ -187,8 +188,8 @@ FOUNDATION_EXPORT BOOL (^const VibeNeverWaitsForAStream)(void);
 // estimate as exact.
 - (AVAudioFramePosition)lengthEstimated:(BOOL *)estimated;
 // On the reading thread: an estimated length made exact, waiting for the
-// download to complete, interruptibly as any read does, then counting from
-// disk. YES once exact, at once for a length that is; NO for an interruption
+// rest of the file, interruptibly as any read does, and counting its
+// frames. YES once exact, at once for a length that is; NO for an interruption
 // or a transfer or packet-count failure. What a decode sized by a guess (the waveform
 // loader's) checks before calling itself complete.
 - (BOOL)awaitExactLength:(NSError * _Nullable __autoreleasing * _Nullable)error;
@@ -234,7 +235,8 @@ FOUNDATION_EXPORT BOOL (^const VibeNeverWaitsForAStream)(void);
 // abandoned. The coordinator sends it to every handle it serves; the waveform
 // loader's never is, so a waveform rides the play's stream and never holds it.
 // A read-ahead fetches about 30 s of the file ahead instead
-// (VibeReadAheadSpanBytes). It fetches ahead only while the plays' read-aheads
+// (VibeReadAheadSpanBytes), or the whole file up to 64 MB while its length is
+// an estimate. It fetches ahead only while the plays' read-aheads
 // sized before it are idle (VibeNetworkReadAheadSizePlay). A whole file
 // ignores it.
 - (void)holdStream;

@@ -95,9 +95,15 @@ static AVAudioFramePosition VibeFrameInBlock(uint64_t index) {
             XCTAssertTrue(handle.waitsForBytes, @"%@ reads ahead", context);
             XCTAssertEqualObjects(handle.decoderName, fixtures[source], @"%@", context);
             XCTAssertEqualObjects(handle.decoderName, whole.decoderName, @"%@", context);
-            XCTAssertEqual(handle.length, whole.length, @"%@", context);
-            XCTAssertEqual(handle.lengthIsEstimated, whole.lengthIsEstimated, @"%@", context);
+            // An MP3 with no count is the one format whose length waits for its end.
+            BOOL uncounted = [name hasPrefix:@"unheadered"];
+            XCTAssertEqual(handle.lengthIsEstimated, uncounted, @"%@", context);
+            if (!uncounted) {
+                XCTAssertEqual(handle.length, whole.length, @"%@", context);
+            }
             NSData *pcm = VibeDecode(handle, chunk.unsignedIntValue, INT64_MAX, &error);
+            XCTAssertEqual(handle.length, whole.length, @"%@: at the end", context);
+            XCTAssertFalse(handle.lengthIsEstimated, @"%@: at the end", context);
             XCTAssertNotNil(pcm, @"%@: %@", context, error);
             [self assertPCM:pcm equals:[self referenceOf:source from:0 frames:INT64_MAX] context:context];
             AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:handle.processingFormat frameCapacity:64];
@@ -409,23 +415,255 @@ static AVAudioFramePosition VibeFrameInBlock(uint64_t index) {
     XCTAssertTrue(VibeOpenInterruptibly(url, NULL).waitsForBytes, @"an interruptible open does");
 }
 
-// A headerless MP3 read ahead is counted at its open, as a local file is,
-// its frame headers read through the waits: its length is exact, never an
-// estimate.
-- (void)testAHeaderlessMP3ReadingAheadOpensOnAnExactCount {
-    NSURL *source = [self sourceNamed:@"headerless.mp3"];
-    XCTAssertTrue([VibeMP3WithoutVBRHeader(3000, 44100, ^uint8_t(uint32_t frame) { return (uint8_t)(9 + frame % 6); })
-                   writeToURL:source atomically:YES]);
-    [self readAhead].throttle = 2000;
+// A headerless MP3 of `frames` frames, at one rate or varying evenly, with
+// `before` in front of it and `after` behind it.
+- (NSURL *)headerlessMP3Named:(NSString *)name frames:(uint32_t)frames varies:(BOOL)varies
+                       before:(NSData *)before after:(NSData *)after {
+    NSURL *source = [self sourceNamed:name];
+    NSMutableData *bytes = [NSMutableData dataWithData:before ?: NSData.data];
+    [bytes appendData:VibeMP3WithoutVBRHeader(frames, 44100, ^uint8_t(uint32_t frame) {
+        return varies ? (uint8_t)(9 + frame % 6) : 14;
+    })];
+    [bytes appendData:after ?: NSData.data];
+    XCTAssertTrue([bytes writeToURL:source atomically:YES]);
+    return source;
+}
+
+// An APEv2 tag of `bytes` bytes and its header and footer, a Lyrics3v2 tag
+// and an ID3v1 tag, in the order writers leave them.
+static NSData *VibeTrailingTags(uint32_t bytes) {
+    NSMutableData *tags = [NSMutableData data];
+    uint8_t ape[32] = "APETAGEX";
+    OSWriteLittleInt32(ape, 8, 2000);
+    OSWriteLittleInt32(ape, 12, bytes + 32);
+    OSWriteLittleInt32(ape, 20, 0xA0000000);
+    [tags appendBytes:ape length:sizeof ape];
+    [tags increaseLengthBy:bytes];
+    OSWriteLittleInt32(ape, 20, 0x80000000);
+    [tags appendBytes:ape length:sizeof ape];
+    [tags appendData:[@"LYRICSBEGININD0000200000021LYRICS200" dataUsingEncoding:NSASCIIStringEncoding]];
+    NSMutableData *id3v1 = [NSMutableData dataWithLength:128];
+    memcpy(id3v1.mutableBytes, "TAGsong", 7);
+    [tags appendData:id3v1];
+    return tags;
+}
+
+static NSData *VibeLargeID3v2Tag(uint32_t bytes) {
+    NSMutableData *tag = [NSMutableData dataWithLength:bytes];
+    uint8_t *out = tag.mutableBytes;
+    uint32_t payload = bytes - 10;
+    memcpy(out, "ID3\x04\x00\x00", 6);
+    for (int i = 0; i < 4; i++) {
+        out[6 + i] = payload >> (21 - 7 * i) & 0x7F;
+    }
+    return tag;
+}
+
+// A headerless MP3 on a share opens on an estimate, with its head and its last
+// few KB read and nothing between: no block past the head can be read here.
+// It plays from there, and settles its exact length once the rest is held. It
+// then reads as the whole file.
+- (void)testAHeaderlessMP3ReadingAheadOpensOnAnEstimateAndSettles {
+    for (NSNumber *varies in @[@NO, @YES]) {
+        NSURL *source = [self headerlessMP3Named:[NSString stringWithFormat:@"headerless-%@.mp3", varies]
+                                          frames:3000 varies:varies.boolValue before:nil after:nil];
+        AudioFileHandle *whole = [self openWhole:source];
+        NSData *reference = [self referenceOf:source from:0 frames:INT64_MAX];
+        VibeReadAheadScript *script = [self readAhead];
+        NSString *name = source.lastPathComponent;
+        uint64_t size = (uint64_t)[NSData dataWithContentsOfURL:source].length;
+        NSError *error = nil;
+        // Blocks 1 on fail until released. The tail's own read does not.
+        [script fail:EIO readsOf:name from:kReadAheadBlock until:size - 16 * 1024 - 1];
+        AudioFileHandle *handle = VibeOpenInterruptibly([self networkCopyOf:source], &error);
+        XCTAssertNotNil(handle, @"%@", error);
+        XCTAssertTrue(handle.waitsForBytes);
+        XCTAssertTrue(handle.lengthIsEstimated);
+        XCTAssertEqualWithAccuracy((double)handle.length, (double)whole.length, whole.length * 0.02, @"%@", name);
+        NSData *head = VibeDecode(handle, 4096, 4096, &error);
+        [self assertPCM:head equals:[reference subdataWithRange:NSMakeRange(0, 4096 * 8)] context:name];
+        XCTAssertTrue(handle.lengthIsEstimated, @"%@: the rest is not here", name);
+
+        [script stopFailing];
+        XCTAssertTrue([self eventually:^BOOL { return handle.bytesWritten >= size; }], @"%@", name);
+        NSData *next = VibeDecode(handle, 4096, 4096, &error);
+        [self assertPCM:next equals:[reference subdataWithRange:NSMakeRange(4096 * 8, 4096 * 8)] context:name];
+        XCTAssertFalse(handle.lengthIsEstimated, @"%@: settled while its reads are near the start", name);
+        XCTAssertEqual(handle.length, whole.length, @"%@", name);
+        NSData *rest = VibeDecode(handle, 4096, INT64_MAX, &error);
+        [self assertPCM:rest equals:[reference subdataWithRange:NSMakeRange(8192 * 8, reference.length - 8192 * 8)] context:name];
+    }
+}
+
+// The tags after the audio are no frames: an estimate leaves them out, from
+// their sizes at the file's end. A constant rate's count is then the exact
+// one. A damaged size, larger than the file, leaves the estimate alone.
+- (void)testAnEstimateLeavesOutTheTagsAfterTheAudio {
+    NSURL *source = [self headerlessMP3Named:@"tagged.mp3" frames:3000 varies:NO before:nil after:VibeTrailingTags(400 * 1024)];
     AudioFileHandle *whole = [self openWhole:source];
+    [self readAhead].throttle = 2000;
+    AudioFileHandle *handle = VibeOpenInterruptibly([self networkCopyOf:source], NULL);
+    XCTAssertTrue(handle.lengthIsEstimated);
+    XCTAssertEqualWithAccuracy((double)handle.length, (double)whole.length, 3 * 1152);
+    XCTAssertTrue([handle awaitExactLength:NULL]);
+    XCTAssertEqual(handle.length, whole.length);
+
+    uint8_t ape[32] = "APETAGEX";
+    OSWriteLittleInt32(ape, 12, 0xFFFFFFF0);
+    NSURL *damaged = [self headerlessMP3Named:@"damaged-tag.mp3" frames:3000 varies:NO before:nil
+                                        after:[NSData dataWithBytes:ape length:sizeof ape]];
+    handle = VibeOpenInterruptibly([self networkCopyOf:damaged], NULL);
+    XCTAssertTrue(handle.lengthIsEstimated);
+    XCTAssertEqualWithAccuracy((double)handle.length, (double)[self openWhole:damaged].length, 3 * 1152);
+}
+
+// An open that reads the tail keeps the audio it found behind a large cover.
+- (void)testAnEstimateBehindALargeCoverReadsNoBlockTwice {
+    NSURL *source = [self headerlessMP3Named:@"cover.mp3" frames:4000 varies:NO before:VibeLargeID3v2Tag(2 * 1024 * 1024) after:nil];
+    VibeReadAheadScript *script = [self readAhead];
+    script.throttle = 2000;
+    AudioFileHandle *handle = VibeOpenInterruptibly([self networkCopyOf:source], NULL);
+    XCTAssertTrue(handle.lengthIsEstimated);
+    XCTAssertEqual(VibeDecode(handle, 4096, 4096, NULL).length, 4096u * 8);
+    XCTAssertEqual([script readsOf:source.lastPathComponent at:8 * kReadAheadBlock], 1u, @"the audio's first block");
+}
+
+// A seek past what has been read, near the end, lands on its frame while the
+// length is still a guess.
+- (void)testASeekNearTheEndOfAnEstimateLandsExactly {
+    NSURL *source = [self headerlessMP3Named:@"far.mp3" frames:4000 varies:YES before:nil after:nil];
+    AudioFileHandle *whole = [self openWhole:source];
+    [self readAhead].throttle = 5000;
+    AudioFileHandle *handle = VibeOpenInterruptibly([self networkCopyOf:source], NULL);
+    XCTAssertTrue(handle.lengthIsEstimated);
+    AVAudioFramePosition at = whole.length - 20000;
+    NSError *error = nil;
+    XCTAssertTrue([handle seekToFrame:at error:&error], @"%@", error);
+    [self assertPCM:VibeDecode(handle, 4096, INT64_MAX, &error) equals:[self referenceOf:source from:at frames:INT64_MAX]
+            context:@"near the end"];
+    XCTAssertEqual(handle.length, whole.length);
+    XCTAssertFalse(handle.lengthIsEstimated);
+}
+
+// A constant rate MP3 seeks ahead with no wait for the bytes between: they
+// cannot be read here. The frames it lands on are the ones the whole file has
+// there, through its end and after a seek back into the packets jumped. An
+// encoder that pads its frames and one that never does both work.
+- (void)testASeekAheadInAConstantRateMP3FetchesWhereItLands {
+    for (NSString *kind in @[@"padded", @"even", @"counted"]) {
+        NSURL *source = [self sourceNamed:[NSString stringWithFormat:@"constant-%@.mp3", kind]];
+        BOOL counted = [kind isEqualToString:@"counted"];
+        NSMutableData *bytes = [NSMutableData data];
+        if (counted) {
+            // The Info frame alone, which states 6,000 even frames after it.
+            [bytes appendData:[VibeMP3WithInfoFrame(6000, NO) subdataWithRange:NSMakeRange(0, 1044)]];
+        }
+        [bytes appendData:VibeMP3OfNoise(6000, [kind isEqualToString:@"padded"])];
+        XCTAssertTrue([bytes writeToURL:source atomically:YES]);
+        NSString *name = source.lastPathComponent;
+        AudioFileHandle *whole = [self openWhole:source];
+        AVAudioFramePosition far = whole.length * 3 / 4, middle = whole.length / 2;
+        NSData *reference = [self referenceOf:source from:far frames:INT64_MAX];
+        XCTAssertFalse([[reference subdataWithRange:NSMakeRange(0, 8192)]
+                isEqualToData:[reference subdataWithRange:NSMakeRange(1152 * 8, 8192)]], @"the frames differ");
+        VibeReadAheadScript *script = [self readAhead];
+        [script fail:EIO readsOf:name from:2 * kReadAheadBlock until:bytes.length / 8 * 5];
+        NSError *error = nil;
+        AudioFileHandle *handle = VibeOpenInterruptibly([self networkCopyOf:source], &error);
+        XCTAssertEqual(handle.lengthIsEstimated, !counted);
+        XCTAssertTrue([handle seekToFrame:far error:&error], @"%@", error);
+        [self assertPCM:VibeDecode(handle, 4096, INT64_MAX, &error) equals:reference context:name];
+        XCTAssertFalse(handle.lengthIsEstimated, @"%@: settled where its reads reached the end", name);
+        XCTAssertEqual(handle.length, whole.length, @"%@", name);
+        [script stopFailing];
+        XCTAssertTrue([handle seekToFrame:middle error:&error], @"%@", error);
+        [self assertPCM:VibeDecode(handle, 4096, 8192, &error) equals:[self referenceOf:source from:middle frames:8192] context:name];
+        XCTAssertTrue([handle seekToFrame:0 error:&error], @"%@", error);
+        [self assertPCM:VibeDecode(handle, 4096, INT64_MAX, &error) equals:[self referenceOf:source from:0 frames:INT64_MAX] context:name];
+    }
+}
+
+// A variable rate stream that starts on even frames, and whose other frames
+// add up to whole ones of the same size: the frame a jump looks for is there,
+// and is another packet's. Its stated count says so, and the seek walks.
+- (void)testASeekAheadNeverTakesAVariableRateForAConstantOne {
+    // The Xing frame and most others are at 128 kbps, 417 bytes. The 417 at 32
+    // kbps are 104 bytes each, so they fill 104 of the others.
+    NSURL *source = [self sourceNamed:@"even-start.mp3"];
+    XCTAssertTrue([VibeMP3WithXingFrame(10000, ^uint8_t(uint32_t frame) { return frame >= 3000 && frame < 3417 ? 1 : 9; })
+            writeToURL:source atomically:YES]);
+    [self readAhead].throttle = 2000;
+    AudioFileHandle *handle = VibeOpenInterruptibly([self networkCopyOf:source], NULL);
+    XCTAssertFalse(handle.lengthIsEstimated);
+    AVAudioFramePosition far = handle.length * 3 / 4;
+    NSError *error = nil;
+    XCTAssertTrue([handle seekToFrame:far error:&error], @"%@", error);
+    // The frames are silent, so a wrong packet shows as an early end.
+    XCTAssertEqual(VibeDecode(handle, 4096, INT64_MAX, &error).length, (NSUInteger)(handle.length - far) * 8);
+}
+
+// A seek ahead never trusts a rate that changed on the way. Four shorter
+// frames and some damage move every frame after them, so the seek walks there
+// and lands exactly.
+- (void)testASeekAheadPastAChangeOfRateLandsExactly {
+    NSMutableData *bytes = [VibeMP3OfNoise(2000, YES) mutableCopy];
+    [bytes appendData:VibeMP3WithoutVBRHeader(4, 44100, ^uint8_t(uint32_t frame) { return 9; })];
+    [bytes increaseLengthBy:333];
+    [bytes appendData:VibeMP3OfNoise(2000, YES)];
+    NSURL *source = [self sourceNamed:@"changed.mp3"];
+    XCTAssertTrue([bytes writeToURL:source atomically:YES]);
+    [self readAhead].throttle = 2000;
     NSError *error = nil;
     AudioFileHandle *handle = VibeOpenInterruptibly([self networkCopyOf:source], &error);
-    XCTAssertNotNil(handle, @"%@", error);
-    XCTAssertTrue(handle.waitsForBytes);
-    XCTAssertFalse(handle.lengthIsEstimated);
-    XCTAssertEqual(handle.length, whole.length);
-    [self assertPCM:VibeDecode(handle, 4096, INT64_MAX, &error) equals:[self referenceOf:source from:0 frames:INT64_MAX]
-            context:@"headerless"];
+    AVAudioFramePosition far = 3000 * 1152;
+    XCTAssertTrue([handle seekToFrame:far error:&error], @"%@", error);
+    [self assertPCM:VibeDecode(handle, 4096, INT64_MAX, &error) equals:[self referenceOf:source from:far frames:INT64_MAX]
+            context:@"past the change"];
+    XCTAssertEqual(handle.length, [self openWhole:source].length);
+}
+
+// A file longer than the read-ahead holds settles: its count needs each
+// header once, not the file whole. A play's handle fetches to the file's end
+// all the same.
+- (void)testAnEstimateLongerThanTheSpanSettles {
+    NSURL *source = [self headerlessMP3Named:@"long.mp3" frames:12000 varies:NO before:nil after:nil];
+    uint64_t size = (uint64_t)[NSData dataWithContentsOfURL:source].length, last = (size - 1) / kReadAheadBlock * kReadAheadBlock;
+    XCTAssertGreaterThan(size, 40 * kReadAheadBlock);
+    AudioFileHandle *whole = [self openWhole:source];
+    [self readAhead];
+    AudioFileHandle *waveform = VibeOpenInterruptibly([self networkCopyOf:source], NULL);
+    XCTAssertTrue(waveform.lengthIsEstimated);
+    XCTAssertTrue([waveform awaitExactLength:NULL]);
+    XCTAssertEqual(waveform.length, whole.length);
+    XCTAssertFalse(waveform.lengthIsEstimated);
+    waveform = nil;
+
+    AudioFileHandle *play = VibeOpenInterruptibly([self networkCopyOf:source], NULL);
+    XCTAssertTrue(play.lengthIsEstimated);
+    NSUInteger before = [_script readsOf:source.lastPathComponent at:last];
+    [play holdStream];
+    XCTAssertTrue([self eventually:^BOOL { return [self->_script readsOf:source.lastPathComponent at:last] > before; }]);
+    XCTAssertTrue([self eventually:^BOOL { return VibeDecode(play, 4096, 4096, NULL).length && !play.lengthIsEstimated; }]);
+    XCTAssertEqual(play.length, whole.length);
+}
+
+// Nothing is fetched ahead while an open runs, or its read of the tail would
+// wait behind that block. `interrupted` is asked as each of its waits blocks.
+- (void)testAnOpenFetchesNothingAhead {
+    NSURL *source = [self headerlessMP3Named:@"slow.mp3" frames:3000 varies:NO before:nil after:nil];
+    NSString *name = source.lastPathComponent;
+    VibeReadAheadScript *script = [self readAhead];
+    script.bytesPerSecond = 20e6;
+    __block NSUInteger waits = 0, ahead = 0;
+    AudioFileHandle *handle = [[AudioFileHandle alloc] initForReading:[self networkCopyOf:source] interleaved:NO interrupted:^BOOL {
+        waits++;
+        ahead = MAX(ahead, [script readsOf:name at:kReadAheadBlock]);
+        return NO;
+    } error:NULL];
+    XCTAssertTrue(handle.lengthIsEstimated);
+    XCTAssertGreaterThanOrEqual(waits, 2u, @"the head, then the tail");
+    XCTAssertEqual(ahead, 0u);
+    XCTAssertTrue([self eventually:^BOOL { return [script readsOf:name at:kReadAheadBlock] == 1; }], @"it fetches ahead once open");
 }
 
 // A QuickTime container has no callback open, so it takes the URL road, and

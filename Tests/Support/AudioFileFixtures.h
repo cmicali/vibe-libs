@@ -229,6 +229,45 @@ static inline NSData *VibeMP3WithoutVBRHeader(uint32_t frames, uint32_t rate, ui
     return bytes;
 }
 
+// MPEG-1 Layer III at 320 kbps and 44.1 kHz, stereo, with no VBR header:
+// `frames` frames of noise, no two alike, so a decode that lands on the wrong
+// frame sounds different. None uses the bit reservoir. `padded` pads them to
+// the rate, as most encoders do. Otherwise all are one size.
+static inline NSData *VibeMP3OfNoise(uint32_t frames, BOOL padded) {
+    // 1,152 samples at 320 kbps take 1,044.9 bytes: 46,080,000 / 44,100.
+    const uint64_t scaled = 46080000;
+    NSMutableData *bytes = [NSMutableData data];
+    uint32_t noise = 1;
+    for (uint64_t i = 0; i < frames; i++) {
+        BOOL pad = padded && (i + 1) * scaled / 44100 - i * scaled / 44100 > 1044;
+        NSMutableData *frame = [NSMutableData dataWithLength:1044 + (pad ? 1 : 0)];
+        uint8_t *out = (uint8_t *)frame.mutableBytes;
+        out[0] = 0xFF;
+        out[1] = 0xFB;
+        out[2] = (uint8_t)(14 << 4 | (pad ? 1 : 0) << 1);
+        // The side information: 20 bits of zeros, then each granule's two
+        // channels, 1,200 bits of 60 pairs coded by table 7, at a gain that
+        // is loud and not clipped.
+        NSUInteger bit = 32 + 20;
+        for (int channel = 0; channel < 4; channel++) {
+            const uint32_t fields[][2] = {{1200, 12}, {60, 9}, {236, 8}, {0, 4}, {0, 1}, {7, 5}, {7, 5}, {7, 5},
+                                          {7, 4}, {7, 3}, {0, 3}};
+            for (size_t field = 0; field < sizeof(fields) / sizeof(fields[0]); field++) {
+                for (uint32_t n = fields[field][1]; n-- > 0; bit++) {
+                    out[bit / 8] |= (uint8_t)((fields[field][0] >> n & 1) << (7 - bit % 8));
+                }
+            }
+        }
+        // No byte of 0xFF, so no noise reads as a frame's header.
+        for (NSUInteger at = 36; at < frame.length; at++) {
+            noise = noise * 1664525 + 1013904223;
+            out[at] = (uint8_t)(noise >> 24) & 0xFE;
+        }
+        [bytes appendData:frame];
+    }
+    return bytes;
+}
+
 // VibeMP3WithoutVBRHeader's frames at 44.1 kHz behind a 128 kbps Xing frame.
 // The Xing frame counts the frames and bytes and carries a 100-entry seek
 // TOC. That is the VBR header LAME writes, without its LAME extension.

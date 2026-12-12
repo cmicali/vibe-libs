@@ -173,6 +173,11 @@ static inline uint64_t VibeLoadClockNow(void) {
     }
     struct VibeWaveformDecodePass pass = {};
     AudioFileHandle *file = [self openFileAtPath:filename pass:&pass];
+    // TRAP: a new handle can open on an estimated length. Held to a short one,
+    // the last blocks never loaded. The summary's is exact.
+    if (file.lengthIsEstimated && summary->totalFrames() > 0) {
+        pass.totalFrames = summary->totalFrames();
+    }
     const AVAudioFrameCount blockFrames = (AVAudioFrameCount)wavecore::Detail::kBlockFrames;
     AVAudioPCMBuffer *buffer = file ? [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat
                                                                   frameCapacity:blockFrames] : nil;
@@ -279,7 +284,7 @@ static inline uint64_t VibeLoadClockNow(void) {
         // reading to the exact length, or stops where the file did. Only a
         // cue window that moved with the length starts over.
         NSError *error = nil;
-        if (![file awaitExactLength:&error]) {
+        if (![self settleLengthOfFile:file pass:&pass error:&error]) {
             if (![AudioFileHandle isInterruption:error]) {
                 VibeLogForErrorAt(self.isDetached ? OS_LOG_TYPE_DEFAULT : OS_LOG_TYPE_ERROR, filename, error,
                                   @"No exact length");
@@ -361,6 +366,45 @@ static inline uint64_t VibeLoadClockNow(void) {
     return result;
 }
 
+// After a pause. TRAP: allowReads also clears the interrupt of a cancel or a
+// pause that came since the last look, and a read would then wait through it.
+// Each sets its flag before it interrupts, so it shows here.
+- (void)allowReadsOfFile:(AudioFileHandle *)file {
+    [file allowReads];
+    if (self.isCancelled || [self pausePending]) {
+        [file interruptReads];
+    }
+}
+
+// A seek, which can wait for bytes, through any pause. NO for a cancel or a
+// failure.
+- (BOOL)seekFile:(AudioFileHandle *)file toFrame:(AVAudioFramePosition)frame error:(NSError **)error {
+    while (![file seekToFrame:frame error:error]) {
+        if (![AudioFileHandle isInterruption:*error] || ![self awaitResume]) {
+            return NO;
+        }
+        [self allowReadsOfFile:file];
+    }
+    return YES;
+}
+
+// awaitExactLength:, through any pause, the cursor then back where the pass
+// left it. NO for a cancel or a failure.
+- (BOOL)settleLengthOfFile:(AudioFileHandle *)file
+                      pass:(const struct VibeWaveformDecodePass *)pass
+                     error:(NSError **)error {
+    while (![file awaitExactLength:error]) {
+        if (![AudioFileHandle isInterruption:*error] || ![self awaitResume]) {
+            return NO;
+        }
+        [self allowReadsOfFile:file];
+        if (![self seekFile:file toFrame:pass->windowStart + pass->framesRead error:error]) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
 #pragma mark - Phase 1: open and validate
 
 // Opens the file for reading and fills in the shape half of the pass. nil for
@@ -421,8 +465,10 @@ static inline uint64_t VibeLoadClockNow(void) {
     }
     NSError *error = nil;
     if ((window.location > 0 || file.framePosition != 0)
-            && ![file seekToFrame:(AVAudioFramePosition)window.location error:&error]) {
-        LogErrorForError(filename, error, @"Seek to the window failed");
+            && ![self seekFile:file toFrame:(AVAudioFramePosition)window.location error:&error]) {
+        if (![AudioFileHandle isInterruption:error]) {
+            LogErrorForError(filename, error, @"Seek to the window failed");
+        }
         return NO;
     }
     return YES;
@@ -527,15 +573,14 @@ static inline uint64_t VibeLoadClockNow(void) {
     while (framesRead < totalFrames && [self awaitResume]) {
         if (reseek) {
             reseek = NO;
-            [file allowReads];
-            if (![file seekToFrame:pass->windowStart + framesRead error:&error]) {
-                if (![AudioFileHandle isInterruption:error]) {
-                    LogErrorForError(filename, error, @"Seek back to frame %lld after a pause failed", framesRead);
-                    readError = YES;
-                    break;
+            [self allowReadsOfFile:file];
+            if (![self seekFile:file toFrame:pass->windowStart + framesRead error:&error]) {
+                if ([AudioFileHandle isInterruption:error]) {
+                    break; // a cancel's
                 }
-                reseek = YES;
-                continue;
+                LogErrorForError(filename, error, @"Seek back to frame %lld after a pause failed", framesRead);
+                readError = YES;
+                break;
             }
         }
         // Wait for this slot's previous processing to finish before reusing

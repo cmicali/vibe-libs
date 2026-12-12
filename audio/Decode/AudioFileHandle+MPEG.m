@@ -29,7 +29,7 @@ static const SInt64 kVibeMPEGPacketsUncounted = INT64_MAX;
 
 enum {
     // Frames a stream's estimate waits for. Fewer is no guess at all. It
-    // walks on through the frames already on disk, up to the first MB.
+    // walks on through the frames already here, up to the first MB.
     kVibeMPEGEstimateFrames = 16,
     kVibeMPEGEstimateBytes = 1024 * 1024,
     // More than any frame: MPEG-2.5 Layer II at 160 kbps is 2,881 bytes, and
@@ -53,6 +53,9 @@ enum {
     // are looked for this many packets back, past earlier damage.
     kVibeMPEGDamageRateFrames = 64,
     kVibeMPEGDamageRatePackets = 256,
+    // The packets a jump needs walked. At 44.1 kHz a padded stream is then
+    // dozens of bytes longer than one that never pads.
+    kVibeMPEGSpacedPackets = 128,
     // Bytes after a stated stream that tags can fill, ID3v1, APE and the like,
     // at least: a sixteenth of the audio's bytes is allowed too.
     kVibeMPEGTrailingBytes = 1024,
@@ -247,8 +250,8 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
 // Adds a packet to the index: a frame's bytes at `offset`, or 0 bytes for a
 // packet damage took, which holds no frame. NO when the index cannot grow.
 - (BOOL)indexMPEGPacketAt:(SInt64)offset bytes:(UInt32)bytes {
-    if (_mpegIndexed == _mpegIndexCapacity) {
-        SInt64 capacity = MAX(1024, _mpegIndexCapacity * 2);
+    if (_mpegIndexed >= _mpegIndexCapacity) {
+        SInt64 capacity = MAX(1024, _mpegIndexed * 2);
         SInt64 *offsets = realloc(_mpegOffsets, (size_t)capacity * sizeof(*offsets));
         uint16_t *sizes = offsets ? realloc(_mpegSizes, (size_t)capacity * sizeof(*sizes)) : NULL;
         if (offsets) {
@@ -271,7 +274,7 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
 // none. NO when the index cannot grow.
 - (BOOL)indexMPEGDamageAt:(SInt64)at bytes:(SInt64)bytes {
     SInt64 frames = 0, sum = 0;
-    for (SInt64 i = _mpegIndexed - 1; i >= MAX(0, _mpegIndexed - kVibeMPEGDamageRatePackets) && frames < kVibeMPEGDamageRateFrames; i--) {
+    for (SInt64 i = _mpegIndexed - 1; i >= MAX(_mpegJumpTo, _mpegIndexed - kVibeMPEGDamageRatePackets) && frames < kVibeMPEGDamageRateFrames; i--) {
         if (_mpegSizes[i] > 0) {
             frames++;
             sum += _mpegSizes[i];
@@ -301,6 +304,9 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
 // TRAP: a wait that answers no ends no walk, or a lost read would shorten the
 // packet count for good.
 - (BOOL)indexMPEGThrough:(SInt64)packet {
+    if (packet >= _mpegJumpFrom && packet < _mpegJumpTo) {
+        [self undoMPEGJump];
+    }
     while (_mpegIndexed <= packet && !_mpegWalkEnded) {
         VibeMPEGFrame frame;
         if (![self mpegFrameAt:_mpegWalk frame:&frame]) {
@@ -329,6 +335,87 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
         _mpegWalk += frame.bytes;
     }
     return _mpegIndexed > packet;
+}
+
+// The walk goes back to where a jump left it, and drops what it walked since.
+- (void)undoMPEGJump {
+    if (_mpegJumpTo > 0) {
+        _mpegIndexed = _mpegJumpFrom;
+        _mpegWalk = _mpegJumpWalk;
+        _mpegWalkEnded = NO;
+        _mpegJumpFrom = _mpegJumpTo = 0;
+    }
+}
+
+// Where packet `packet` starts in a constant rate stream, within a byte, from
+// the `walked` packets walked from its first: each is the rate's size, padded
+// to it on average, or, from an encoder that never pads, all are one size. -1
+// for a stream whose walked packets keep to neither, or too few to tell.
+- (SInt64)mpegOffsetOfPacket:(SInt64)packet walked:(SInt64)walked {
+    if (walked < kVibeMPEGSpacedPackets || !_mpegConstantBitrate || _mpegFirstBitrate == 0 || packet > INT32_MAX) {
+        return -1;
+    }
+    SInt64 last = walked - 1, span = _mpegOffsets[last] - _mpegOffsets[0];
+    SInt64 bits = (SInt64)_mpegFramesPerPacket * _mpegFirstBitrate, rate = 8 * (SInt64)_processingFormat.sampleRate;
+    if (llabs(span - last * bits / rate) <= 1) {
+        return _mpegOffsets[0] + packet * bits / rate;
+    }
+    return span == last * _mpegSizes[0] ? _mpegOffsets[0] + packet * _mpegSizes[0] : -1;
+}
+
+// A seek ahead of the bytes here, before its first read: the walk goes on
+// from packet `packet` itself, with no wait for the frames between. Only in a
+// constant rate stream, with a frame of its rate exactly where that packet
+// belongs. Frames of another rate, damage, or a tag on the way almost always
+// leave it somewhere else. Otherwise nothing changes, and the walk waits for
+// every byte up to the packet. The same goes for a variable rate: a Xing
+// frame's table places a hundred times to a 256th of the file, about a second
+// in a song, so the position and the waveform would be off by as much.
+// TRAP: a frame in its place is no proof by itself. At 48 kHz most frame sizes
+// share a factor of 96, so a variable rate stream that starts on 128 even
+// frames passed, and landed seconds away. A stated count settles it: that
+// many packets of the rate must fill the bytes stated. A headerless stream
+// states neither. Tags between two joined files, or frames of another rate,
+// that add up to whole frames there put the packet off by that many.
+// One jump is held at a time. Another starts again from where the walk left
+// off, and so does a seek back into the packets jumped.
+- (void)jumpMPEGToPacket:(SInt64)packet {
+    // A nearer packet's walk would wait for less than the packets a jump needs.
+    if (!_availability || _mpegFramesPerPacket != 1152 || packet < kVibeMPEGSpacedPackets) {
+        return;
+    }
+    if (_mpegJumpTo == 0 && _mpegIndexed < kVibeMPEGSpacedPackets) {
+        [self indexMPEGThrough:kVibeMPEGSpacedPackets - 1];
+    }
+    BOOL jumped = _mpegJumpTo > 0;
+    SInt64 walked = jumped ? _mpegJumpFrom : _mpegIndexed, walk = jumped ? _mpegJumpWalk : _mpegWalk;
+    if (packet < walked || (jumped && packet >= _mpegJumpTo && packet < _mpegIndexed) || (!jumped && _mpegWalkEnded)) {
+        return;
+    }
+    SInt64 at = [self mpegOffsetOfPacket:packet walked:walked];
+    if (at < 0 || (_mpegCountedBytes > 0 && llabs([self mpegOffsetOfPacket:_mpegPacketCount walked:walked] - _mpegOffsets[0]
+                                                  - _mpegCountedBytes) >= _mpegSizes[0] / 2)) {
+        return;
+    }
+    SInt64 from = jumped && packet < _mpegJumpTo ? walk : _mpegWalk;
+    if (at <= from || at >= _mpegDataEnd || (SInt64)[_availability heldEndAt:(uint64_t)from] >= at) {
+        return;
+    }
+    static const SInt64 nearby[] = {0, 1, -1};
+    for (int i = 0; i < 3 && !_waitError; i++) {
+        VibeMPEGFrame frame;
+        SInt64 found = at + nearby[i];
+        if (![self mpegFrameAt:found frame:&frame] || frame.bitrate != _mpegFirstBitrate || ![self mpegFramesChainFrom:found]
+                || _waitError) {
+            continue;
+        }
+        _mpegJumpFrom = walked;
+        _mpegJumpWalk = walk;
+        _mpegJumpTo = _mpegIndexed = packet;
+        _mpegWalk = found;
+        _mpegWalkEnded = NO;
+        return;
+    }
 }
 
 // A COMM frame's body: encoding, language, description, text. UTF-16 ends
@@ -472,13 +559,59 @@ static BOOL VibeITunesGapless(AudioFileHandle *handle, SInt64 end, SInt64 *primi
     return found;
 }
 
-// The frames of a stream with no VBR header whose download runs: an estimate
-// from its first frames, the first kVibeMPEGEstimateFrames waited for as any
-// read is, and the rest already on disk. If they share the first's
-// bit rate, the count is what that rate gives the audio's bytes. Otherwise it
-// is the count at their average size. Either is an estimate, since a
-// headerless file can change rate after its intro. 0 when too few frames
-// walk.
+// Where the audio ends for an estimate: the data's end, less the tags after
+// the audio. They are an ID3v1 tag, APE tags and Lyrics3v2 tags, in any
+// order, and each states its length at its own end. Their bytes, a cover's
+// above all, would count as frames. A read-ahead fetches the end of the file
+// as soon as a read wants it. A transfer may not reach it until it
+// completes, so its tags are left out only when its tail is already here.
+- (SInt64)mpegEndBeforeTags {
+    SInt64 end = _mpegDataEnd;
+    // Two of each kind is more than any file holds.
+    for (int tags = 0; tags < 6; tags++) {
+        uint8_t tail[128] = {0};
+        SInt64 at = end - (SInt64)sizeof tail;
+        UInt32 got = 0;
+        if (at <= _mpegWalk || (_availability.partURL && (SInt64)[_availability heldEndAt:(uint64_t)at] < end)
+                || VibeHandleRead((__bridge void *)self, at, sizeof tail, tail, &got) != noErr || got != sizeof tail) {
+            break;
+        }
+        const uint8_t *ape = tail + sizeof tail - 32, *lyrics = tail + sizeof tail - 15;
+        SInt64 bytes = 0;
+        if (memcmp(tail, "TAG", 3) == 0) {
+            bytes = 128;
+        } else if (memcmp(ape, "APETAGEX", 8) == 0) {
+            // The size counts the footer, and not the header its flags state.
+            bytes = (SInt64)OSReadLittleInt32(ape, 12) + (OSReadLittleInt32(ape, 20) & 1u << 31 ? 32 : 0);
+            // It is the first of them as writers leave them. One with a cover
+            // reaches past the bytes fetched here, and looking before it would
+            // cost the first sound another fetch.
+            tags = 6;
+        } else if (memcmp(lyrics + 6, "LYRICS200", 9) == 0) {
+            for (int digit = 0; digit < 6; digit++) {
+                bytes = bytes * 10 + (lyrics[digit] >= '0' && lyrics[digit] <= '9' ? lyrics[digit] - '0' : 0);
+            }
+            bytes += 15;
+        }
+        // A damaged size reaches into the frames already walked.
+        if (bytes == 0 || bytes > end - _mpegWalk) {
+            break;
+        }
+        end -= bytes;
+    }
+    return end;
+}
+
+// The frames of a stream with no VBR header whose bytes are still coming,
+// from a transfer or a read-ahead: an estimate from its first frames, the
+// first kVibeMPEGEstimateFrames waited for as any read is, and the rest
+// already here. If they share the first's bit rate, the count is what that
+// rate gives the audio's bytes. Otherwise it is the count at their average
+// size. Either is an estimate, since a headerless file can change rate after
+// its intro. Frames sampled through the file would guess a variable rate
+// better, and are not read: seven samples took the median error of 23 songs
+// from 3.2% to 1.0%, and 1.8 MB more before the first sound. 0 when too few
+// frames walk.
 - (SInt64)estimateMPEGPacketsAtRate:(UInt32)rate {
     if (![self indexMPEGThrough:kVibeMPEGEstimateFrames - 1]) {
         return 0;
@@ -486,10 +619,15 @@ static BOOL VibeITunesGapless(AudioFileHandle *handle, SInt64 end, SInt64 *primi
     // From the audio's start, not the file's: a fetch by range can skip the
     // picture in a large tag before it.
     SInt64 audio = _mpegOffsets[0];
-    SInt64 limit = MIN(MIN(_size, (SInt64)[_availability writtenEndAt:(uint64_t)audio]), audio + kVibeMPEGEstimateBytes);
+    // The tags first: more of the head can arrive while the tail does.
+    SInt64 end = [self mpegEndBeforeTags];
+    if (_waitError) {
+        return 0;
+    }
+    SInt64 limit = MIN(MIN(end, (SInt64)[_availability heldEndAt:(uint64_t)audio]), audio + kVibeMPEGEstimateBytes);
     while (!_mpegWalkEnded && _mpegWalk + kVibeMPEGFrameCapacity <= limit && [self indexMPEGThrough:_mpegIndexed]) {
     }
-    UInt64 bytes = (UInt64)(_mpegDataEnd - audio);
+    UInt64 bytes = (UInt64)(end - audio);
     SInt64 walked = _mpegWalk - audio;
     if (!_mpegConstantBitrate || _mpegFirstBitrate == 0) {
         return walked > 0 ? (SInt64)((bytes * (UInt64)_mpegIndexed + (UInt64)walked / 2) / (UInt64)walked) : 0;
@@ -527,9 +665,10 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
 // states the frame count, and a LAME tag in it the encoder's priming and
 // remainder. An iTunSMPB comment in the tags states them too. A stated count
 // is trusted when it fits the file (below). The remainder is trimmed only
-// when the stream holds exactly the packets stated. A stream whose download
-// runs, without a count that fits, opens on an estimate
-// (estimateMPEGPacketsAtRate:). Otherwise the walk counts every frame at
+// when the stream holds exactly the packets stated. Without a count that
+// fits, a stream whose download runs, or a file read ahead from a network
+// mount, opens on an estimate (estimateMPEGPacketsAtRate:), since a count
+// would wait for the whole file. Otherwise the walk counts every frame at
 // open, as CoreAudio's parser did.
 //
 // CoreAudio's parser misses the Info frame of a mono or an MPEG-2 file, and
@@ -598,7 +737,8 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
             && counted >= stated * frame.smallest && counted <= stated * frame.largest + (statedBytes ? 0 : slack);
     if (fits) {
         packets = stated;
-    } else if (_availability.partURL && (estimate = [self estimateMPEGPacketsAtRate:frame.rate]) > 0 && !_mpegWalkEnded) {
+        _mpegCountedBytes = counted;
+    } else if (_availability && (estimate = [self estimateMPEGPacketsAtRate:frame.rate]) > 0 && !_mpegWalkEnded) {
         packets = kVibeMPEGPacketsUncounted;
     } else {
         estimate = 0;
@@ -651,7 +791,7 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
 }
 
 // An uncounted stream's count, settling its length: where the reads reached
-// the stream's end, or once the download is complete. The walk has counted
+// the stream's end, or once the rest of the file is here. The walk has counted
 // every frame either way.
 - (void)settleMPEGPacketCount:(SInt64)packets when:(NSString *)when {
     _mpegPacketCount = packets;
@@ -665,14 +805,33 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
             packets, packets > 0 ? 100.0 * (_mpegEstimate - packets) / packets : 0.0);
 }
 
+// Whether the walk's count would wait for nothing: the download is complete,
+// or a read-ahead holds every byte from the walk on. It never holds the whole
+// of a file longer than its span, since it drops the blocks behind its
+// reader, and the walk needs none of those.
+- (BOOL)mpegCountIsHere {
+    return _availability.partURL ? VibeHandleAwaitWhole(self, NO)
+                                 : (SInt64)[_availability heldEndAt:(uint64_t)_mpegWalk] >= _size;
+}
+
 // The walk reads every frame header it has not yet read, the rest of the
-// file, which takes a long mix tens of milliseconds from disk and a stream
-// the rest of its download, so it is paid only once downloaded.
-- (void)countMPEGPacketsOnDisk {
+// file, which takes a long mix tens of milliseconds once here and a stream
+// the rest of its download, so a read pays it only then (mpegCountIsHere).
+// TRAP: each of its reads moves a read-ahead's reader to the file's end, and
+// the bytes the decode reads next would be dropped behind it. So the reader
+// goes back.
+- (void)countMPEGPackets {
     uint64_t began = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    SInt64 reader = _mpegWalk;
+    if (_mpegNextPacket >= _mpegJumpFrom && _mpegNextPacket < _mpegJumpTo) {
+        reader = _mpegJumpWalk; // the next read walks on from there
+    } else if (_mpegNextPacket < _mpegIndexed) {
+        reader = _mpegOffsets[_mpegNextPacket];
+    }
     [self indexMPEGThrough:INT64_MAX];
+    [_availability noteReaderPosition:(uint64_t)reader];
     if (_mpegWalkEnded && _mpegIndexed > 0) {
-        [self settleMPEGPacketCount:_mpegIndexed when:[NSString stringWithFormat:@"once downloaded, counted from disk in %.1f ms",
+        [self settleMPEGPacketCount:_mpegIndexed when:[NSString stringWithFormat:@"with the rest of it here, counted in %.1f ms",
                                                        (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - began) / 1e6]];
     }
 }
@@ -707,14 +866,15 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
         }
         _mpegNextPacket = MIN(_mpegNextPacket, start);
     }
+    [self jumpMPEGToPacket:_mpegNextPacket];
     return [self reportWaitFault:error];
 }
 
 - (BOOL)readMPEGIntoBuffer:(AVAudioPCMBuffer *)buffer frameCount:(AVAudioFrameCount)wanted error:(NSError **)error {
-    if (atomic_load_explicit(&_lengthEstimated, memory_order_relaxed) && VibeHandleAwaitWhole(self, NO)) {
+    if (atomic_load_explicit(&_lengthEstimated, memory_order_relaxed) && [self mpegCountIsHere]) {
         // TRAP: here, on the one thread that reads the handle, since the
         // walk is not thread-safe: the app's voice bus's decode queue, or a waveform's.
-        [self countMPEGPacketsOnDisk];
+        [self countMPEGPackets];
     }
     UInt32 channels = _processingFormat.channelCount;
     BOOL interleaved = _processingFormat.isInterleaved;

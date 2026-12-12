@@ -353,6 +353,44 @@
     XCTAssertNil(_playError);
 }
 
+// An MP3 with no count on a share plays on an estimate, with only its head
+// and its last few KB read. Its duration settles once the rest is here, and
+// the next track follows its true last frame with no gap.
+- (void)testAnUncountedMP3OnAShareStartsOnAnEstimateAndSplicesExactly {
+    NSData *encoded = [NSData dataWithContentsOfURL:[self optionalFixture:@"vbr-noxing.mp3"]];
+    NSUInteger start = VibeID3v2Length(encoded, 0);
+    NSMutableData *bytes = [NSMutableData data];
+    while (bytes.length < 3 * kReadAheadBlock) {
+        [bytes appendData:[encoded subdataWithRange:NSMakeRange(start, encoded.length - start)]];
+    }
+    NSURL *source = [self writeBytes:bytes name:@"uncounted.mp3"];
+    NSURL *next = [self fixture:@"noise-48000-24-2.wav"];
+    NSMutableData *reference = [VibePCM([self read:source]) mutableCopy];
+    double exact = (double)(reference.length / 8) / 48000;
+    [reference appendData:VibePCM([self read:next])];
+    NSURL *first = [self networkCopyOf:source], *second = [self networkCopyOf:next];
+    [_script fail:EIO readsOf:first.lastPathComponent from:kReadAheadBlock until:bytes.length - 16 * 1024 - 1];
+    [self playOnTheDecodePoolBitPerfect:NO play:^{
+        self->_player.declick = NO;
+        [self play:first paused:NO position:0];
+    }];
+    [self settleUntil:^BOOL { return [self currentVoiceSnapshot].written >= 16384; }];
+    XCTAssertTrue(((AudioFileHandle *)[_player valueForKey:@"file"]).lengthIsEstimated, @"started before the rest is here");
+    XCTAssertEqual([self count:@"settled"], 0u);
+    [_script stopFailing];
+    [_player prefetchTrack:[VibeTestTrack withURL:second]];
+    [self settleUntil:^BOOL { return self->_player.gaplessArmed; }];
+    XCTAssertTrue([self renderUntil:^BOOL { return [self count:@"finish"] == 1; }]);
+    XCTAssertEqual([self count:@"settled"], 1u);
+    XCTAssertEqual([self count:@"advance"], 1u);
+    for (NSDictionary *event in _events) {
+        if ([event[@"event"] isEqual:@"settled"]) XCTAssertEqual([event[@"duration"] doubleValue], exact);
+    }
+    XCTAssertNil(_playError);
+    NSDictionary *comparison = VibeComparePCM(VibeAudibleFrames(reference, 2), VibeAudibleFrames(_capture, 2), 2, 0, 0);
+    XCTAssertTrue([comparison[@"pass"] boolValue], @"%@", comparison);
+}
+
 // A stream that stops still stalls while its queued successor, on a slow
 // share, keeps reading ahead. Only the file the voice reads counts as
 // progress. The successor's would hold the voice for as long as it fetched.
