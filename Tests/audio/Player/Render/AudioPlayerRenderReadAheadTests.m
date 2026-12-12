@@ -109,8 +109,9 @@
 }
 
 // Seeks beyond, inside and behind the blocks a read-ahead holds each land on
-// their frame. Beyond waits for a block never read, inside reads nothing,
-// and behind reads again a block the read-ahead dropped.
+// their frame. Beyond waits for a block never read. Inside and behind read
+// nothing: the file is shorter than the span, so no block of it is dropped.
+// AudioFileHandleReadAheadTests reads a dropped one again.
 - (void)testSeeksAroundAReadAheadsBlocksLandExactly {
     NSURL *url = [self networkNoiseOfSeconds:8 name:@"seeks.wav"];
     NSString *name = url.lastPathComponent;
@@ -137,11 +138,6 @@
                          skip:0 tolerance:0];
     };
     [_player seekToPosition:6.0];
-    // The thread drops blocks only after it installs one, at the reader's
-    // position from before that read. The seek's read must wait at 6.0 s
-    // before the stall is released. Otherwise the thread can fetch to the end
-    // at the old position, drop nothing, and still hold block 1 for the seek
-    // behind.
     [self settleUntil:^BOOL { return [self currentVoiceSnapshot].waitingForBytes; }];
     XCTAssertEqual([script readsOf:name at:8 * kReadAheadBlock], 0u, @"beyond what is held");
     [script releaseStalls];
@@ -151,10 +147,9 @@
     [_player seekToPosition:7.5];
     land(7.5, 2);
     XCTAssertEqual([script readsOf:name at:10 * kReadAheadBlock], 1u, @"inside what is held");
-    XCTAssertEqual([script readsOf:name at:kReadAheadBlock], 1u);
     [_player seekToPosition:1.0];
     land(1.0, 3);
-    XCTAssertEqual([script readsOf:name at:kReadAheadBlock], 2u, @"behind, dropped and read again");
+    XCTAssertEqual([script readsOf:name at:kReadAheadBlock], 1u, @"behind, and still held");
     XCTAssertNil(_playError);
 }
 
@@ -351,6 +346,45 @@
     XCTAssertEqual([self count:@"advance"], 1u);
     XCTAssertEqual([self count:@"finish"], 1u);
     XCTAssertNil(_playError);
+}
+
+// An MP3 with no count on a share plays on an estimate, with only its head
+// and its last few KB read. Its duration settles once the rest is here, and
+// the next track follows its true last frame with no gap.
+- (void)testAnUncountedMP3OnAShareStartsOnAnEstimateAndSplicesExactly {
+    NSData *encoded = [NSData dataWithContentsOfURL:[self optionalFixture:@"vbr-noxing.mp3"]];
+    NSUInteger start = VibeID3v2Length(encoded, 0);
+    NSMutableData *bytes = [NSMutableData data];
+    while (bytes.length < 3 * kReadAheadBlock) {
+        [bytes appendData:[encoded subdataWithRange:NSMakeRange(start, encoded.length - start)]];
+    }
+    NSURL *source = [self writeBytes:bytes name:@"uncounted.mp3"];
+    NSURL *next = [self fixture:@"noise-48000-24-2.wav"];
+    NSMutableData *reference = [VibePCM([self read:source]) mutableCopy];
+    double exact = (double)(reference.length / 8) / 48000;
+    [reference appendData:VibePCM([self read:next])];
+    NSURL *first = [self networkCopyOf:source], *second = [self networkCopyOf:next];
+    [_script fail:EIO readsOf:first.lastPathComponent from:kReadAheadBlock until:bytes.length - 16 * 1024 - 1];
+    [self playOnTheDecodePoolBitPerfect:NO play:^{
+        self->_player.declick = NO;
+        [self play:first paused:NO position:0];
+    }];
+    _blockSize = 4096; // half a minute of audio inside the hang guard
+    [self settleUntil:^BOOL { return [self currentVoiceSnapshot].written >= 16384; }];
+    XCTAssertTrue(((AudioFileHandle *)[_player valueForKey:@"file"]).lengthIsEstimated, @"started before the rest is here");
+    XCTAssertEqual([self count:@"settled"], 0u);
+    [_script stopFailing];
+    [_player prefetchTrack:[VibeTestTrack withURL:second]];
+    [self settleUntil:^BOOL { return self->_player.gaplessArmed; }];
+    XCTAssertTrue([self renderUntil:^BOOL { return [self count:@"finish"] == 1; }]);
+    XCTAssertEqual([self count:@"settled"], 1u);
+    XCTAssertEqual([self count:@"advance"], 1u);
+    for (NSDictionary *event in _events) {
+        if ([event[@"event"] isEqual:@"settled"]) XCTAssertEqual([event[@"duration"] doubleValue], exact);
+    }
+    XCTAssertNil(_playError);
+    NSDictionary *comparison = VibeComparePCM(VibeAudibleFrames(reference, 2), VibeAudibleFrames(_capture, 2), 2, 0, 0);
+    XCTAssertTrue([comparison[@"pass"] boolValue], @"%@", comparison);
 }
 
 // A stream that stops still stalls while its queued successor, on a slow

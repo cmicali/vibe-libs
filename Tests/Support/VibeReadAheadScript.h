@@ -31,6 +31,9 @@ static const uint64_t kReadAheadBlock = 256 * 1024;
 @property (nonatomic, readonly) dispatch_semaphore_t stalled;
 @property (nonatomic, readonly) dispatch_semaphore_t failed;
 @property (atomic) useconds_t throttle;
+// Each read also takes its bytes' time at this rate, as a slow link's does. 0
+// is no limit.
+@property (atomic) double bytesPerSecond;
 - (void)stallFrom:(uint64_t)offset;
 // Stalls only the reads of the file named `name`. Nil is every file's, as
 // stallFrom: is.

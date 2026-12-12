@@ -537,7 +537,9 @@ static float VibeOpusOutputGain(AudioFileID parser) {
     } else if (_availability && _readAheadEnd) {
         double rate = _processingFormat.sampleRate;
         double seconds = rate > 0 ? (double)self.length / rate : 0;
-        VibeNetworkReadAheadSizePlay(_availability, _readAheadEnd, VibeReadAheadSpanBytes((uint64_t)MAX(0, _size), seconds));
+        uint64_t size = (uint64_t)MAX(0, _size);
+        VibeNetworkReadAheadSizePlay(_availability, _readAheadEnd,
+                                     self.lengthIsEstimated ? VibeReadAheadSettlingSpanBytes(size) : VibeReadAheadSpanBytes(size, seconds));
     }
 }
 
@@ -577,6 +579,10 @@ static float VibeOpusOutputGain(AudioFileID parser) {
             return [self failWithError:error status:noErr description:@""];
         }
         _availability = VibeNetworkReadAheadStart(url, mount, &_readAheadEnd);
+        // Until the open returns (openedWithError:), only what it asks for is
+        // fetched. An open reads in jumps, past a cover or to the tail, and
+        // each would wait behind a block fetched ahead of the last one.
+        _availability.readAheadPaused = YES;
         // The thread's open and its first block, waited for as any read is.
         if (!VibeHandleAwait(self, 0, 1, NULL, 0, NULL)) {
             return [self failWithError:error status:noErr description:@""];
@@ -885,8 +891,9 @@ static BOOL VibeWAVContainsLegacyWavPack(AudioFileHandle *handle) {
     if (![self openParserWithError:error]) {
         return nil;
     }
-    // Again: the parser's open let it go, and the decoders' opens read too.
+    // Again: the parser's open let both go, and the decoders' opens read too.
     _openInterrupted = interrupted;
+    _availability.readAheadPaused = YES;
     OSStatus status = ExtAudioFileWrapAudioFileID(_parser, false, &_codec);
     if (status != noErr) {
         return [self failWithError:error status:status
@@ -1015,10 +1022,15 @@ static BOOL VibeWAVContainsLegacyWavPack(AudioFileHandle *handle) {
     if (!atomic_load(&_lengthEstimated)) {
         return YES;
     }
-    if (!VibeHandleAwaitWhole(self, YES)) {
+    // A read-ahead never holds a long file whole. Its count waits for each
+    // header as it walks, with no more held than the span.
+    if (_availability.partURL && !VibeHandleAwaitWhole(self, YES)) {
         return [self reportWaitFault:error];
     }
-    [self countMPEGPacketsOnDisk];
+    [self countMPEGPackets];
+    if (_waitError) {
+        return [self reportWaitFault:error];
+    }
     if (atomic_load(&_lengthEstimated)) {
         if (error) {
             *error = VibeHandleError(kAudioFileInvalidFileError, [NSString stringWithFormat:@"%@ could not be counted", _url.lastPathComponent]);
@@ -1040,14 +1052,16 @@ static BOOL VibeWAVContainsLegacyWavPack(AudioFileHandle *handle) {
 
 // A reading open's last word: one a wait ended opened nothing, whatever the
 // decoders made of the reads it lost. A read-ahead's reader is then placed at
-// the head. The open may have read the tail last, and the thread fetches
-// ahead of the reader's position.
+// the head, or at an MP3's first frame, past its cover. The open may have
+// read the tail last, and the thread fetches ahead of the reader's position,
+// which it only starts to do here.
 - (instancetype)openedWithError:(NSError **)error {
     _openInterrupted = nil;
     if (_waitError) {
         return [self failWithError:error status:noErr description:@""];
     }
-    [_availability noteReaderPosition:0];
+    [_availability noteReaderPosition:_mpeg ? (uint64_t)(_mpegIndexed > 0 ? _mpegOffsets[0] : _mpegWalk) : 0];
+    _availability.readAheadPaused = NO;
     return self;
 }
 

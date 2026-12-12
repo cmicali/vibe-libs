@@ -30,7 +30,7 @@
         // Held by the hook until removeHook.
         VibeReadAheadScript *script = self;
         [AudioFileHandle debugSetBeforeRead:^int(NSURL *url, uint64_t offset, uint64_t length) {
-            return [url.path containsString:marker] ? [script beforeReadOf:url.lastPathComponent at:offset] : 0;
+            return [url.path containsString:marker] ? [script beforeReadOf:url.lastPathComponent at:offset length:length] : 0;
         }];
     }
     return self;
@@ -147,8 +147,9 @@
     return reads;
 }
 
-- (int)beforeReadOf:(NSString *)name at:(uint64_t)offset {
-    useconds_t throttle = self.throttle;
+- (int)beforeReadOf:(NSString *)name at:(uint64_t)offset length:(uint64_t)length {
+    double rate = self.bytesPerSecond;
+    useconds_t throttle = self.throttle + (rate > 0 ? (useconds_t)((double)length / rate * 1e6) : 0);
     if (throttle) {
         usleep(throttle);
     }

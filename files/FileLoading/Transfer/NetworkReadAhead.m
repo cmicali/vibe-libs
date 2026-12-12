@@ -21,8 +21,10 @@
 // The read-ahead (VibeReadAheadRun) fetches 256 KB blocks up to its
 // availability's span ahead of the reader. That is 8 MB until a play's handle
 // sizes it (VibeReadAheadSpanBytes). It keeps one block behind the reader's.
-// An MP3 seek's preroll and dr_flac's bisection read back over it.
-enum { kVibeReadAheadBlock = 256 * 1024 };
+// An MP3 seek's preroll and dr_flac's bisection read back over it. A range
+// that ends the file and fits in kVibeReadAheadTagBytes comes on its own: at
+// 1.2 MB/s it takes 14 ms, and a whole block takes 220.
+enum { kVibeReadAheadBlock = 256 * 1024, kVibeReadAheadTagBytes = 16 * 1024 };
 // A failed read is tried again this long after, until the handle goes.
 static const NSTimeInterval kVibeReadAheadRetrySeconds = 1;
 // Read-ahead threads whose handle is gone while they are still inside a read,
@@ -259,7 +261,10 @@ static void VibeReadAheadRun(CloudFileAvailability *availability, NSURL *url, NS
         if (held < wantedEnd) {
             // A partial read can leave the held end inside the range. The
             // fetch then starts there and fetches no byte twice.
-            start = held == wantedOffset ? held / kVibeReadAheadBlock * kVibeReadAheadBlock : held;
+            // A short range at the file's end is a tag's, and an open waits
+            // for it. It comes with little more than itself.
+            uint64_t round = wantedEnd == end && wantedEnd - held <= kVibeReadAheadTagBytes ? kVibeReadAheadTagBytes : kVibeReadAheadBlock;
+            start = held == wantedOffset ? held / round * round : held;
             stop = MIN((wantedEnd + kVibeReadAheadBlock - 1) / kVibeReadAheadBlock * kVibeReadAheadBlock, end);
         } else if (!availability.readAheadPaused) {
             start = [availability heldEndAt:position / kVibeReadAheadBlock * kVibeReadAheadBlock];
@@ -285,7 +290,11 @@ static void VibeReadAheadRun(CloudFileAvailability *availability, NSURL *url, NS
             [availability installBlock:bytes atOffset:start];
             uint64_t behind = position / kVibeReadAheadBlock * kVibeReadAheadBlock;
             behind = behind >= kVibeReadAheadBlock ? behind - kVibeReadAheadBlock : 0;
-            [availability dropBlocksOutsideRangeAt:behind length:position + span - behind];
+            // Only past the span's worth: an open that reads the tail still
+            // needs the audio it found behind a large cover.
+            if (availability.windowLength > span) {
+                [availability dropBlocksOutsideRangeAt:behind length:position + span - behind];
+            }
         }
         until = NSDate.distantPast;
         // TRAP: a network mount can read 0 bytes short of the size while it

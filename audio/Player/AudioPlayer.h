@@ -398,9 +398,9 @@ openRequestIdentifier:(uint64_t)openRequestIdentifier;
     didChangeBufferingNotice:(BOOL)shown
                     forTrack:(id<VibePlayableItem>)track;
 
-// Main thread, once, when the current play's duration settles: a streaming
-// MP3 opened on an estimated length (AudioFileHandle.lengthIsEstimated) has
-// counted its frames. Only the total moved; the position did not.
+// Main thread, once, when the current play's duration settles: an MP3 that
+// streams or is read ahead, opened on an estimated length
+// (AudioFileHandle.lengthIsEstimated), has counted its frames. Only the total moved; the position did not.
 - (void)audioPlayer:(AudioPlayer *)audioPlayer didSettleDurationOfTrack:(id<VibePlayableItem>)track;
 
 // Main thread, when outputIdle becomes YES after the idle stop or an iOS

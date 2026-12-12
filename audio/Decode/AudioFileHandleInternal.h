@@ -88,6 +88,13 @@ enum { kVibeReadBlock = 64 * 1024, kVibeStreamReadSmall = 4096, kVibeStreamReadF
     SInt64 _mpegWalk;
     SInt64 _mpegDataEnd;
     BOOL _mpegWalkEnded;
+    // A seek that jumped ahead of the walk (jumpMPEGToPacket:): the packets
+    // from _mpegJumpFrom up to _mpegJumpTo were never walked, and their
+    // entries above hold nothing. The first of them starts at _mpegJumpWalk.
+    // _mpegJumpTo is 0 with no jump.
+    SInt64 _mpegJumpFrom;
+    SInt64 _mpegJumpTo;
+    SInt64 _mpegJumpWalk;
     // What every frame of the stream shares (VibeMPEGFrame.fixed).
     UInt32 _mpegFixed;
     UInt32 _mpegFirstBitrate;
@@ -102,6 +109,7 @@ enum { kVibeReadBlock = 64 * 1024, kVibeStreamReadSmall = 4096, kVibeStreamReadF
     UInt32 _headerFrameLength;
     NSString *_headerFrameEncoder;
     SInt64 _mpegPacketCount;
+    SInt64 _mpegCountedBytes; // a trusted stated count's packets fill these, 0 with none
     SInt64 _mpegEstimate;    // an uncounted stream's packets at open, for the settle's log
     _Atomic bool _lengthEstimated;
     SInt64 _mpegNextPacket;
@@ -175,7 +183,7 @@ enum { kVibeReadBlock = 64 * 1024, kVibeStreamReadSmall = 4096, kVibeStreamReadF
 
 - (BOOL)openMPEGFrom:(SInt64)start to:(SInt64)end junk:(BOOL)junk interleaved:(BOOL)interleaved;
 - (BOOL)openMPEGInWAVInterleaved:(BOOL)interleaved;
-- (void)countMPEGPacketsOnDisk;
+- (void)countMPEGPackets;
 - (BOOL)seekMPEGToFrame:(AVAudioFramePosition)frame error:(NSError **)error;
 - (BOOL)readMPEGIntoBuffer:(AVAudioPCMBuffer *)buffer frameCount:(AVAudioFrameCount)wanted error:(NSError **)error;
 

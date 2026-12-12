@@ -142,7 +142,7 @@ typedef NS_ENUM(NSInteger, CloudFileAvailabilityWait) {
           readerPosition:(uint64_t *)position;
 // Moves the reader's position and wakes the writer. A transfer ignores it.
 - (void)noteReaderPosition:(uint64_t)offset;
-// Set while the reader's reads are interrupted. The writer then fetches only
+// Set while a reader opens, and while its reads are interrupted. The writer then fetches only
 // a range a wait wants. Clearing it wakes the writer's wait for work. A
 // transfer ignores it.
 @property (nonatomic) BOOL readAheadPaused;
