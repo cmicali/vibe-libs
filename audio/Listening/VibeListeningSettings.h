@@ -72,7 +72,7 @@ typedef NS_OPTIONS(NSUInteger, VibeEQOptions) {
 typedef struct {
     // Linear amplitudes. The first two channels are L and R. Mono repeats L.
     float sample[2], rms[2], truePeak[2];
-    float peak, gainReductionDB, matchDB;
+    float peak, gainReductionDB;
 } VibeOutputLevels;
 
 @interface VibeListeningSettings : NSObject <NSCopying, NSMutableCopying, NSSecureCoding>

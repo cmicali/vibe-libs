@@ -25,6 +25,7 @@ static BOOL VibeBandTypeIsPass(VibeEQBandType type) {
 // The plist names stay fixed, since an app keeps them in its defaults.
 static NSString *const kTypeNames[] = {@"peak", @"lowShelf", @"highShelf", @"lowPass", @"highPass"};
 static NSString *const kCrossfeedNames[] = {@"off", @"light", @"medium", @"strong"};
+static const VibeEQOptions kSupportedOptions = VibeEQAdaptiveQ | VibeEQNaturalTreble | VibeEQPeakLimiter;
 
 #define VibeCount(array) ((NSInteger)(sizeof(array) / sizeof(*(array))))
 
@@ -300,7 +301,7 @@ static double VibeHoldBalance(double balance) {
 
 - (nullable instancetype)initWithCoder:(NSCoder *)coder {
     self = [self init];
-    if ([coder containsValueForKey:@"eqOptions"]) _eqOptions = [coder decodeIntegerForKey:@"eqOptions"] & 7;
+    if ([coder containsValueForKey:@"eqOptions"]) _eqOptions = [coder decodeIntegerForKey:@"eqOptions"] & kSupportedOptions;
     _eqEnabled = [coder decodeBoolForKey:@"eqEnabled"];
     _bands = VibeHoldBands([coder decodeArrayOfObjectsOfClass:[VibeEQBand class] forKey:@"bands"]);
     _preampAutomatic =
@@ -339,7 +340,7 @@ static double VibeHoldBalance(double balance) {
         return self;
     }
     NSDictionary *plist = propertyList;
-    _eqOptions = (NSUInteger)VibeHold(VibeNumber(plist, @"eqOptions", 0), 0, 7, 0);
+    _eqOptions = (NSUInteger)VibeHold(VibeNumber(plist, @"eqOptions", 0), 0, kSupportedOptions, 0);
     _eqEnabled = VibeBool(plist, @"eqEnabled", NO);
     NSMutableArray *bands = [NSMutableArray array];
     id bandList = plist[@"bands"];
@@ -438,7 +439,7 @@ static double VibeHoldBalance(double balance) {
 @dynamic eqOptions, eqEnabled, bands, preampAutomatic, preampDB, crossfeed, mono, swapChannels, balance;
 
 - (void)setEqOptions:(VibeEQOptions)options {
-    _eqOptions = options & 7;
+    _eqOptions = options & kSupportedOptions;
 }
 
 - (void)setEqEnabled:(BOOL)eqEnabled {

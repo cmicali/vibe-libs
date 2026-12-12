@@ -33,6 +33,20 @@
     return (frames + 255) / 256 * 256; // the first whole slice the declick has left
 }
 
+- (void)testClosingTheMeterRemovesAStageUsedOnlyForMetering {
+    [self makePlayerWithBitPerfect:NO];
+    [self playTrack:[VibeTestTrack withURL:_files[1]]];
+    for (NSNumber *enabled in @[@NO, @YES, @NO, @YES]) {
+        _player.outputMeterEnabled = enabled.boolValue;
+        [self render:4096];
+        XCTAssertEqual(_player.outputLevels.peak > 0, enabled.boolValue);
+        XCTAssertFalse(_player.soundEffectsProcessing);
+        NSArray *stages = [_player.audioPathSnapshot filteredArrayUsingPredicate:
+            [NSPredicate predicateWithFormat:@"stage == %@", @"listening"]];
+        XCTAssertEqualObjects(stages.firstObject[@"present"], enabled);
+    }
+}
+
 - (void)testTheClipWarningFollowsTheVolumeRampBeforeDither {
     [self makePlayerWithBitPerfect:NO];
     _player.volume = 0.5f;
@@ -53,9 +67,11 @@
     XCTAssertFalse(_player.listeningClipping);
     XCTAssertEqualWithAccuracy(_player.outputLevels.peak, VibeCodedSample(1, 13311) * 10 / 8, 0.003);
     XCTAssertEqual(_player.outputLevels.gainReductionDB, 0);
+    _player.outputMeterEnabled = NO;
     _player.volume = 1;
     [self render:8192];
     XCTAssertTrue(_player.listeningClipping);
+    XCTAssertEqual(_player.outputLevels.peak, 0);
 }
 
 #pragma mark - Dither

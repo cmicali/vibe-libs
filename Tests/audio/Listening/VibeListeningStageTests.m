@@ -969,6 +969,19 @@ static void ReferenceBS2B(double cutHz, double feedDB, double rate, float *left,
     }
 }
 
+- (void)testMeterSkipsHiddenAudioAndStartsWithAnEmptyHistory {
+    VibeListeningStage *stage = [self stageWithChannels:2 rate:48000 settings:EQ(@[])];
+    NSArray *planes = Planes(2, 4800);
+    Plane(planes, 0)[100] = 0.75f;
+    RenderPlanes(stage, planes, 256);
+    XCTAssertEqual(VibeListeningStageLevels(stage).truePeak[0], 0.75f);
+    VibeListeningStageSetMeterEnabled(stage, NO);
+    RenderPlanes(stage, planes, 256);
+    VibeListeningStageSetMeterEnabled(stage, YES);
+    RenderPlanes(stage, Planes(2, 480), 256);
+    XCTAssertEqual(VibeListeningStageLevels(stage).truePeak[0], 0);
+}
+
 - (void)testMeterRetainsASingleSampleAndClearsAfterSilence {
     VibeListeningStage *stage = [self stageWithChannels:2 rate:48000 settings:EQ(@[])];
     NSArray *planes = Planes(2, 14400);

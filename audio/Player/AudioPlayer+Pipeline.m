@@ -697,7 +697,10 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     VibeListeningStage *listening = atomic_load_explicit(&_masterBus->listening, memory_order_relaxed);
     BOOL fits = listening && VibeListeningStageChannels(listening) == channels
             && VibeListeningStageSampleRate(listening) == format.sampleRate;
-    if (listening && (!allowed || !fits)) {
+    // A stage created just for the meter has no program to fade out.
+    BOOL needsEffects = !settings.neutral;
+    BOOL wanted = needsEffects || _outputMeterWanted;
+    if (listening && (!allowed || !fits || (!wanted && !_listeningPublished))) {
         // A UI meter read holds this lock until it has copied the snapshot.
         os_unfair_lock_lock(&_stateLock);
         VibeListeningStage *old = atomic_exchange_explicit(&_masterBus->listening, NULL, memory_order_seq_cst);
@@ -706,20 +709,17 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
         listening = NULL;
         _listeningPublished = nil;
     }
-    if (allowed) {
-        // The output meter follows the music even with the EQ bypassed.
-        if (!listening && (_outputMeterWanted || !settings.neutral)) {
-            listening = VibeListeningStageCreate(channels, format.sampleRate);
-            if (!listening) {
-                LogError(@"AudioPlayer: no listening stage for %u channels at %.0f Hz", channels, format.sampleRate);
-            }
-            else {
-                atomic_store_explicit(&_masterBus->listening, listening, memory_order_release);
-            }
+    BOOL create = !listening && allowed && wanted;
+    if (create) {
+        listening = VibeListeningStageCreate(channels, format.sampleRate);
+        if (!listening) {
+            LogError(@"AudioPlayer: no listening stage for %u channels at %.0f Hz", channels, format.sampleRate);
         }
+    }
+    if (listening) {
+        VibeListeningStageSetMeterEnabled(listening, _outputMeterWanted);
         // Every open re-applies, so only a change builds new filters.
-        if (listening) VibeListeningStageSetMeterEnabled(listening, _outputMeterWanted);
-        if (listening && ![settings isEqual:_listeningPublished]) {
+        if ((needsEffects || _listeningPublished) && ![settings isEqual:_listeningPublished]) {
             if (VibeListeningStageSetSettings(listening, settings)) {
                 _listeningPublished = settings;
             }
@@ -727,6 +727,7 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
                 LogError(@"AudioPlayer: no listening filters; the last settings play on");
             }
         }
+        if (create) atomic_store_explicit(&_masterBus->listening, listening, memory_order_release);
     }
     [self updateListeningClippingOnQueue];
 }

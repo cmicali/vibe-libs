@@ -106,7 +106,6 @@ struct VibeListeningProgram {
     // The channel tools act on the first two channels, with two or more.
     BOOL swap, mono, crossfeed, balance;
     double preamp;               // linear
-    double inputPower, outputPower, memory;
     float balanceLeft, balanceRight;
     VibeCrossfeedFilter crossfeedFilter;
     uint32_t bandCount;
@@ -187,7 +186,6 @@ static VibeListeningProgram *VibeListeningProgramCreate(VibeListeningSettings *s
     program->bandCount = bandCount;
     memcpy(program->filters, filters, bandCount * sizeof(VibeListeningBiquad));
     memcpy(program->bands, bands, bandCount * sizeof(VibeListeningBand));
-    program->memory = exp(-1.0 / sampleRate);
     program->preamp = pow(10.0, preampDB / 20.0);
     program->swap = stereo && settings.swapChannels;
     program->mono = stereo && settings.mono;
@@ -246,7 +244,7 @@ struct VibeListeningStage {
     VibeMeterPhases interpolator[kMeterTaps];
     uint32_t windowFrames;
     _Atomic uint32_t revision;
-    _Atomic float samples[2], rms[2], truePeak[2], reduction, match;
+    _Atomic float samples[2], rms[2], truePeak[2], reduction;
     _Atomic bool delayed, meterEnabled;
     uint32_t channels;
     double sampleRate;
@@ -318,7 +316,6 @@ VibeListeningStage *VibeListeningStageCreate(uint32_t channels, double sampleRat
         for (int j = 0; j < kMeterTaps; j++) stage->interpolator[j][phase] /= total;
     }
     atomic_init(&stage->reduction, 0);
-    atomic_init(&stage->match, 0);
     atomic_init(&stage->delayed, false);
     atomic_init(&stage->meterEnabled, true);
     // Windowed sinc interpolation at the three fractional sample times.
@@ -415,6 +412,7 @@ void VibeListeningStageSetMeterEnabled(VibeListeningStage *stage, BOOL enabled) 
 VibeOutputLevels VibeListeningStageLevels(const VibeListeningStage *stage) {
     // The audio thread never waits. Retry if it published during the read.
     VibeOutputLevels levels = {0};
+    if (!atomic_load(&stage->meterEnabled)) return levels;
     for (;;) {
         uint32_t revision = atomic_load(&stage->revision);
         if (revision & 1) continue;
@@ -427,7 +425,6 @@ VibeOutputLevels VibeListeningStageLevels(const VibeListeningStage *stage) {
         if (atomic_load(&stage->revision) == revision) break;
     }
     levels.peak = fmaxf(levels.sample[0], levels.sample[1]);
-    levels.matchDB = atomic_load(&stage->match);
     return levels;
 }
 
@@ -493,8 +490,6 @@ static void VibeListeningEQ(VibeListeningProgram *program, double *state, float 
         state[2 * b + 1] = fabs(s1) < kDenormalFloor ? 0 : s1;
     }
     for (uint32_t i = 0; i < frames; i++) {
-        program->inputPower += samples[i] * samples[i];
-        program->outputPower += work[i] * work[i];
         samples[i] = (float)work[i];
     }
 }
@@ -528,9 +523,6 @@ static void VibeListeningProgramRun(VibeListeningProgram *program, float *const 
     float *left = buffers[0], *right = channels >= 2 ? buffers[1] : buffers[0];
     VibeListeningSwapAndMono(left, right, program->swap, program->mono, frames);
     if (program->bandCount > 0 || program->preamp != 1.0) {
-        double decay = pow(program->memory, frames);
-        program->inputPower *= decay;
-        program->outputPower *= decay;
         for (uint32_t c = 0; c < channels; c++) {
             VibeListeningEQ(program, program->state + (size_t)c * program->bandCount * 2, buffers[c], frames);
         }
@@ -727,8 +719,6 @@ static uint32_t VibeListeningPlanStep(const VibeListeningStage *stage, VibeListe
         band.settleFrames = VibeListeningSettleFrames(step->filters[b], sampleRate);
         step->bands[b] = band;
     }
-    step->memory = to->memory;
-    step->inputPower = step->outputPower = 0;
     step->options = to->options;
     step->bandCount = count;
     step->preamp = VibeListeningLogStep(from->preamp, to->preamp, share);
@@ -867,9 +857,6 @@ BOOL VibeListeningStageRender(VibeListeningStage *stage, float *const *channels,
     stage->hurried = stage->hurried && !stage->resting;
     stage->rendered++;
     atomic_store_explicit(&stage->engaged, stage->resting ? 0 : 1, memory_order_relaxed);
-    VibeListeningProgram *p = stage->current;
-    float match = p && p->inputPower > 1e-8 ? (float)(10 * log10(fmax(1e-12, p->outputPower / p->inputPower))) : 0;
-    atomic_store_explicit(&stage->match, fminf(0, fmaxf(-24, match)), memory_order_relaxed);
     atomic_store_explicit(&stage->renders, stage->rendered, memory_order_relaxed);
     return changed;
 }
@@ -987,8 +974,10 @@ BOOL VibeListeningStageOutput(VibeListeningStage *s, float *const *channels, uin
         VibePublishOutput(s);
     }
     if (s->resting && !process && !meter) {
-        s->lastClipFrame = 0;
-        atomic_store(&s->reportLastClipFrame, 0);
+        if (s->lastClipFrame) {
+            s->lastClipFrame = 0;
+            atomic_store(&s->reportLastClipFrame, 0);
+        }
         return NO;
     }
     for (uint32_t i = 0; i < frames; i++) {
@@ -1002,7 +991,7 @@ BOOL VibeListeningStageOutput(VibeListeningStage *s, float *const *channels, uin
             }
         }
     }
-    if (!on && s->blend == 0) {
+    if (!on && s->blend == 0 && s->filled) {
         s->filled = s->position = 0;
         s->gain = s->blockGain = s->previousGain = 1;
         s->attack = 0;
