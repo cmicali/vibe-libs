@@ -528,6 +528,10 @@ NSString *VibeRightTimeText(NSTimeInterval position, NSTimeInterval duration) {
 }
 
 - (void)updatePlaybackUI {
+    [self updatePlaybackUIForTick:NO];
+}
+
+- (void)updatePlaybackUIForTick:(BOOL)tick {
     // A model that says nothing allows a scrub.
     [_boundPage setScrubbingAvailable:(![_playback respondsToSelector:@selector(scrubbingAvailable)]
                                        || _playback.scrubbingAvailable)];
@@ -555,7 +559,10 @@ NSString *VibeRightTimeText(NSTimeInterval position, NSTimeInterval duration) {
             _elapsedLabel.text = elapsed;
         }
         _remainingTimeControl.text = VibeRightTimeText(position, duration);
-        if (!_playback.seekInFlight) {
+        // A coarse tick between frames would snap the moving waveform
+        // back to the audio buffer's position. A sheet stops scrollTick:.
+        BOOL frameOwnsProgress = tick && _scrollLink && !_scrollLink.paused && !self.presentedViewController;
+        if (!frameOwnsProgress && !_playback.seekInFlight) {
             _boundPage.scrubProgress = position / duration;
         }
     }
@@ -724,7 +731,7 @@ NSString *VibeRightTimeText(NSTimeInterval position, NSTimeInterval duration) {
 }
 
 - (void)playbackDidTick:(id<VibePlayerCardPlayback>)playback {
-    [self updatePlaybackUI];
+    [self updatePlaybackUIForTick:YES];
 }
 
 #pragma mark - VibePlayerCardObserver: the current track's open
