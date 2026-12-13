@@ -866,6 +866,7 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     [self updateBufferingOnQueue];
     [self maybeCrossfadeIntoParkOnQueue];
     [self updateListeningClippingOnQueue];
+    [self publishOutputLatencyOnQueue];
     [self noteDrainOnQueue];
     [self updateDrainTimerOnQueue];
 }

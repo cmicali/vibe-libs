@@ -116,6 +116,7 @@ static inline int64_t VibeTrackEndFrameInFile(id<VibePlayableItem> track, AudioF
     uint64_t                _promotedBaseFrames; // bus frames the voice consumed before its current file began
     BOOL                    _gaplessArmedForUI;
     BOOL                    _outputAudioActive;
+    NSTimeInterval          _outputLatency;     // publishOutputLatencyOnQueue
     BOOL                    _buffering;         // the current voice held for its stream's bytes (updateBufferingOnQueue)
     BOOL                    _bufferingNoticeShown; // the buffering notice is due (setBufferingNoticeOnQueue:)
     // The stall's park: Paused with no voice and no file, the window and rate
@@ -324,6 +325,9 @@ static inline int64_t VibeTrackEndFrameInFile(id<VibePlayableItem> track, AudioF
 // Recomputes and, on an edge, publishes the output-liveness fold: the output
 // running and either the current voice playing or a retiring voice alive.
 - (void)refreshOutputAudioActiveOnQueue;
+// Publishes outputLatency, read from the unit's fields and the stages'
+// atomics. The liveness fold and every drain call it.
+- (void)publishOutputLatencyOnQueue;
 // Publishes outputIdle; only the YES edge reaches the delegate.
 - (void)publishOutputIdleOnQueue:(BOOL)idle;
 

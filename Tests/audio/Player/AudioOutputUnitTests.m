@@ -427,6 +427,57 @@ static int32_t VibeGate(AudioOutputUnit *unit) {
     [unit stop];
 }
 
+// The unit's queue reads the bound device's delays after the bind. The
+// buffer is never empty, and a speaker's delay is well under a second. A
+// machine with no output device skips.
+- (void)testABindToTheDefaultOutputReadsItsLatencies {
+    AudioObjectPropertyAddress address = { kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal,
+                                           kAudioObjectPropertyElementMain };
+    AudioDeviceID device = kAudioObjectUnknown;
+    UInt32 size = sizeof(device);
+    OSStatus status = AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, NULL, &size, &device);
+    if (status != noErr || device == kAudioObjectUnknown) {
+        XCTSkip(@"no default output device");
+    }
+    AudioOutputUnit *unit = [[AudioOutputUnit alloc] init];
+    XCTAssertEqual(unit.presentationLatency, 0.0);
+    XCTAssertEqual(unit.bufferLatency, 0.0);
+    [unit bindToDevice:device];
+    [unit waitUntilIdle];
+    XCTAssertGreaterThan(unit.bufferLatency, 0.0);
+    XCTAssertGreaterThanOrEqual(unit.presentationLatency, 0.0);
+    XCTAssertLessThan(unit.presentationLatency + unit.bufferLatency, 5.0);
+
+    // A buffer this process asks for is its own, so the bound unit's device
+    // listener sees the change, with no new bind or start. The HAL reports
+    // it on main unless something in the process set the HAL's run loop to
+    // NULL, so the wait runs the run loop. It is put back.
+    AudioObjectPropertyAddress bufferAddress = { kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal,
+                                                 kAudioObjectPropertyElementMain };
+    UInt32 frames = 0;
+    size = sizeof(frames);
+    if (AudioObjectGetPropertyData(device, &bufferAddress, 0, NULL, &size, &frames) == noErr && frames > 0) {
+        NSTimeInterval before = unit.bufferLatency;
+        UInt32 doubled = frames * 2, landed = 0;
+        size = sizeof(landed);
+        if (AudioObjectSetPropertyData(device, &bufferAddress, 0, NULL, sizeof(doubled), &doubled) == noErr
+                && AudioObjectGetPropertyData(device, &bufferAddress, 0, NULL, &size, &landed) == noErr && landed > frames) {
+            NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:VIBE_TEST_HANG_TIMEOUT];
+            while (unit.bufferLatency == before && deadline.timeIntervalSinceNow > 0) {
+                [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+            }
+            NSTimeInterval seen = unit.bufferLatency;
+            AudioObjectSetPropertyData(device, &bufferAddress, 0, NULL, sizeof(frames), &frames);
+            XCTAssertGreaterThan(seen, before, @"the listener read the larger buffer");
+        }
+    }
+
+    [unit forgetDevice];
+    [unit waitUntilIdle];
+    XCTAssertEqual(unit.presentationLatency, 0.0, @"an unbound unit has no delay");
+    XCTAssertEqual(unit.bufferLatency, 0.0);
+}
+
 - (void)testOutputUnitIsUnboundAtInitAndStopsSafelyBeforeAnyStart {
     AudioOutputUnit *unit = [[AudioOutputUnit alloc] init];
     XCTAssertNotNil(unit);

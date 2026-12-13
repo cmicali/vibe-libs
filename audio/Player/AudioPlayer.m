@@ -1750,6 +1750,7 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
     BOOL changed = _outputAudioActive != active;
     _outputAudioActive = active;
     os_unfair_lock_unlock(&_stateLock);
+    [self publishOutputLatencyOnQueue];
 #if TARGET_OS_OSX
     // Every publication and voice end funnels here: the bit-perfect report's
     // "a track is playing" edge.
@@ -1766,10 +1767,30 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
     });
 }
 
+// A unit's latencies are fields its own queue fills, so a drain after a bind,
+// configure or start settles the sum. TRAP: a stopped output keeps the last
+// sum. A rebuild stops and restarts the output, and a 0 in between would
+// jump a synced display by the whole delay. Only the idle edge and
+// termination zero it.
+- (void)publishOutputLatencyOnQueue {
+    BOOL rendering = [self renderingOnQueue];
+    if (!rendering && !_terminating) {
+        return;
+    }
+    NSTimeInterval latency = rendering ? _outputUnit.presentationLatency + _outputUnit.bufferLatency
+            + [self varispeedLatencyOnQueue] + [self loudnessLatencyOnQueue] + [self listeningLatencyOnQueue] : 0;
+    os_unfair_lock_lock(&_stateLock);
+    _outputLatency = latency;
+    os_unfair_lock_unlock(&_stateLock);
+}
+
 - (void)publishOutputIdleOnQueue:(BOOL)idle {
     os_unfair_lock_lock(&_stateLock);
     BOOL changed = _outputIdle != idle;
     _outputIdle = idle;
+    if (idle) {
+        _outputLatency = 0;
+    }
     os_unfair_lock_unlock(&_stateLock);
     if (!changed || !idle) {
         return;

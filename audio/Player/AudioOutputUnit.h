@@ -65,15 +65,18 @@ typedef OSStatus (*VibeOutputRenderProc)(void * _Nullable refCon, const AudioTim
 // the receiver stops the unit.
 @property (atomic, copy, nullable) void (^failureHandler)(NSError * _Nullable error, uint64_t runGeneration, BOOL bindRefused);
 // Device plus stream latency and the safety offset, in seconds; on iOS the
-// session's output latency, read live, as the route's rate is before every
-// start. TRAP: on macOS a field the unit's queue fills after each bind,
-// configure and start, never a live read: a hung
-// device held the player queue 30 s per HAL read.
+// session's output latency. TRAP: a field the unit's queue fills after each
+// bind, configure and start, and on macOS when the bound device changes its
+// latency, safety offset or buffer size. Never a live read: a hung device
+// held the player queue 30 s per HAL read.
 @property (atomic, readonly) NSTimeInterval presentationLatency;
 // The device's IO buffer at its nominal rate, in seconds — the cycle the
 // unit renders ahead of the device — read as presentationLatency is; on iOS
 // the session's IO buffer duration.
 @property (atomic, readonly) NSTimeInterval bufferLatency;
+// Has the unit's queue read both again. For a route change on iOS, which
+// moves the session's figures under a running unit.
+- (void)readLatencies;
 // The unit's input channel map onto the device's stream, as its queue read it
 // after the last bind or configure; nil before one, or when unreadable. For
 // the bit-perfect report, which must not wait on the unit's queue.

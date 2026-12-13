@@ -55,6 +55,13 @@
     return active;
 }
 
+- (NSTimeInterval)outputLatency {
+    os_unfair_lock_lock(&_stateLock);
+    NSTimeInterval latency = _outputLatency;
+    os_unfair_lock_unlock(&_stateLock);
+    return latency;
+}
+
 - (BOOL)outputIdle {
     os_unfair_lock_lock(&_stateLock);
     BOOL idle = _outputIdle;
