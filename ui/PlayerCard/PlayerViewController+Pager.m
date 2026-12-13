@@ -331,6 +331,11 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
                    tempoInfo:cell.styledTempo.string ?: [host playerCardTempoForItem:track]
                    buffering:(current && !showError && _playback.bufferingNoticeShown)
                          art:art];
+    if ([host respondsToSelector:@selector(playerCardTextButtonForItem:artist:reusingButton:)]) {
+        cell.titleButton = [host playerCardTextButtonForItem:track artist:NO reusingButton:cell.titleButton];
+        cell.artistButton = showError || !track.displayArtist.length ? nil
+                : [host playerCardTextButtonForItem:track artist:YES reusingButton:cell.artistButton];
+    }
     [self applyPlayOrderToCell:cell atIndex:index];
     [cell setOutputRouteKind:_playback.outputRouteKind
                   deviceName:_playback.outputRouteName];

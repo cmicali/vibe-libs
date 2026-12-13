@@ -1141,6 +1141,46 @@ static UIImage *TransportGradientImage(void) {
     _styledTempo = [text copy];
 }
 
+- (void)setTitleButton:(UIButton *)button {
+    if (_titleButton != button) {
+        [_titleButton removeFromSuperview];
+        _titleButton = button;
+        if (button) [self.contentView addSubview:button];
+        _titleLabel.isAccessibilityElement = !button;
+        [self setNeedsLayout];
+    }
+    button.accessibilityLabel = _titleLabel.text;
+}
+
+- (void)setArtistButton:(UIButton *)button {
+    if (_artistButton != button) {
+        [_artistButton removeFromSuperview];
+        _artistButton = button;
+        if (button) [self.contentView addSubview:button];
+        [self setNeedsLayout];
+    }
+    button.accessibilityLabel = _artist;
+    button.hidden = _buffering && ![self bufferingTakesFileInfoLine];
+    _artistLabel.isAccessibilityElement = !button || button.hidden;
+}
+
+// The two targets meet in the space between the lines. Their order reverses
+// in wide layouts. Keep each target at least 44 points tall.
+- (void)layoutTextButtons {
+    CGRect upper = _landscapeActive ? _artistLabel.frame : _titleLabel.frame;
+    CGRect lower = _landscapeActive ? _titleLabel.frame : _artistLabel.frame;
+    CGFloat split = floor((CGRectGetMaxY(upper) + CGRectGetMinY(lower)) / 2);
+    CGFloat height = MAX(44, split - CGRectGetMinY(upper));
+    upper.origin.y = split - height;
+    upper.size.height = height;
+    lower.size.height = MAX(44, CGRectGetMaxY(lower) - split);
+    lower.origin.y = split;
+    upper.size.width = MAX(44, upper.size.width);
+    lower.size.width = MAX(44, lower.size.width);
+    _titleButton.frame = _landscapeActive ? lower : upper;
+    _artistButton.frame = _landscapeActive ? upper : lower;
+}
+
 - (void)setQueueAccessory:(UIView *)view {
     if (view == _queueAccessory) return;
     [_queueAccessory removeFromSuperview];
@@ -1218,6 +1258,7 @@ static UIImage *TransportGradientImage(void) {
     [self applyShuffleRepeatShown];
     [self updateHeaderMetrics];
     [super layoutSubviews];
+    if (_titleButton || _artistButton) [self layoutTextButtons];
     if (_queueAccessory) {
         BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
         CGRect bar = _actionBar.frame;

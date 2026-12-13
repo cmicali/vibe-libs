@@ -111,6 +111,13 @@ typedef NS_ENUM(NSInteger, VibePlayerCardScrubber) {
 - (nullable UIView *)playerCardAccessoryForItem:(id<VibePlayerCardItem>)item
                                    reusingView:(nullable UIView *)view;
 
+// An optional transparent button over the title or artist. The page supplies
+// its frame and spoken label. Return nil for ordinary, noninteractive text.
+// The artist button is hidden while that line shows an error or buffering.
+- (nullable UIButton *)playerCardTextButtonForItem:(id<VibePlayerCardItem>)item
+                                            artist:(BOOL)artist
+                                     reusingButton:(nullable UIButton *)button;
+
 // A styled version of the tempo field. The cell keeps its typography,
 // VoiceOver text, and any mode glyphs. nil uses the ordinary tempo string.
 - (nullable NSAttributedString *)playerCardStyledTempoForItem:(id<VibePlayerCardItem>)item;
