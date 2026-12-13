@@ -11,6 +11,11 @@
 #import "FolderArtResolverInternal.h"
 #import "PlaceholderFiles+Debug.h"
 
+@interface FolderArtResolver (VibeTestClaim)
+- (uint64_t)claimDirectory:(NSString *)directory;
+- (void)releaseDirectory:(NSString *)directory answerGeneration:(uint64_t)answerGeneration;
+@end
+
 @interface FolderArtResolverTests : XCTestCase
 @end
 
@@ -175,6 +180,14 @@
 // tries are not failures. Once an app says it arrived, it reads at once, and
 // its pixels post.
 - (void)testACoverInTheCloudWaitsUntilItArrives {
+    [self checkCoverArrivalDuringResolve:NO];
+}
+
+- (void)testACoverArrivingBeforeTheFirstResolveFinishesStillNotifiesTheRow {
+    [self checkCoverArrivalDuringResolve:YES];
+}
+
+- (void)checkCoverArrivalDuringResolve:(BOOL)duringResolve {
     NSString *directory = @"/Library/Albums/Cloud";
     NSString *track = [directory stringByAppendingPathComponent:@"track.mp3"];
     NSString *cover = [directory stringByAppendingPathComponent:@"cover.jpg"];
@@ -202,6 +215,12 @@
     }];
     posted.assertForOverFulfill = YES;
 
+    // A row's lookup can still hold the folder when the app answers the
+    // cloud notice. A display read of a listed cover needs no claim.
+    uint64_t claim = duringResolve ? [resolver claimDirectory:directory] : 0;
+    if (duringResolve) {
+        XCTAssertNotEqual(claim, 0u);
+    }
     for (int i = 0; i < 4; i++) {
         XCTAssertNil([resolver displayImageForAudioFilePath:track]);
     }
@@ -223,6 +242,9 @@
         return YES;
     }];
     [resolver artDidArriveInDirectories:[NSSet setWithObject:directory]];
+    if (duringResolve) {
+        [resolver releaseDirectory:directory answerGeneration:claim];
+    }
     XCTAssertNil([resolver cloudArtPathForAudioFilePath:track]);
     [self waitForExpectations:@[resolved] timeout:VIBE_TEST_HANG_TIMEOUT];
     XCTAssertEqualObjects([resolver cachedThumbnailForAudioFilePath:track], decoded, @"the re-arm read it");
