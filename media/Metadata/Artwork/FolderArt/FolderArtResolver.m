@@ -501,6 +501,11 @@ static NSString *const kNoArtMarker = @"";
     for (NSString *directory in directories) {
         FolderArtEntry *entry = _directories[directory];
         if (entry.inCloud) {
+            // The app can answer the cloud notice before the first read
+            // releases its claim. Give the local file a new generation so
+            // that claim neither blocks this read nor releases it later.
+            entry.answerGeneration = [self newAnswerGenerationLocked];
+            entry.resolving = 0;
             entry.inCloud = NO;
             [rearmed addObject:directory];
         }
