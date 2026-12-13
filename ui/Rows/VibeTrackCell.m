@@ -190,12 +190,15 @@ static const CGFloat kArtTextGap = 14;
     [self applyLineLimits];
 }
 
-// One line each, or at an accessibility size in a row that wraps, the whole
-// title and two lines of the subtitle.
+- (void)setWrapsTitle:(BOOL)wrapsTitle {
+    if (_wrapsTitle == wrapsTitle) return;
+    _wrapsTitle = wrapsTitle;
+    [self applyLineLimits];
+}
 - (void)applyLineLimits {
     BOOL wraps = _omitsArtwork || (_wrapsTextAtAccessibilitySizes &&
                  UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory));
-    _titleLabel.numberOfLines = wraps ? 0 : 1;
+    _titleLabel.numberOfLines = wraps || _wrapsTitle ? 0 : 1;
     _subtitleLabel.numberOfLines = wraps ? 2 : 1;
 }
 
@@ -270,6 +273,10 @@ static const CGFloat kArtTextGap = 14;
     if ([row isEqual:_renderedRow]) {
         return NO;
     }
+    // A title edit can change the height even with the same subtitle.
+    // Skip the first render, before the table measures the row.
+    BOOL titleResized = _renderedRow && (_wrapsTitle || _omitsArtwork) &&
+                        ![(_renderedRow.title ?: @"") isEqualToString:row.title ?: @""];
     _renderedRow = [row copy];
     _numberLabel.text = row.numberText;
     [self resolveGutter];
@@ -283,7 +290,7 @@ static const CGFloat kArtTextGap = 14;
     BOOL heightMoved = hidden != _subtitleLabel.isHidden;
     _subtitleLabel.text = subtitle ?: @"";
     _subtitleLabel.hidden = hidden;
-    return heightMoved;
+    return heightMoved || titleResized;
 }
 
 @end

@@ -36,6 +36,9 @@ static const CGFloat kVibeTrackCellEstimatedHeight = 64;
 // for a table that gives every row one height. Turn it on only in a table
 // whose rows size themselves (UITableViewAutomaticDimension).
 @property (nonatomic) BOOL wrapsTextAtAccessibilitySizes;
+// Let long song names wrap even at standard text sizes. Off by default.
+// Only for self-sizing tables. The subtitle follows its own line limit.
+@property (nonatomic) BOOL wrapsTitle;
 // YES when the row's height can have moved; a caller rendering in place then
 // owes the table a height pass (refreshVisibleRowAtIndex:).
 - (BOOL)renderRow:(VibeTrackRow *)row;

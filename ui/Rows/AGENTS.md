@@ -19,6 +19,8 @@ List `VibeLibsRows` in an iOS target.
 
 **A track row keeps its title and subtitle to one line unless the app asks it to wrap.** With `wrapsTextAtAccessibilitySizes`, at an accessibility text size the title takes as many lines as it needs and the subtitle two, so the largest sizes cut nothing. It is off by default, because a table that gives every row one height, as an Up Next list over thousands of rows does, would clip a wrapped title. Turn it on in a table whose rows size themselves.
 
+**Self-sizing rows can set `wrapsTitle`** to keep long names readable at any text size. Allow a height pass after a title change. Leave this off for fixed-height lists.
+
 **An album can set `omitsArtwork` before rendering.** Use `numberedSeparatorInset` for that table. The title wraps and the row grows. Keep the gutter, loading state, and playing marker. The host decides which subtitle to supply.
 
 **The strip can emphasize its title** with `emphasizesTitle`. It keeps the system accessory height and hides the subtitle at accessibility sizes.
