@@ -925,7 +925,7 @@ static UIImage *TransportGradientImage(void) {
     if (_neutral && layout == _portraitLayout) {
         CGFloat inset = MAX(26, (width - 444) / 2);
         _portraitBarEdges[0].constant = inset;
-        _portraitBarEdges[1].constant = -inset;
+        _portraitBarEdges[1].constant = -inset - (_queueAccessory ? kCellActionBarHeight + kCellActionBarGap : 0);
         BOOL large = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
         _portraitWaveHeight.constant = regular ? 192 : MIN(132, floor(height * (large ? 0.13 : 0.16)));
     }
@@ -1136,6 +1136,23 @@ static UIImage *TransportGradientImage(void) {
     [self applyActionBarSplit];
 }
 
+- (void)setStyledTempo:(NSAttributedString *)text {
+    if (_styledTempo) _fileInfoLabel.textColor = UIColor.secondaryLabelColor;
+    _styledTempo = [text copy];
+}
+
+- (void)setQueueAccessory:(UIView *)view {
+    if (view == _queueAccessory) return;
+    [_queueAccessory removeFromSuperview];
+    _queueAccessory = view;
+    if (view) {
+        view.alpha = self.chromeAlpha;
+        [self.contentView addSubview:view];
+    }
+    [self applyQueueControl];
+    [self setNeedsLayout];
+}
+
 - (void)setChromeAlpha:(CGFloat)alpha {
     _chromeAlpha = alpha;
     _transportView.alpha = alpha;
@@ -1144,10 +1161,12 @@ static UIImage *TransportGradientImage(void) {
     _fxPadView.alpha = alpha;
     _queueButton.alpha = alpha;
     _queueCircle.alpha = alpha;
+    _queueAccessory.alpha = alpha;
 }
 
 - (void)applyQueueControl {
     _queueButton.hidden = !_queueSymbol;
+    _fileInfoTrailingBeforeQueue.constant = -kCellLabelGap - (_queueAccessory ? kTransportFlankButtonSide : 0);
     _fileInfoTrailingBeforeQueue.active = _queueSymbol && _landscapeActive;
 }
 
@@ -1199,6 +1218,20 @@ static UIImage *TransportGradientImage(void) {
     [self applyShuffleRepeatShown];
     [self updateHeaderMetrics];
     [super layoutSubviews];
+    if (_queueAccessory) {
+        BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+        CGRect bar = _actionBar.frame;
+        CGFloat side = _landscapeActive ? kTransportFlankButtonSide : kCellActionBarHeight;
+        CGFloat x = rtl ? CGRectGetMinX(bar) - kCellActionBarGap - side : CGRectGetMaxX(bar) + kCellActionBarGap;
+        CGFloat y = CGRectGetMinY(bar);
+        if (_landscapeActive) {
+            CGRect queue = _queueButton.frame;
+            x = rtl ? CGRectGetMaxX(queue) : CGRectGetMinX(queue) - side;
+            y = CGRectGetMinY(queue);
+        }
+        _queueAccessory.frame = CGRectMake(x, y, side, side);
+        _queueAccessory.layer.cornerRadius = side / 2;
+    }
     // The default 1 draws the cached glyphs soft.
     CGFloat scale = self.traitCollection.displayScale;
     for (UIView *button in _transportView.subviews) {
@@ -1309,7 +1342,8 @@ static UIImage *TransportGradientImage(void) {
             : [VibePlayerCardInstalledHost() playerCardInfoLineFromFields:@[fileInfo ?: @"", tempoInfo ?: @""]];
     BOOL shuffleGlyph = _shuffleButton.hidden && _flankShuffleEnabled;
     BOOL repeatGlyph = _shuffleButton.hidden && _flankRepeatMode != VibeRepeatModeOff;
-    if (!shuffleGlyph && !repeatGlyph && !buffering) {
+    NSAttributedString *styled = tempoInfo.length ? _styledTempo : nil;
+    if (!shuffleGlyph && !repeatGlyph && !buffering && !styled) {
         _fileInfoLabel.text = line;
         _fileInfoLabel.accessibilityLabel = nil;
     }
@@ -1336,6 +1370,10 @@ static UIImage *TransportGradientImage(void) {
             lead(RepeatSymbolName(_flankRepeatMode), [VibePlayerCardInstalledHost() playerCardRepeatTitle:_flankRepeatMode]);
         }
         NSMutableAttributedString *body = [[NSMutableAttributedString alloc] initWithString:line];
+        if (styled.length && [line hasSuffix:styled.string]) {
+            [body replaceCharactersInRange:NSMakeRange(line.length - styled.length, styled.length)
+                      withAttributedString:styled];
+        }
         if (buffering) {
             [body insertAttributedString:SpinnerRoom(_fileInfoLabel.font) atIndex:fileInfo.length];
         }

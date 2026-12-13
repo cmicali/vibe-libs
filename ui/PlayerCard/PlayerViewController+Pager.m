@@ -319,13 +319,16 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
             [art vibePrepareColorAndBackdrop:NSOperationQueuePriorityHigh];
         }
     }
+    if ([host respondsToSelector:@selector(playerCardStyledTempoForItem:)]) {
+        cell.styledTempo = [host playerCardStyledTempoForItem:track];
+    }
     [cell configureWithTitle:track.displayTitle
                   titleColor:[UIColor labelColor]
                       artist:(showError ? errorText : (track.displayArtist ?: @""))
                  artistColor:(showError ? [UIColor systemRedColor]
                                         : [UIColor secondaryLabelColor])
                     fileInfo:[host playerCardFileInfoForItem:track]
-                   tempoInfo:[host playerCardTempoForItem:track]
+                   tempoInfo:cell.styledTempo.string ?: [host playerCardTempoForItem:track]
                    buffering:(current && !showError && _playback.bufferingNoticeShown)
                          art:art];
     [self applyPlayOrderToCell:cell atIndex:index];
@@ -334,10 +337,16 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
     // A settings change reaches here through reloadSettings.
     [cell setFXPadShown:host.playerCardShowsFXPad];
     [cell setStandardScrubberShown:[self usesStandardScrubber]];
+    if ([host respondsToSelector:@selector(playerCardProgressColor)]) {
+        cell.standardScrubber.minimumTrackTintColor = host.playerCardProgressColor;
+    }
     [cell setShuffleRepeatShown:host.playerCardShowsShuffleRepeat];
     NSString *queueSymbol = [host respondsToSelector:@selector(playerCardQueueSymbol)]
             ? host.playerCardQueueSymbol : nil;
     [cell setQueueSymbol:queueSymbol];
+    if (VibePlayerCardUsesNeutralCanvas() && [host respondsToSelector:@selector(playerCardAccessoryForItem:reusingView:)]) {
+        cell.queueAccessory = queueSymbol ? [host playerCardAccessoryForItem:track reusingView:cell.queueAccessory] : nil;
+    }
 }
 
 - (UICollectionViewCell *)collectionView:(UICollectionView *)collectionView

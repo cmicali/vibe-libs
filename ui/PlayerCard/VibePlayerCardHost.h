@@ -105,6 +105,19 @@ typedef NS_ENUM(NSInteger, VibePlayerCardScrubber) {
 // One fresh view per neutral page. Returning nil keeps the built-in gradient.
 - (nullable UIView<VibePlayerCardBackground> *)playerCardMakeBackgroundView;
 
+// Optional on neutral pages with a queue button. Return a 56 pt control
+// (44 pt in wide layouts), reconfiguring the page's last view when possible.
+// Return nil to give its space back to the route or the labels.
+- (nullable UIView *)playerCardAccessoryForItem:(id<VibePlayerCardItem>)item
+                                   reusingView:(nullable UIView *)view;
+
+// A styled version of the tempo field. The cell keeps its typography,
+// VoiceOver text, and any mode glyphs. nil uses the ordinary tempo string.
+- (nullable NSAttributedString *)playerCardStyledTempoForItem:(id<VibePlayerCardItem>)item;
+
+// The filled part of the standard scrubber. Read again on reloadSettings.
+@property (nonatomic, readonly) UIColor *playerCardProgressColor;
+
 // The queue control: an SF Symbol's name, or nil for none. Its VoiceOver
 // label is VibePlayerCardLabelQueue, and its tap goes to the card's delegate
 // (playerViewControllerDidRequestQueue:). Without it the page has no queue
