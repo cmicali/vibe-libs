@@ -128,6 +128,7 @@ static NSString *RepeatSymbolName(VibeRepeatMode mode) {
     NSArray<NSLayoutConstraint *> *_leadingNames;
     NSArray<NSLayoutConstraint *> *_centeredNames;
     NSArray<NSLayoutConstraint *> *_portraitBarEdges;
+    NSArray<NSLayoutConstraint *> *_hostControlLayout;
     // Blurred ONCE into an image (UIImage+Blur), not a UIVisualEffectView,
     // whose live filter re-blurs every frame of a swipe.
     UIImageView        *_backdropView;
@@ -946,6 +947,7 @@ static UIImage *TransportGradientImage(void) {
     _activeLayout = layout;
     BOOL landscape = layout != _portraitLayout;
     _landscapeActive = landscape;
+    [self updateHostControlLayout];
     if (compact != _compactActive) {
         _compactActive = compact;
         _artGradientView.hidden = !compact;
@@ -1147,7 +1149,7 @@ static UIImage *TransportGradientImage(void) {
         _titleButton = button;
         if (button) [self.contentView addSubview:button];
         _titleLabel.isAccessibilityElement = !button;
-        [self setNeedsLayout];
+        [self updateHostControlLayout];
     }
     button.accessibilityLabel = _titleLabel.text;
 }
@@ -1157,28 +1159,60 @@ static UIImage *TransportGradientImage(void) {
         [_artistButton removeFromSuperview];
         _artistButton = button;
         if (button) [self.contentView addSubview:button];
-        [self setNeedsLayout];
+        [self updateHostControlLayout];
     }
     button.accessibilityLabel = _artist;
     button.hidden = _buffering && ![self bufferingTakesFileInfoLine];
     _artistLabel.isAccessibilityElement = !button || button.hidden;
 }
 
-// The two targets meet in the space between the lines. Their order reverses
-// in wide layouts. Keep each target at least 44 points tall.
-- (void)layoutTextButtons {
-    CGRect upper = _landscapeActive ? _artistLabel.frame : _titleLabel.frame;
-    CGRect lower = _landscapeActive ? _titleLabel.frame : _artistLabel.frame;
-    CGFloat split = floor((CGRectGetMaxY(upper) + CGRectGetMinY(lower)) / 2);
-    CGFloat height = MAX(44, split - CGRectGetMinY(upper));
-    upper.origin.y = split - height;
-    upper.size.height = height;
-    lower.size.height = MAX(44, CGRectGetMaxY(lower) - split);
-    lower.origin.y = split;
-    upper.size.width = MAX(44, upper.size.width);
-    lower.size.width = MAX(44, lower.size.width);
-    _titleButton.frame = _landscapeActive ? lower : upper;
-    _artistButton.frame = _landscapeActive ? upper : lower;
+// Constrain controls to the same anchors as the text and bar. Safe areas
+// can change independently of the page's own bounds after presentation.
+- (void)updateHostControlLayout {
+    if (_hostControlLayout) {
+        [NSLayoutConstraint deactivateConstraints:_hostControlLayout];
+        _hostControlLayout = nil;
+    }
+    if (!_titleButton && !_artistButton && !_queueAccessory) return;
+    NSMutableArray *rules = [NSMutableArray array];
+    if (_queueAccessory) {
+        UIView *control = _queueAccessory;
+        control.translatesAutoresizingMaskIntoConstraints = NO;
+        CGFloat side = _landscapeActive ? kTransportFlankButtonSide : kCellActionBarHeight;
+        control.layer.cornerRadius = side / 2;
+        control.clipsToBounds = YES;
+        [rules addObject:[control.widthAnchor constraintEqualToConstant:side]];
+        [rules addObject:[control.heightAnchor constraintEqualToConstant:side]];
+        if (_landscapeActive) {
+            [rules addObject:[control.trailingAnchor constraintEqualToAnchor:_queueButton.leadingAnchor]];
+            [rules addObject:[control.centerYAnchor constraintEqualToAnchor:_queueButton.centerYAnchor]];
+        } else {
+            [rules addObject:[control.leadingAnchor constraintEqualToAnchor:_actionBar.trailingAnchor constant:kCellActionBarGap]];
+            [rules addObject:[control.centerYAnchor constraintEqualToAnchor:_actionBar.centerYAnchor]];
+        }
+    }
+    // The two hit areas meet halfway between lines. Wide pages reverse them.
+    for (NSUInteger i = 0; i < 2; ++i) {
+        UIButton *button = i ? _artistButton : _titleButton;
+        if (!button) continue;
+        button.translatesAutoresizingMaskIntoConstraints = NO;
+        UILabel *line = i ? _artistLabel : _titleLabel;
+        CGFloat gap = _landscapeActive ? 1 : kCellLabelGap / 2;
+        BOOL upper = _landscapeActive ? i == 1 : i == 0;
+        [rules addObject:upper ? [button.bottomAnchor constraintEqualToAnchor:line.bottomAnchor constant:gap]
+                               : [button.topAnchor constraintEqualToAnchor:line.topAnchor constant:-gap]];
+        [rules addObject:[button.centerXAnchor constraintEqualToAnchor:line.centerXAnchor]];
+        [rules addObject:[button.widthAnchor constraintGreaterThanOrEqualToAnchor:line.widthAnchor]];
+        [rules addObject:[button.heightAnchor constraintGreaterThanOrEqualToAnchor:line.heightAnchor constant:gap]];
+        [rules addObject:[button.widthAnchor constraintGreaterThanOrEqualToConstant:44]];
+        [rules addObject:[button.heightAnchor constraintGreaterThanOrEqualToConstant:44]];
+        NSLayoutConstraint *w = [button.widthAnchor constraintEqualToConstant:44];
+        NSLayoutConstraint *h = [button.heightAnchor constraintEqualToConstant:44];
+        w.priority = h.priority = UILayoutPriorityDefaultLow;
+        [rules addObjectsFromArray:@[w, h]];
+    }
+    _hostControlLayout = rules;
+    [NSLayoutConstraint activateConstraints:rules];
 }
 
 - (void)setQueueAccessory:(UIView *)view {
@@ -1190,6 +1224,7 @@ static UIImage *TransportGradientImage(void) {
         [self.contentView addSubview:view];
     }
     [self applyQueueControl];
+    [self updateHostControlLayout];
     [self setNeedsLayout];
 }
 
@@ -1258,21 +1293,6 @@ static UIImage *TransportGradientImage(void) {
     [self applyShuffleRepeatShown];
     [self updateHeaderMetrics];
     [super layoutSubviews];
-    if (_titleButton || _artistButton) [self layoutTextButtons];
-    if (_queueAccessory) {
-        BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
-        CGRect bar = _actionBar.frame;
-        CGFloat side = _landscapeActive ? kTransportFlankButtonSide : kCellActionBarHeight;
-        CGFloat x = rtl ? CGRectGetMinX(bar) - kCellActionBarGap - side : CGRectGetMaxX(bar) + kCellActionBarGap;
-        CGFloat y = CGRectGetMinY(bar);
-        if (_landscapeActive) {
-            CGRect queue = _queueButton.frame;
-            x = rtl ? CGRectGetMaxX(queue) : CGRectGetMinX(queue) - side;
-            y = CGRectGetMinY(queue);
-        }
-        _queueAccessory.frame = CGRectMake(x, y, side, side);
-        _queueAccessory.layer.cornerRadius = side / 2;
-    }
     // The default 1 draws the cached glyphs soft.
     CGFloat scale = self.traitCollection.displayScale;
     for (UIView *button in _transportView.subviews) {
