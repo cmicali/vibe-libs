@@ -85,7 +85,7 @@ The track pager and the chrome over it. It owns no playback state. **Only the se
 
 ## TrackPageCell
 
-**The host can request a neutral canvas at launch** with `playerCardUsesNeutralCanvas`. It follows system appearance, tints only the upper part of the page, and skips the backdrop bake. In portrait the labels lead on narrow screens and center at 620 pt. The waveform and standard scrubber share one band. A size change remeasures the labels before the art fills the remaining height. Hosts that omit this option keep the dark blurred backdrop.
+**The host can request a neutral canvas at launch** with `playerCardUsesNeutralCanvas`. It follows system appearance, tints only the upper part of the page, and skips the backdrop bake. A neutral host can replace that tint with `playerCardMakeBackgroundView`. Each page gets a separate view that receives the existing artwork color after the page checks the cover is still current. In portrait the labels lead on narrow screens and center at 620 pt. The waveform and standard scrubber share one band. A size change remeasures the labels before the art fills the remaining height. Hosts that omit the neutral option keep the dark blurred backdrop.
 
 One full-screen page: blurred art (a baked image, `core/Graphics`' `UIImage+Blur`), header and transport row. `applyLayoutForBounds:` swaps the layout on the cell's own bounds: portrait is the centered card, landscape is the mac window transplanted, and a short iPad window takes one of the two compact layouts. The three wide layouts share one header and differ in the body. Geometry constants are private to the cell. The small views it is built from (the action bar, the time control and the art card) are `TrackPageViews.h`.
 

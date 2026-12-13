@@ -58,6 +58,11 @@ typedef NS_ENUM(NSInteger, VibePlayerCardScrubber) {
     VibePlayerCardScrubberStandard,
 };
 
+@protocol VibePlayerCardBackground <NSObject>
+// Cleared when the cover changes, then filled from the scrubber's color lookup.
+- (void)setArtworkColor:(nullable UIColor *)color;
+@end
+
 @protocol VibePlayerCardHost <NSObject>
 
 - (NSString *)playerCardLabel:(VibePlayerCardLabel)label;
@@ -96,6 +101,9 @@ typedef NS_ENUM(NSInteger, VibePlayerCardScrubber) {
 // A neutral canvas that follows system appearance and gives portrait art
 // more room above a shorter scrubber. Read once when building the card.
 @property (nonatomic, readonly) BOOL playerCardUsesNeutralCanvas;
+
+// One fresh view per neutral page. Returning nil keeps the built-in gradient.
+- (nullable UIView<VibePlayerCardBackground> *)playerCardMakeBackgroundView;
 
 // The queue control: an SF Symbol's name, or nil for none. Its VoiceOver
 // label is VibePlayerCardLabelQueue, and its tap goes to the card's delegate

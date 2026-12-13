@@ -123,6 +123,7 @@ static NSString *RepeatSymbolName(VibeRepeatMode mode) {
     BOOL _neutral;
     BOOL _regularPortrait;
     CAGradientLayer *_wash;
+    UIView<VibePlayerCardBackground> *_pageBackground;
     NSLayoutConstraint *_portraitWaveHeight;
     NSArray<NSLayoutConstraint *> *_leadingNames;
     NSArray<NSLayoutConstraint *> *_centeredNames;
@@ -222,8 +223,20 @@ static NSString *RepeatSymbolName(VibeRepeatMode mode) {
         _backdropView.layer.magnificationFilter = kCAFilterTrilinear;
         _backdropView.translatesAutoresizingMaskIntoConstraints = NO;
         if (_neutral) {
-            _wash = [CAGradientLayer layer];
-            [content.layer insertSublayer:_wash atIndex:0];
+            id<VibePlayerCardHost> host = VibePlayerCardInstalledHost();
+            if ([host respondsToSelector:@selector(playerCardMakeBackgroundView)]) {
+                _pageBackground = [host playerCardMakeBackgroundView];
+            }
+            if (_pageBackground) {
+                _pageBackground.userInteractionEnabled = NO;
+                _pageBackground.accessibilityElementsHidden = YES;
+                _pageBackground.frame = content.bounds;
+                _pageBackground.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+                [content addSubview:_pageBackground];
+            } else {
+                _wash = [CAGradientLayer layer];
+                [content.layer insertSublayer:_wash atIndex:0];
+            }
         } else {
             [content addSubview:_backdropView];
             [NSLayoutConstraint activateConstraints:@[
@@ -1412,6 +1425,7 @@ static UIImage *TransportGradientImage(void) {
     _artCardView.image = art;
     _waveformView.artworkThemeColor = nil;
     _wash.colors = nil;
+    [_pageBackground setArtworkColor:nil];
     _backdropView.image = nil;
     _backdropView.opaque = NO;
     __weak TrackPageCell *weakCell = self;
@@ -1420,6 +1434,7 @@ static UIImage *TransportGradientImage(void) {
         TrackPageCell *cell = weakCell;
         if (cell && expected && cell->_artCardView.image == expected) {
             cell->_waveformView.artworkThemeColor = color;
+            [cell->_pageBackground setArtworkColor:color];
             if (cell->_wash && color) {
                 cell->_wash.colors = @[(id)[color colorWithAlphaComponent:0.24].CGColor,
                                        (id)[color colorWithAlphaComponent:0].CGColor];
