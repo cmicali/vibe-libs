@@ -31,6 +31,8 @@ List `VibeLibsTabShell` in an iOS target.
 
 **Each trap is written twice, and the `TRAP:` beside the code is the authority.** Changing a trap means changing both copies.
 
+With `preservesInterruptedDragOffset` enabled, a second drag that catches a moving card starts at the presentation offset. Its translation is relative to that offset. Only travel under the new finger counts toward dismissal.
+
 A drag past a quarter of the height, or a flick, minimizes. A shorter drag or a cancelled one springs the card back. Reduce Motion settles the card at once. The card is the modal accessibility surface while it is up. When a move completes, VoiceOver focus moves to the card or to the strip.
 
 ## Tests

@@ -91,6 +91,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)getCenterOfTabWithIdentifier:(NSString *)identifier center:(CGPoint *)center;
 
 @property (nonatomic, readonly, getter=isCardExpanded) BOOL cardExpanded;
+
+// Opt in to grabbing a moving card where the animation currently shows it.
+// Defaults to NO, so an interrupted pull starts from the expanded position.
+@property (nonatomic) BOOL preservesInterruptedDragOffset;
 - (void)expandCardAnimated:(BOOL)animated;
 - (void)minimizeCardAnimated:(BOOL)animated;
 // The card's downward drag, as its pan recognizer reports it.
