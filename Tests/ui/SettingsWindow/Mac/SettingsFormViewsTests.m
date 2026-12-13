@@ -370,6 +370,22 @@ static NSArray<NSArray<NSNumber *> *> *ListCellOrigins(NSTableView *table) {
     }
 }
 
+- (void)testListHeightMatchesTheVisibleRows {
+    SettingsListStub *stub = [[SettingsListStub alloc] init];
+    for (NSNumber *height in @[@24, @32]) {
+        NSTableView *table = [SettingsRowView listTableWithColumnIdentifiers:@[@"name"] delegate:stub];
+        XCTAssertNotNil([table rowViewAtRow:0 makeIfNecessary:YES]);
+        SettingsRowView *row = height.integerValue == 24
+            ? [SettingsRowView rowWithTableView:table rowCount:2]
+            : [SettingsRowView rowWithTableView:table rowCount:2 rowHeight:height.doubleValue];
+        row.frame = NSMakeRect(0, 0, 400, row.fittingSize.height);
+        [row layoutSubtreeIfNeeded];
+        XCTAssertEqual(table.rowHeight, height.doubleValue);
+        XCTAssertEqual(NSHeight([table rectOfRow:0]), height.doubleValue);
+        XCTAssertEqual(table.enclosingScrollView.contentSize.height, 2 * height.doubleValue);
+    }
+}
+
 - (void)testRowsMadeBeforeTheCardAlignInEveryColumn {
     SettingsListStub *stub = [[SettingsListStub alloc] init];
     [self assertRowsMadeBeforeTheCardAlignInList:
