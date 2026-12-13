@@ -64,7 +64,7 @@ static const CGFloat kRoutePressedAlpha = 0.35;
 
     _symbolView = [[UIImageView alloc] init];
     _symbolView.contentMode = UIViewContentModeScaleAspectFit;
-    _symbolView.tintColor = UIColor.whiteColor;
+    _symbolView.tintColor = VibePlayerCardUsesNeutralCanvas() ? UIColor.labelColor : UIColor.whiteColor;
     _symbolView.isAccessibilityElement = NO;
     [_symbolView setContentCompressionResistancePriority:UILayoutPriorityRequired
                                                  forAxis:UILayoutConstraintAxisHorizontal];
@@ -73,7 +73,7 @@ static const CGFloat kRoutePressedAlpha = 0.35;
     _nameLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
     _nameLabel.adjustsFontForContentSizeCategory = YES;
     _nameLabel.maximumContentSizeCategory = UIContentSizeCategoryExtraExtraExtraLarge;
-    _nameLabel.textColor = UIColor.whiteColor;
+    _nameLabel.textColor = VibePlayerCardUsesNeutralCanvas() ? UIColor.labelColor : UIColor.whiteColor;
     _nameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     _nameLabel.isAccessibilityElement = NO;
 

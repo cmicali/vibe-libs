@@ -93,6 +93,10 @@ typedef NS_ENUM(NSInteger, VibePlayerCardScrubber) {
 
 @optional
 
+// A neutral canvas that follows system appearance and gives portrait art
+// more room above a shorter scrubber. Read once when building the card.
+@property (nonatomic, readonly) BOOL playerCardUsesNeutralCanvas;
+
 // The queue control: an SF Symbol's name, or nil for none. Its VoiceOver
 // label is VibePlayerCardLabelQueue, and its tap goes to the card's delegate
 // (playerViewControllerDidRequestQueue:). Without it the page has no queue
@@ -112,6 +116,7 @@ typedef NS_ENUM(NSInteger, VibePlayerCardScrubber) {
 void VibePlayerCardInstallHost(id<VibePlayerCardHost> host);
 // nil before the install.
 id<VibePlayerCardHost> _Nullable VibePlayerCardInstalledHost(void);
+BOOL VibePlayerCardUsesNeutralCanvas(void);
 // The host's word, or empty before the install.
 NSString *VibePlayerCardLabelText(VibePlayerCardLabel label);
 

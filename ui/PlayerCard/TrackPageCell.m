@@ -120,6 +120,13 @@ static NSString *RepeatSymbolName(VibeRepeatMode mode) {
 }
 
 @implementation TrackPageCell {
+    BOOL _neutral;
+    BOOL _regularPortrait;
+    CAGradientLayer *_wash;
+    NSLayoutConstraint *_portraitWaveHeight;
+    NSArray<NSLayoutConstraint *> *_leadingNames;
+    NSArray<NSLayoutConstraint *> *_centeredNames;
+    NSArray<NSLayoutConstraint *> *_portraitBarEdges;
     // Blurred ONCE into an image (UIImage+Blur), not a UIVisualEffectView,
     // whose live filter re-blurs every frame of a swipe.
     UIImageView        *_backdropView;
@@ -205,6 +212,7 @@ static NSString *RepeatSymbolName(VibeRepeatMode mode) {
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
+        _neutral = VibePlayerCardUsesNeutralCanvas();
         UIView *content = self.contentView;
 
         _backdropView = [[UIImageView alloc] init];
@@ -213,11 +221,22 @@ static NSString *RepeatSymbolName(VibeRepeatMode mode) {
         // The bake is a few dozen pixels magnified to the whole screen.
         _backdropView.layer.magnificationFilter = kCAFilterTrilinear;
         _backdropView.translatesAutoresizingMaskIntoConstraints = NO;
-        [content addSubview:_backdropView];
+        if (_neutral) {
+            _wash = [CAGradientLayer layer];
+            [content.layer insertSublayer:_wash atIndex:0];
+        } else {
+            [content addSubview:_backdropView];
+            [NSLayoutConstraint activateConstraints:@[
+                [_backdropView.topAnchor constraintEqualToAnchor:content.topAnchor],
+                [_backdropView.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
+                [_backdropView.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+                [_backdropView.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+            ]];
+        }
 
         _artCard = [[TrackPageArtCardView alloc] init];
         _artCard.layer.shadowColor = UIColor.blackColor.CGColor;
-        _artCard.layer.shadowOpacity = 0.35;
+        _artCard.layer.shadowOpacity = _neutral ? 0.16 : 0.35;
         _artCard.layer.shadowRadius = 24;
         _artCard.layer.shadowOffset = CGSizeMake(0, 10);
         _artCard.translatesAutoresizingMaskIntoConstraints = NO;
@@ -289,7 +308,7 @@ static NSString *RepeatSymbolName(VibeRepeatMode mode) {
         [content addSubview:_waveformView];
 
         _standardScrubber = [[VibeTrackPageSlider alloc] init];
-        _standardScrubber.minimumTrackTintColor = [UIColor labelColor];
+        _standardScrubber.minimumTrackTintColor = _neutral ? UIColor.systemBlueColor : UIColor.labelColor;
         _standardScrubber.hidden = YES;
         _standardScrubber.translatesAutoresizingMaskIntoConstraints = NO;
         [content addSubview:_standardScrubber];
@@ -308,8 +327,8 @@ static NSString *RepeatSymbolName(VibeRepeatMode mode) {
         // Behind the route control, not around it: each layout places the
         // two independently.
         _actionBar = [[TrackPageActionBarView alloc] init];
-        _actionBar.backgroundColor = [UIColor colorWithWhite:1
-                                                       alpha:kCellActionBarFillAlpha];
+        _actionBar.backgroundColor = _neutral ? UIColor.secondarySystemFillColor
+                : [UIColor colorWithWhite:1 alpha:kCellActionBarFillAlpha];
         _actionBar.layer.cornerCurve = kCACornerCurveContinuous;
         _actionBar.translatesAutoresizingMaskIntoConstraints = NO;
         [content addSubview:_actionBar];
@@ -372,10 +391,10 @@ static NSString *RepeatSymbolName(VibeRepeatMode mode) {
         // and never into the safe area.
         UILayoutGuide *safe = content.safeAreaLayoutGuide;
         NSLayoutConstraint *sliderLeading = [_standardScrubber.leadingAnchor
-                constraintEqualToAnchor:_waveformView.leadingAnchor constant:kCellTimeEdgeInset];
+                constraintEqualToAnchor:_waveformView.leadingAnchor constant:_neutral ? 26 : kCellTimeEdgeInset];
         sliderLeading.priority = UILayoutPriorityRequired - 1;
         NSLayoutConstraint *sliderTrailing = [_standardScrubber.trailingAnchor
-                constraintEqualToAnchor:_waveformView.trailingAnchor constant:-kCellTimeEdgeInset];
+                constraintEqualToAnchor:_waveformView.trailingAnchor constant:_neutral ? -26 : -kCellTimeEdgeInset];
         sliderTrailing.priority = UILayoutPriorityRequired - 1;
         // Below required, so portrait's circle sizes the queue control.
         NSLayoutConstraint *queueWidth = [_queueButton.widthAnchor constraintEqualToConstant:kTransportFlankButtonSide];
@@ -383,10 +402,6 @@ static NSString *RepeatSymbolName(VibeRepeatMode mode) {
         NSLayoutConstraint *queueHeight = [_queueButton.heightAnchor constraintEqualToConstant:kTransportFlankButtonSide];
         queueHeight.priority = UILayoutPriorityRequired - 1;
         [NSLayoutConstraint activateConstraints:@[
-            [_backdropView.topAnchor constraintEqualToAnchor:content.topAnchor],
-            [_backdropView.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
-            [_backdropView.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
-            [_backdropView.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
 
             [_artCardView.topAnchor constraintEqualToAnchor:_artCard.topAnchor],
             [_artCardView.bottomAnchor constraintEqualToAnchor:_artCard.bottomAnchor],
@@ -431,9 +446,20 @@ static NSString *RepeatSymbolName(VibeRepeatMode mode) {
         ]];
         [NSLayoutConstraint activateConstraints:[self transportGapConstraints]];
 
-        _portraitLayout = [[self buildPortraitLayout] arrayByAddingObject:[self sliderOverTimes]];
+        NSLayoutConstraint *slider = _neutral
+                ? [_standardScrubber.centerYAnchor constraintEqualToAnchor:_waveformView.centerYAnchor]
+                : [self sliderOverTimes];
+        _portraitLayout = [[self buildPortraitLayout] arrayByAddingObject:slider];
+        if (_neutral) {
+            _portraitLayout = [_portraitLayout arrayByAddingObject:
+                [_artCard.widthAnchor constraintLessThanOrEqualToConstant:400]];
+        }
         [self buildWideLayouts];
         _fxPadShown = YES;
+        if (_neutral) {
+            [self registerForTraitChanges:@[UITraitPreferredContentSizeCategory.class]
+                               withAction:@selector(setNeedsLayout)];
+        }
     }
     return self;
 }
@@ -492,10 +518,10 @@ static NSString *RepeatSymbolName(VibeRepeatMode mode) {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
     button.tintColor = [UIColor labelColor];
     button.layer.shadowColor = UIColor.blackColor.CGColor;
-    button.layer.shadowOpacity = 0.5;
+    button.layer.shadowOpacity = _neutral ? 0 : 0.5;
     button.layer.shadowRadius = 8;
     button.layer.shadowOffset = CGSizeMake(0, 2);
-    button.layer.shouldRasterize = YES;
+    button.layer.shouldRasterize = !_neutral;
     button.translatesAutoresizingMaskIntoConstraints = NO;
     [_transportView addSubview:button];
     [NSLayoutConstraint activateConstraints:@[
@@ -579,15 +605,40 @@ static UIImage *TransportGradientImage(void) {
     // The single-line labels keep their line reserved, so a missing artist
     // lays out like a present one.
     _labelBandHeight = [labelBand.heightAnchor constraintEqualToConstant:0];
+    if (_neutral) {
+        // A live text size change can resize the labels before the cell
+        // measures the band again. Keep the art and scrubber clear of them.
+        _labelBandHeight.priority = UILayoutPriorityRequired - 1;
+        [labels.heightAnchor constraintLessThanOrEqualToAnchor:labelBand.heightAnchor constant:-16].active = YES;
+    }
     _artistHeight = [_artistLabel.heightAnchor constraintEqualToConstant:0];
+    if (_neutral) _artistHeight.priority = UILayoutPriorityRequired - 1;
     _fileInfoHeight = [_fileInfoLabel.heightAnchor constraintEqualToConstant:0];
+    if (_neutral) _fileInfoHeight.priority = UILayoutPriorityRequired - 1;
     _fileInfoTop = [_fileInfoLabel.topAnchor constraintEqualToAnchor:_artistLabel.bottomAnchor
                                                             constant:kCellLabelGap];
+
+    _portraitWaveHeight = [_waveformView.heightAnchor constraintEqualToConstant:kCellWaveformHeight];
+    _leadingNames = @[
+        [_titleLabel.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:26],
+        [_artistLabel.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:26],
+        [_fileInfoLabel.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:26],
+    ];
+    _centeredNames = @[
+        [_titleLabel.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
+        [_artistLabel.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
+        [_fileInfoLabel.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
+    ];
+    _portraitBarEdges = @[
+        [_queueCircle.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:kCellActionBarInset],
+        [_actionBar.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-kCellActionBarInset],
+    ];
+    CGFloat artFraction = _neutral ? 0.70 : kCellArtWidthFraction;
 
     // Takes what the caps allow; gives at accessibility sizes.
     NSLayoutConstraint *artFill =
             [_artCard.widthAnchor constraintEqualToAnchor:safe.widthAnchor
-                                               multiplier:kCellArtWidthFraction];
+                                               multiplier:artFraction];
     artFill.priority = UILayoutPriorityDefaultHigh;
 
     // Gives on a window too short for the chain (the minimum iPad one is 20pt
@@ -608,9 +659,8 @@ static UIImage *TransportGradientImage(void) {
         [_artCard.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
         [_artCard.heightAnchor constraintLessThanOrEqualToAnchor:artBand.heightAnchor
                                                       multiplier:kCellArtBandFill],
-        [_artCard.widthAnchor constraintLessThanOrEqualToAnchor:safe.widthAnchor
-                                                    multiplier:kCellArtWidthFraction],
         artFill,
+        [_artCard.widthAnchor constraintLessThanOrEqualToAnchor:safe.widthAnchor multiplier:artFraction],
 
         [labelBand.bottomAnchor constraintEqualToAnchor:_waveformView.topAnchor],
         _labelBandHeight,
@@ -618,28 +668,24 @@ static UIImage *TransportGradientImage(void) {
         [labels.bottomAnchor constraintEqualToAnchor:_fileInfoLabel.bottomAnchor],
         [labels.centerYAnchor constraintEqualToAnchor:labelBand.centerYAnchor],
 
-        [_titleLabel.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
         [_titleLabel.leadingAnchor constraintGreaterThanOrEqualToAnchor:safe.leadingAnchor constant:20],
         [_titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-20],
         _artistHeight,
         _fileInfoHeight,
         [_artistLabel.topAnchor constraintEqualToAnchor:_titleLabel.bottomAnchor
                                                constant:kCellLabelGap],
-        [_artistLabel.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
         [_artistLabel.leadingAnchor constraintGreaterThanOrEqualToAnchor:safe.leadingAnchor constant:20],
         [_artistLabel.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-20],
         _fileInfoTop,
-        [_fileInfoLabel.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
         [_fileInfoLabel.leadingAnchor constraintGreaterThanOrEqualToAnchor:safe.leadingAnchor constant:20],
         [_fileInfoLabel.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-20],
 
-        [_waveformView.heightAnchor constraintEqualToConstant:kCellWaveformHeight],
+        _portraitWaveHeight,
         // A chain off the SAFE BOTTOM, so the waveform sits at the same y on
         // every page. The time row hangs off the waveform, so tightening it
         // cannot push the waveform down.
-        [_actionBar.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
-        [_actionBar.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor
-                                                  constant:-kCellActionBarInset],
+        [_actionBar.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:_neutral ? -8 : 0],
+        _portraitBarEdges[1],
         // TRAP: the route view IS the tap surface, so it spans the capsule.
         // Hugging its content, a lone glyph left a 44pt target in the middle
         // of a capsule that reads as one button. The name truncates inside.
@@ -647,30 +693,30 @@ static UIImage *TransportGradientImage(void) {
                                                  constant:kCellActionBarContentInset],
         [_routeView.trailingAnchor constraintEqualToAnchor:_actionBar.trailingAnchor
                                                   constant:-kCellActionBarContentInset],
-        [_fxPadView.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
+        [_fxPadView.bottomAnchor constraintEqualToAnchor:_actionBar.bottomAnchor],
         padLeadingFull,
         // The queue control's circle, in the bottom-leading corner, and the
         // control filling it, so the whole circle takes the tap.
-        [_queueCircle.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
-        [_queueCircle.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:kCellActionBarInset],
+        [_queueCircle.bottomAnchor constraintEqualToAnchor:_actionBar.bottomAnchor],
+        _portraitBarEdges[0],
         [_queueButton.topAnchor constraintEqualToAnchor:_queueCircle.topAnchor],
         [_queueButton.bottomAnchor constraintEqualToAnchor:_queueCircle.bottomAnchor],
         [_queueButton.leadingAnchor constraintEqualToAnchor:_queueCircle.leadingAnchor],
         [_queueButton.trailingAnchor constraintEqualToAnchor:_queueCircle.trailingAnchor],
 
         [_transportView.bottomAnchor constraintEqualToAnchor:_actionBar.topAnchor
-                                                    constant:-kCellActionBarTransportGap],
+                                                    constant:_neutral ? -20 : -kCellActionBarTransportGap],
         [_transportView.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
         [_transportView.leadingAnchor constraintGreaterThanOrEqualToAnchor:safe.leadingAnchor
                                                                   constant:kTransportEdgeInset],
         [_waveformView.bottomAnchor constraintEqualToAnchor:_transportView.topAnchor
-                                                   constant:-kCellWaveformTransportGap],
+                                                   constant:_neutral ? -46 : -kCellWaveformTransportGap],
         [_elapsedLabel.topAnchor constraintEqualToAnchor:_waveformView.bottomAnchor
-                                                constant:-kCellTimeWaveformOverlap],
+                                                constant:_neutral ? 4 : -kCellTimeWaveformOverlap],
         [_elapsedLabel.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor
-                                                    constant:kCellTimeEdgeInset],
+                                                    constant:_neutral ? 26 : kCellTimeEdgeInset],
         [_remainingTimeControl.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor
-                                                            constant:-kCellTimeEdgeInset],
+                                                            constant:_neutral ? -26 : -kCellTimeEdgeInset],
     ];
 }
 
@@ -862,12 +908,27 @@ static UIImage *TransportGradientImage(void) {
     NSArray<NSLayoutConstraint *> *layout = strip ? _stripLayout
             : compact ? _compactLayout
             : wide ? _landscapeLayout : _portraitLayout;
-    if (layout == _activeLayout) {
+    BOOL regular = _neutral && layout == _portraitLayout && width >= 620;
+    if (_neutral && layout == _portraitLayout) {
+        CGFloat inset = MAX(26, (width - 444) / 2);
+        _portraitBarEdges[0].constant = inset;
+        _portraitBarEdges[1].constant = -inset;
+        BOOL large = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+        _portraitWaveHeight.constant = regular ? 192 : MIN(132, floor(height * (large ? 0.13 : 0.16)));
+    }
+    if (layout == _activeLayout && regular == _regularPortrait) {
         return;
     }
     VibeSignpostBegin(cell_constraints);
     // Off before on: the outgoing body over-constrains the incoming one.
     [NSLayoutConstraint deactivateConstraints:_activeLayout ?: @[]];
+    [NSLayoutConstraint deactivateConstraints:_centeredNames];
+    [NSLayoutConstraint deactivateConstraints:_leadingNames];
+    _regularPortrait = regular;
+    BOOL leading = _neutral && layout == _portraitLayout && !regular;
+    if (layout == _portraitLayout) {
+        [NSLayoutConstraint activateConstraints:leading ? _leadingNames : _centeredNames];
+    }
     [NSLayoutConstraint activateConstraints:layout];
     _activeLayout = layout;
     BOOL landscape = layout != _portraitLayout;
@@ -884,15 +945,17 @@ static UIImage *TransportGradientImage(void) {
     [self applyRouteTimeAlignment];
     [self applyQueueControl];
 
-    NSTextAlignment alignment = landscape ? NSTextAlignmentLeft : NSTextAlignmentCenter;
+    NSTextAlignment alignment = leading ? NSTextAlignmentNatural : landscape ? NSTextAlignmentLeft : NSTextAlignmentCenter;
     _titleLabel.textAlignment = alignment;
     _artistLabel.textAlignment = alignment;
-    _fileInfoLabel.textAlignment = landscape ? NSTextAlignmentRight : NSTextAlignmentCenter;
+    _fileInfoLabel.textAlignment = landscape ? NSTextAlignmentRight : alignment;
     CGFloat fontScale = landscape ? kCellHeaderFontScaleLandscape : 1;
-    _titleLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle2]
-            scaledFontForFont:[UIFont boldSystemFontOfSize:kCellTitlePointSize * fontScale]];
+    BOOL styled = _neutral && !landscape;
+    UIFont *title = styled ? [UIFont systemFontOfSize:regular ? 32 : 29 weight:UIFontWeightSemibold]
+                           : [UIFont boldSystemFontOfSize:kCellTitlePointSize * fontScale];
+    _titleLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleTitle2] scaledFontForFont:title];
     _artistLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleCallout]
-            scaledFontForFont:[UIFont systemFontOfSize:kCellArtistPointSize * fontScale]];
+            scaledFontForFont:[UIFont systemFontOfSize:styled ? 18 : kCellArtistPointSize * fontScale]];
     _titleLabel.numberOfLines = landscape ? 1 : 2;
     _fileInfoLabel.numberOfLines = landscape ? 2 : 1;
     [self applyArtistText];
@@ -1113,6 +1176,12 @@ static UIImage *TransportGradientImage(void) {
 
 - (void)layoutSubviews {
     VibeSignpostBegin(cell_layout);
+    if (_wash) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        _wash.frame = CGRectMake(0, 0, self.bounds.size.width, self.bounds.size.height * 0.7);
+        [CATransaction commit];
+    }
     [self applyLayoutForBounds:self.bounds];
     [self applyShuffleRepeatShown];
     [self updateHeaderMetrics];
@@ -1342,6 +1411,7 @@ static UIImage *TransportGradientImage(void) {
     }
     _artCardView.image = art;
     _waveformView.artworkThemeColor = nil;
+    _wash.colors = nil;
     _backdropView.image = nil;
     _backdropView.opaque = NO;
     __weak TrackPageCell *weakCell = self;
@@ -1350,8 +1420,13 @@ static UIImage *TransportGradientImage(void) {
         TrackPageCell *cell = weakCell;
         if (cell && expected && cell->_artCardView.image == expected) {
             cell->_waveformView.artworkThemeColor = color;
+            if (cell->_wash && color) {
+                cell->_wash.colors = @[(id)[color colorWithAlphaComponent:0.24].CGColor,
+                                       (id)[color colorWithAlphaComponent:0].CGColor];
+            }
         }
     }];
+    if (_neutral) return;
     [art vibePrepareBackdrop:NSOperationQueuePriorityNormal completion:^(UIImage *backdrop) {
         TrackPageCell *cell = weakCell;
         if (cell && expected && cell->_artCardView.image == expected) {

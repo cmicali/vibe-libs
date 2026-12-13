@@ -90,8 +90,9 @@ static BOOL WaveformBandsWanted(AudioWaveformCache *cache) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    // Forced dark: every label must read over arbitrary blurred art.
-    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    if (!VibePlayerCardUsesNeutralCanvas()) {
+        self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    }
     self.view.backgroundColor = [UIColor systemBackgroundColor];
     // Before buildUI, so the first cell to display already has it.
     [self restoreWaveformZoom];
@@ -175,6 +176,10 @@ id<VibePlayerCardHost> VibePlayerCardInstalledHost(void) {
     return sHost;
 }
 
+BOOL VibePlayerCardUsesNeutralCanvas(void) {
+    return [sHost respondsToSelector:@selector(playerCardUsesNeutralCanvas)] && sHost.playerCardUsesNeutralCanvas;
+}
+
 NSString *VibePlayerCardLabelText(VibePlayerCardLabel label) {
     return [sHost playerCardLabel:label] ?: @"";
 }
@@ -219,7 +224,7 @@ NSString *VibeRightTimeText(NSTimeInterval position, NSTimeInterval duration) {
             initWithImage:VibePlayerCardInstalledHost().playerCardPlaceholderArt];
     backdrop.contentMode = UIViewContentModeScaleAspectFill;
     backdrop.clipsToBounds = YES;
-    _pagesView.backgroundView = backdrop;
+    if (!VibePlayerCardUsesNeutralCanvas()) _pagesView.backgroundView = backdrop;
     // Pages must be exactly screen-sized for the paging math.
     _pagesView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     // A restored queue can lay out hidden pages, including their AirPlay
@@ -234,7 +239,7 @@ NSString *VibeRightTimeText(NSTimeInterval position, NSTimeInterval duration) {
     [root addSubview:_pagesView];
 
     _grabberView = [[UIView alloc] init];
-    _grabberView.backgroundColor = [UIColor.whiteColor colorWithAlphaComponent:0.35];
+    _grabberView.backgroundColor = [(VibePlayerCardUsesNeutralCanvas() ? UIColor.labelColor : UIColor.whiteColor) colorWithAlphaComponent:0.35];
     _grabberView.layer.cornerRadius = 2.5;
     _grabberView.translatesAutoresizingMaskIntoConstraints = NO;
     [root addSubview:_grabberView];

@@ -9,7 +9,7 @@
 
 void VibeConfigureTimeLabel(UILabel *label) {
     label.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline]
-            scaledFontForFont:[UIFont monospacedDigitSystemFontOfSize:16
+            scaledFontForFont:[UIFont monospacedDigitSystemFontOfSize:VibePlayerCardUsesNeutralCanvas() ? 14 : 16
                                                                weight:UIFontWeightRegular]];
     label.adjustsFontForContentSizeCategory = YES;
     label.adjustsFontSizeToFitWidth = YES;
