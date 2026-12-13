@@ -23,7 +23,7 @@ List `VibeLibsRows` in an iOS target.
 
 **An album can set `omitsArtwork` before rendering.** Use `numberedSeparatorInset` for that table. The title wraps and the row grows. Keep the gutter, loading state, and playing marker. The host decides which subtitle to supply.
 
-**The strip can emphasize its title** with `emphasizesTitle`. It keeps the system accessory height and hides the subtitle at accessibility sizes.
+**The strip can emphasize its title** with `emphasizesTitle`. It keeps the system accessory height. With emphasis, show just the title from XXXL up and keep both lines in the spoken value. The default strip hides its subtitle at accessibility sizes.
 
 **The strip takes its four VoiceOver labels in one call.** The play button names what a tap will do: play while paused, and pause while playing.
 

@@ -181,13 +181,20 @@ static const CGFloat kPreferredWidth = 360;
     _titleLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline] scaledFontForFont:title];
     _subtitleLabel.font = [UIFont preferredFontForTextStyle:emphasizes ? UIFontTextStyleFootnote : UIFontTextStyleCaption1];
     _labels.spacing = emphasizes ? -1 : -3;
+    [self applyAccessoryEnvironment];
 }
 
 - (void)applyAccessoryEnvironment {
     BOOL inline_ = self.traitCollection.tabAccessoryEnvironment == UITabAccessoryEnvironmentInline;
     BOOL accessibilitySize = UIContentSizeCategoryIsAccessibilityCategory(
             self.traitCollection.preferredContentSizeCategory);
-    _subtitleLabel.hidden = inline_ || accessibilitySize || _subtitleLabel.text.length == 0;
+    // With the larger footnote, two lines use the whole accessory at XXXL.
+    BOOL singleLine = _emphasizesTitle && [self.traitCollection.preferredContentSizeCategory
+                                            isEqualToString:UIContentSizeCategoryExtraExtraExtraLarge];
+    _subtitleLabel.hidden = inline_ || accessibilitySize || singleLine || _subtitleLabel.text.length == 0;
+    _expandButton.accessibilityValue = _emphasizesTitle && _subtitleLabel.text.length && _titleLabel.text.length
+        ? [@[_titleLabel.text, _subtitleLabel.text] componentsJoinedByString:@", "]
+        : _titleLabel.text;
     _preferredWidth.active = !inline_
             && self.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact;
 }
@@ -198,7 +205,6 @@ static const CGFloat kPreferredWidth = 360;
     _titleLabel.text = row.title ?: @"";
     _subtitleLabel.text = row.subtitle ?: @"";
     _artView.image = row.thumbnail ?: VibeSongTileImage();
-    _expandButton.accessibilityValue = row.title;
     [self applyAccessoryEnvironment];
 }
 
