@@ -25,6 +25,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property (nonatomic, weak) id<VibeMiniPlayerViewDelegate> delegate;
 
+// Optional emphasis for the title in the fixed-height accessory.
+@property (nonatomic) BOOL emphasizesTitle;
+
 // VoiceOver's names for the strip's controls. Expand names what a tap on the
 // strip shows. The play button takes play or pause, whichever a tap will do.
 - (void)setAccessibilityLabelsForExpand:(NSString *)expand

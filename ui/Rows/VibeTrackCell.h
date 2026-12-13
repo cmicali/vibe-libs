@@ -18,6 +18,9 @@ static const CGFloat kVibeTrackCellEstimatedHeight = 64;
 @interface VibeTrackCell : UITableViewCell
 // Where the separator starts: under the text, past the gutter and the art.
 @property (class, nonatomic, readonly) CGFloat separatorLeadingInset;
+// A numbered list can share one cover in its header. Set before rendering.
+@property (nonatomic) BOOL omitsArtwork;
+@property (class, nonatomic, readonly) CGFloat numberedSeparatorInset;
 // Set at dequeue: the table mints the cell.
 @property (nonatomic, weak, nullable) id<EqualizerLevelSource> levelSource;
 @property (nonatomic) BOOL equalizerAudioOutputActive;

@@ -26,6 +26,7 @@ static const CGFloat kPreferredWidth = 360;
     UIImageView *_artView;
     UILabel     *_titleLabel;
     UILabel     *_subtitleLabel;
+    UIStackView *_labels;
     UIButton    *_expandButton;
     UIButton    *_playPauseButton;
     UIButton    *_nextButton;
@@ -80,6 +81,7 @@ static const CGFloat kPreferredWidth = 360;
     _subtitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
 
     UIStackView *labels = [[UIStackView alloc] initWithArrangedSubviews:@[_titleLabel, _subtitleLabel]];
+    _labels = labels;
     labels.axis = UILayoutConstraintAxisVertical;
     labels.alignment = UIStackViewAlignmentLeading;
     // Negative: a UILabel's height carries its font's leading.
@@ -171,6 +173,14 @@ static const CGFloat kPreferredWidth = 360;
     button.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:button];
     return button;
+}
+
+- (void)setEmphasizesTitle:(BOOL)emphasizes {
+    _emphasizesTitle = emphasizes;
+    UIFont *title = [UIFont systemFontOfSize:15 weight:emphasizes ? UIFontWeightSemibold : UIFontWeightRegular];
+    _titleLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline] scaledFontForFont:title];
+    _subtitleLabel.font = [UIFont preferredFontForTextStyle:emphasizes ? UIFontTextStyleFootnote : UIFontTextStyleCaption1];
+    _labels.spacing = emphasizes ? -1 : -3;
 }
 
 - (void)applyAccessoryEnvironment {

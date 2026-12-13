@@ -17,6 +17,9 @@ static const CGFloat kGutterArtGap = 8;
 static const CGFloat kArtTextGap = 14;
 
 @implementation VibeTrackCell {
+    NSLayoutConstraint *_rowMinimum;
+    NSLayoutConstraint *_artSide;
+    NSLayoutConstraint *_gutterInset;
     UILabel                 *_numberLabel;
     EqualizerIndicatorView  *_indicatorView;
     LoadingIndicatorView    *_loadingView;
@@ -120,10 +123,11 @@ static const CGFloat kArtTextGap = 14;
     [_durationLabel setContentCompressionResistancePriority:UILayoutPriorityRequired
                                                     forAxis:UILayoutConstraintAxisHorizontal];
 
+    _rowMinimum = [content.heightAnchor constraintGreaterThanOrEqualToConstant:kVibeTrackCellEstimatedHeight];
+    _artSide = [_artView.widthAnchor constraintEqualToConstant:kVibeFileTileSide];
+    _gutterInset = [_numberLabel.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:kGutterLeading];
     [NSLayoutConstraint activateConstraints:@[
-        [content.heightAnchor constraintGreaterThanOrEqualToConstant:kVibeTrackCellEstimatedHeight],
-
-        [_numberLabel.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:kGutterLeading],
+        _rowMinimum, _gutterInset, _artSide,
         [_numberLabel.widthAnchor constraintEqualToConstant:kNumberColumnWidth],
         [_numberLabel.centerYAnchor constraintEqualToAnchor:content.centerYAnchor],
         [_numberLabel.topAnchor constraintGreaterThanOrEqualToAnchor:content.topAnchor constant:8],
@@ -143,8 +147,7 @@ static const CGFloat kArtTextGap = 14;
         [_artView.leadingAnchor constraintEqualToAnchor:_numberLabel.trailingAnchor
                                                 constant:kGutterArtGap],
         [_artView.centerYAnchor constraintEqualToAnchor:content.centerYAnchor],
-        [_artView.widthAnchor constraintEqualToConstant:kVibeFileTileSide],
-        [_artView.heightAnchor constraintEqualToConstant:kVibeFileTileSide],
+        [_artView.heightAnchor constraintEqualToAnchor:_artView.widthAnchor],
         [_artView.topAnchor constraintGreaterThanOrEqualToAnchor:content.topAnchor constant:10],
         [_artView.bottomAnchor constraintLessThanOrEqualToAnchor:content.bottomAnchor constant:-10],
 
@@ -163,6 +166,22 @@ static const CGFloat kArtTextGap = 14;
     ]];
 }
 
++ (CGFloat)numberedSeparatorInset {
+    return 18 + kNumberColumnWidth + kGutterArtGap + kArtTextGap;
+}
+
+- (void)setOmitsArtwork:(BOOL)omits {
+    if (_omitsArtwork == omits) return;
+    _omitsArtwork = omits;
+    _rowMinimum.constant = omits ? 49 : kVibeTrackCellEstimatedHeight;
+    _artSide.constant = omits ? 0 : kVibeFileTileSide;
+    _gutterInset.constant = omits ? 18 : kGutterLeading;
+    _numberLabel.textAlignment = omits ? NSTextAlignmentCenter : NSTextAlignmentRight;
+    _artView.hidden = omits;
+    [self applyLineLimits];
+    _renderedRow = nil;
+}
+
 - (void)setWrapsTextAtAccessibilitySizes:(BOOL)wraps {
     if (_wrapsTextAtAccessibilitySizes == wraps) {
         return;
@@ -174,8 +193,8 @@ static const CGFloat kArtTextGap = 14;
 // One line each, or at an accessibility size in a row that wraps, the whole
 // title and two lines of the subtitle.
 - (void)applyLineLimits {
-    BOOL wraps = _wrapsTextAtAccessibilitySizes &&
-                 UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+    BOOL wraps = _omitsArtwork || (_wrapsTextAtAccessibilitySizes &&
+                 UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory));
     _titleLabel.numberOfLines = wraps ? 0 : 1;
     _subtitleLabel.numberOfLines = wraps ? 2 : 1;
 }
@@ -254,7 +273,8 @@ static const CGFloat kArtTextGap = 14;
     _renderedRow = [row copy];
     _numberLabel.text = row.numberText;
     [self resolveGutter];
-    _artView.image = row.thumbnail ?: VibeSongTileImage();
+    _artView.image = _omitsArtwork ? nil : (row.thumbnail ?: VibeSongTileImage());
+    _titleLabel.textColor = _omitsArtwork && row.playing ? UIColor.tintColor : UIColor.labelColor;
     _durationLabel.text = row.durationText;
     _titleLabel.text = row.title ?: @"";
     // Hidden rather than blank, so the title centres on its own.
