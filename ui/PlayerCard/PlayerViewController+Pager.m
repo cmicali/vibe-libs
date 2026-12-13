@@ -313,7 +313,11 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
     UIImage *fallback = [track respondsToSelector:@selector(fallbackArt)] ? track.fallbackArt : nil;
     UIImage *art = track.metadata.cachedArt ?: fallback ?: host.playerCardPlaceholderArt;
     if (current) {
-        [art vibePrepareColorAndBackdrop:NSOperationQueuePriorityHigh];
+        if (VibePlayerCardUsesNeutralCanvas()) {
+            [art vibePrepareColor:NSOperationQueuePriorityHigh completion:nil];
+        } else {
+            [art vibePrepareColorAndBackdrop:NSOperationQueuePriorityHigh];
+        }
     }
     [cell configureWithTitle:track.displayTitle
                   titleColor:[UIColor labelColor]
