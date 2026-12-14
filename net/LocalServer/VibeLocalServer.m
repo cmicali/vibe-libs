@@ -119,6 +119,8 @@
     }, NW_PARAMETERS_DEFAULT_CONFIGURATION);
     if (_loopbackOnly) {
         nw_parameters_set_local_endpoint(parameters, nw_endpoint_create_host("127.0.0.1", @(port).stringValue.UTF8String));
+    } else if (_requiredInterface) {
+        nw_parameters_require_interface(parameters, _requiredInterface);
     }
     if (events) {
         nw_protocol_options_t ws = nw_ws_create_options(nw_ws_version_13);
