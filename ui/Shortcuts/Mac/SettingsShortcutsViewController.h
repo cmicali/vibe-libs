@@ -31,6 +31,9 @@ NS_ASSUME_NONNULL_BEGIN
                              assign:(VibeShortcutAssignment (^)(VibeShortcut shortcut, NSString *identifier,
                                                                 NSString *_Nullable *_Nullable loser))assign;
 
+// Set before loading the view. Zero uses the standard Settings list height.
+@property (nonatomic) CGFloat commandRowHeight;
+
 // The pane's strings. Every one is set before the view loads.
 @property (copy, nonatomic) NSString *commandColumnTitle;
 @property (copy, nonatomic) NSString *shortcutColumnTitle;

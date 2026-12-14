@@ -249,6 +249,23 @@
     XCTAssertEqualWithAccuracy(NSWidth(form.frame), NSWidth(scroll.contentView.bounds), 0.5);
 }
 
+- (void)testShortAndLongFormsKeepTheSameWidthWithEitherScrollerStyle {
+    SettingsTestPane *pane = [self paneWithRowTitle:@"Dark mode" control:[[VibeSwitch alloc] init]];
+    pane.maximumFormWidth = 1000;
+    NSScrollView *scroll = [self scrollOfPane:pane laidOutAtWidth:900];
+    for (NSNumber *style in @[@(NSScrollerStyleLegacy), @(NSScrollerStyleOverlay)]) {
+        scroll.scrollerStyle = style.integerValue;
+        scroll.autohidesScrollers = YES;
+        [scroll tile];
+        CGFloat shortWidth = NSWidth(scroll.contentView.frame);
+        if (style.integerValue == NSScrollerStyleOverlay) XCTAssertEqual(shortWidth, NSWidth(scroll.bounds));
+        else XCTAssertLessThan(shortWidth, NSWidth(scroll.bounds));
+        scroll.autohidesScrollers = NO;
+        [scroll tile];
+        XCTAssertEqualWithAccuracy(NSWidth(scroll.contentView.frame), shortWidth, 0.5);
+    }
+}
+
 // A form that needs more than the cap keeps its width.
 - (void)testAFormWiderThanItsCapKeepsItsWidth {
     SettingsTestPane *pane = [self paneWithRowTitle:@"A title long enough to need more than the cap"

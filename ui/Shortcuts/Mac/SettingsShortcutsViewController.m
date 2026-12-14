@@ -72,7 +72,8 @@ static const CGFloat kShortcutColumnWidth = 120;
     _table.target = self;
     _table.action = @selector(tableClicked:);
     _table.doubleAction = @selector(recordShortcut:);
-    SettingsRowView *listRow = [SettingsRowView rowWithTableView:_table rowCount:kShortcutListRowCount];
+    CGFloat height = _commandRowHeight > 0 ? _commandRowHeight : _table.rowHeight;
+    SettingsRowView *listRow = [SettingsRowView rowWithTableView:_table rowCount:kShortcutListRowCount rowHeight:height];
 
     _recordButton = [NSButton buttonWithTitle:self.recordTitle target:self action:@selector(recordShortcut:)];
     _clearButton = [NSButton buttonWithTitle:self.clearTitle target:self action:@selector(clearShortcut:)];

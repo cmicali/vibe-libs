@@ -16,6 +16,12 @@
 
 @implementation VibeEQEditorMathTests
 
+- (void)testFrequencyLabelsLeaveSpaceOnBothSides {
+    XCTAssertFalse(VibeEQLabelFits(100, 18, 90, 115));
+    XCTAssertFalse(VibeEQLabelFits(100, 18, 98, 130));
+    XCTAssertTrue(VibeEQLabelFits(100, 18, 97, 121));
+}
+
 - (void)testFrequencyAxisIsLogFromTwentyHertzToTwentyKilohertz {
     XCTAssertEqualWithAccuracy(VibeEQXForFrequency(20, 10, 300), 10, 1e-9);
     XCTAssertEqualWithAccuracy(VibeEQXForFrequency(20000, 10, 300), 310, 1e-9);

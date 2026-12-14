@@ -155,6 +155,29 @@ static const CGFloat kInlineTitleInset = 10;
 
 static void CollectRows(NSView *view, NSMutableArray<SettingsRowView *> *rows);
 
+// Keep controls aligned across short and long forms. Let AppKit size and
+// hide the scroller, but keep its space when it would take up room.
+@interface VibeSettingsFormScrollView : NSScrollView
+@end
+
+@implementation VibeSettingsFormScrollView
+- (void)tile {
+    [super tile];
+    if (self.scrollerStyle != NSScrollerStyleLegacy || !self.hasVerticalScroller) return;
+    NSSize size = [NSScrollView contentSizeForFrameSize:self.bounds.size
+                               horizontalScrollerClass:Nil verticalScrollerClass:NSScroller.class
+                                            borderType:self.borderType controlSize:self.verticalScroller.controlSize
+                                         scrollerStyle:self.scrollerStyle];
+    NSRect frame = self.contentView.frame;
+    if (size.width > 0 && size.width < frame.size.width) {
+        if (self.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionRightToLeft)
+            frame.origin.x += frame.size.width - size.width;
+        frame.size.width = size.width;
+        self.contentView.frame = frame;
+    }
+}
+@end
+
 // A capped form's scroll document, flipped so the form starts at the top.
 @interface SettingsFormDocumentView : NSView
 @end
@@ -245,7 +268,7 @@ static void CollectRows(NSView *view, NSMutableArray<SettingsRowView *> *rows);
     view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     _sharedPaneSize = paneSize;
 
-    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    NSScrollView *scroll = [[VibeSettingsFormScrollView alloc] initWithFrame:NSZeroRect];
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
     scroll.hasVerticalScroller = YES;
     // TRAP: AppKit's default NO draws a scroller down a pane with nothing to scroll.

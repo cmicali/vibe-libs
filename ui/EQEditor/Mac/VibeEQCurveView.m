@@ -327,6 +327,9 @@ static NSString *VibeEQNodeAccessibilityValue(VibeEQBand *band, NSLocale *locale
 
     // The frequency grid: a line at each 1 to 9 of a decade, labeled at 2, 5,
     // and 10.
+    NSString *last = VibeEQFormatShortFrequency(kVibeEQMaxFrequency, self.locale);
+    CGFloat lastStart = NSMaxX(plot) - [last sizeWithAttributes:labelAttributes].width;
+    CGFloat previousEnd = -CGFLOAT_MAX;
     for (double decade = 10; decade <= 10000; decade *= 10) {
         for (int step = 1; step <= 10; step++) {
             double frequency = decade * step;
@@ -339,10 +342,13 @@ static NSString *VibeEQNodeAccessibilityValue(VibeEQBand *band, NSLocale *locale
             NSRectFillUsingOperation(NSMakeRect(x - 0.5, NSMinY(plot), 1, NSHeight(plot)),
                                      NSCompositingOperationSourceOver);
             if (labeled) {
-                NSString *label = VibeEQFormatShortFrequency(frequency, self.locale);
+                BOOL endpoint = frequency == kVibeEQMaxFrequency;
+                NSString *label = endpoint ? last : VibeEQFormatShortFrequency(frequency, self.locale);
                 NSSize size = [label sizeWithAttributes:labelAttributes];
                 CGFloat lx = VibeEQClamp(x - size.width / 2, NSMinX(plot), NSMaxX(plot) - size.width);
+                if (!VibeEQLabelFits(lx, size.width, previousEnd, endpoint ? CGFLOAT_MAX : lastStart)) continue;
                 [label drawAtPoint:NSMakePoint(lx, NSMinY(plot) - 4 - size.height) withAttributes:labelAttributes];
+                previousEnd = lx + size.width;
             }
         }
     }
