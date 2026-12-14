@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
+#import <Network/Network.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -47,6 +48,8 @@ typedef void (^VibeLocalRoute)(VibeLocalRequest *request, VibeLocalReply reply);
 - (instancetype)initWithIdentity:(SecIdentityRef)identity queue:(dispatch_queue_t)queue;
 - (instancetype)init NS_UNAVAILABLE;
 @property (nonatomic) BOOL loopbackOnly;
+// Applies to both listeners. Loopback-only tests ignore this setting.
+@property (nonatomic, nullable) nw_interface_t requiredInterface;
 @property (nonatomic, copy, nullable) NSString *serviceType;
 @property (nonatomic, copy, nullable) NSString *serviceName;
 @property (nonatomic, copy) NSDictionary<NSString *, NSData *> *serviceInfo;
