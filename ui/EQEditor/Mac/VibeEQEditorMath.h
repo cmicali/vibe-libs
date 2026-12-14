@@ -31,6 +31,11 @@ static inline double VibeEQClamp(double value, double low, double high) {
     return value < low ? low : (value > high ? high : value);
 }
 
+// Leave the last frequency its place even if a label just before it fits.
+static inline BOOL VibeEQLabelFits(CGFloat start, CGFloat width, CGFloat previousEnd, CGFloat lastStart) {
+    return start >= previousEnd + 3 && start + width + 3 <= lastStart;
+}
+
 // x for a frequency on a log axis from 20 Hz at minX to 20 kHz at minX + width.
 static inline CGFloat VibeEQXForFrequency(double frequency, CGFloat minX, CGFloat width) {
     double f = VibeEQClamp(frequency, kVibeEQMinFrequency, kVibeEQMaxFrequency);

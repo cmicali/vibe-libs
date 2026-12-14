@@ -65,6 +65,7 @@ static __kindof NSView *_Nullable Find(NSView *view, Class kind, BOOL (^match)(i
                              return VibeShortcutAssignmentStored;
                          }];
     _pane.commandColumnTitle = @"Command";
+    _pane.commandRowHeight = 32;
     _pane.shortcutColumnTitle = @"Shortcut";
     _pane.recordTitle = @"Record";
     _pane.clearTitle = @"Clear";
@@ -115,6 +116,9 @@ static __kindof NSView *_Nullable Find(NSView *view, Class kind, BOOL (^match)(i
 }
 
 - (void)testListsTheGroupTitleThenEachCommandWithItsShortcut {
+    [_window layoutIfNeeded];
+    XCTAssertEqual(self.table.rowHeight, 32);
+    XCTAssertEqual(NSHeight(self.table.enclosingScrollView.frame), 14 * 32);
     XCTAssertEqual(self.table.numberOfRows, 3);
     XCTAssertEqualObjects([self shortcutShownInRow:1], @"Space");
     XCTAssertEqualObjects([self shortcutShownInRow:2], VibeShortcutDisplayString(VibeShortcutMake(45, 0)));
