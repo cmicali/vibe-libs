@@ -69,6 +69,8 @@ static const CGFloat kSettingsRowIndent = 20;
 // columns keep a header. Behavior stays the pane's.
 + (instancetype)rowWithTableView:(NSTableView *)table rowCount:(NSUInteger)rowCount;
 
++ (instancetype)rowWithTableView:(NSTableView *)table rowCount:(NSUInteger)rowCount rowHeight:(CGFloat)rowHeight;
+
 + (NSTableRowView *)listRowViewForRow:(NSInteger)row;
 
 // Text (NSNoImage), icon and text (NSImageLeft), or a centered bold symbol

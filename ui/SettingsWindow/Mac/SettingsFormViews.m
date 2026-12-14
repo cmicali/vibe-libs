@@ -441,10 +441,10 @@ static void AddCaptionedControls(NSStackView *row, NSArray<NSView *> *controls, 
 // TRAP: a row keeps the spacing and style its table had when it was made, and
 // a table can tile before its card exists. So a list's table takes its look
 // where it is made, before it has a delegate to ask for rows.
-static void ApplyListLook(NSTableView *table) {
+static void ApplyListLook(NSTableView *table, CGFloat rowHeight) {
     table.headerView = nil;
     table.style = NSTableViewStyleFullWidth;
-    table.rowHeight = kListRowHeight;
+    table.rowHeight = rowHeight;
     table.intercellSpacing = NSZeroSize;
     table.gridStyleMask = NSTableViewGridNone;
     table.backgroundColor = ListColor(0);
@@ -453,7 +453,7 @@ static void ApplyListLook(NSTableView *table) {
 + (NSTableView *)listTableWithColumnIdentifiers:(NSArray<NSUserInterfaceItemIdentifier> *)identifiers
                                      delegate:(id<NSTableViewDelegate, NSTableViewDataSource>)delegate {
     NSTableView *table = [[NSTableView alloc] initWithFrame:NSZeroRect];
-    ApplyListLook(table);
+    ApplyListLook(table, kListRowHeight);
     table.dataSource = delegate;
     table.delegate = delegate;
     table.allowsColumnReordering = NO;
@@ -471,11 +471,16 @@ static void ApplyListLook(NSTableView *table) {
 }
 
 + (instancetype)rowWithTableView:(NSTableView *)table rowCount:(NSUInteger)rowCount {
+    return [self rowWithTableView:table rowCount:rowCount rowHeight:kListRowHeight];
+}
+
++ (instancetype)rowWithTableView:(NSTableView *)table rowCount:(NSUInteger)rowCount rowHeight:(CGFloat)rowHeight {
+    NSParameterAssert(rowHeight > 0);
     BOOL hasHeader = table.tableColumns.count > 1;
     // A table the pane made itself arrives without the look, and any row it
     // already made keeps the old spacing until the table reloads.
     BOOL madeElsewhere = !NSEqualSizes(table.intercellSpacing, NSZeroSize);
-    ApplyListLook(table);
+    ApplyListLook(table, rowHeight);
     if (madeElsewhere) [table reloadData];
     NSScrollView *scrollView = [[SettingsListScrollView alloc] initWithFrame:NSZeroRect];
     scrollView.documentView = table;
@@ -483,7 +488,7 @@ static void ApplyListLook(NSTableView *table) {
     scrollView.autohidesScrollers = YES;
     scrollView.borderType = NSNoBorder;
     scrollView.backgroundColor = ListColor(0);
-    [scrollView.heightAnchor constraintEqualToConstant:rowCount * kListRowHeight].active = YES;
+    [scrollView.heightAnchor constraintEqualToConstant:rowCount * rowHeight].active = YES;
     SettingsRowView *row = [self rowFilledWith:@[scrollView]
                                       insets:NSEdgeInsetsMake(hasHeader ? kListHeaderHeight : 0, 0, 0, 0)];
     row.wantsLayer = YES;
