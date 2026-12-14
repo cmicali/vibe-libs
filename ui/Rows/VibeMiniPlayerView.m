@@ -26,6 +26,7 @@ static const CGFloat kPreferredWidth = 360;
     UIImageView *_artView;
     UILabel     *_titleLabel;
     UILabel     *_subtitleLabel;
+    UIStackView *_labels;
     UIButton    *_expandButton;
     UIButton    *_playPauseButton;
     UIButton    *_nextButton;
@@ -80,6 +81,7 @@ static const CGFloat kPreferredWidth = 360;
     _subtitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
 
     UIStackView *labels = [[UIStackView alloc] initWithArrangedSubviews:@[_titleLabel, _subtitleLabel]];
+    _labels = labels;
     labels.axis = UILayoutConstraintAxisVertical;
     labels.alignment = UIStackViewAlignmentLeading;
     // Negative: a UILabel's height carries its font's leading.
@@ -173,11 +175,26 @@ static const CGFloat kPreferredWidth = 360;
     return button;
 }
 
+- (void)setEmphasizesTitle:(BOOL)emphasizes {
+    _emphasizesTitle = emphasizes;
+    UIFont *title = [UIFont systemFontOfSize:15 weight:emphasizes ? UIFontWeightSemibold : UIFontWeightRegular];
+    _titleLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline] scaledFontForFont:title];
+    _subtitleLabel.font = [UIFont preferredFontForTextStyle:emphasizes ? UIFontTextStyleFootnote : UIFontTextStyleCaption1];
+    _labels.spacing = emphasizes ? -1 : -3;
+    [self applyAccessoryEnvironment];
+}
+
 - (void)applyAccessoryEnvironment {
     BOOL inline_ = self.traitCollection.tabAccessoryEnvironment == UITabAccessoryEnvironmentInline;
     BOOL accessibilitySize = UIContentSizeCategoryIsAccessibilityCategory(
             self.traitCollection.preferredContentSizeCategory);
-    _subtitleLabel.hidden = inline_ || accessibilitySize || _subtitleLabel.text.length == 0;
+    // With the larger footnote, two lines use the whole accessory at XXXL.
+    BOOL singleLine = _emphasizesTitle && [self.traitCollection.preferredContentSizeCategory
+                                            isEqualToString:UIContentSizeCategoryExtraExtraExtraLarge];
+    _subtitleLabel.hidden = inline_ || accessibilitySize || singleLine || _subtitleLabel.text.length == 0;
+    _expandButton.accessibilityValue = _emphasizesTitle && _subtitleLabel.text.length && _titleLabel.text.length
+        ? [@[_titleLabel.text, _subtitleLabel.text] componentsJoinedByString:@", "]
+        : _titleLabel.text;
     _preferredWidth.active = !inline_
             && self.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact;
 }
@@ -188,7 +205,6 @@ static const CGFloat kPreferredWidth = 360;
     _titleLabel.text = row.title ?: @"";
     _subtitleLabel.text = row.subtitle ?: @"";
     _artView.image = row.thumbnail ?: VibeSongTileImage();
-    _expandButton.accessibilityValue = row.title;
     [self applyAccessoryEnvironment];
 }
 

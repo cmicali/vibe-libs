@@ -18,6 +18,9 @@ static const CGFloat kVibeTrackCellEstimatedHeight = 64;
 @interface VibeTrackCell : UITableViewCell
 // Where the separator starts: under the text, past the gutter and the art.
 @property (class, nonatomic, readonly) CGFloat separatorLeadingInset;
+// A numbered list can share one cover in its header. Set before rendering.
+@property (nonatomic) BOOL omitsArtwork;
+@property (class, nonatomic, readonly) CGFloat numberedSeparatorInset;
 // Set at dequeue: the table mints the cell.
 @property (nonatomic, weak, nullable) id<EqualizerLevelSource> levelSource;
 @property (nonatomic) BOOL equalizerAudioOutputActive;
@@ -33,6 +36,9 @@ static const CGFloat kVibeTrackCellEstimatedHeight = 64;
 // for a table that gives every row one height. Turn it on only in a table
 // whose rows size themselves (UITableViewAutomaticDimension).
 @property (nonatomic) BOOL wrapsTextAtAccessibilitySizes;
+// Let long song names wrap even at standard text sizes. Off by default.
+// Only for self-sizing tables. The subtitle follows its own line limit.
+@property (nonatomic) BOOL wrapsTitle;
 // YES when the row's height can have moved; a caller rendering in place then
 // owes the table a height pass (refreshVisibleRowAtIndex:).
 - (BOOL)renderRow:(VibeTrackRow *)row;

@@ -67,6 +67,10 @@ NS_ASSUME_NONNULL_BEGIN
 // portrait bar closes up.
 @property (nonatomic, readonly) UIButton *queueButton;
 - (void)setQueueSymbol:(nullable NSString *)symbol;
+@property (nonatomic, strong, nullable) UIView *queueAccessory;
+@property (nonatomic, strong, nullable) UIButton *titleButton;
+@property (nonatomic, strong, nullable) UIButton *artistButton;
+@property (nonatomic, copy, nullable) NSAttributedString *styledTempo;
 // The chrome only the empty state fades: the transport, the action bar, the
 // route control, the FX pad, and the queue control. One list, so the
 // controller's two writers cannot drift apart.

@@ -30,6 +30,7 @@ static const CGFloat kDismissFlickVelocity = 900;
     // The card between up and away; see updateBackdropVisibility.
     BOOL                 _cardAnimating;
     BOOL                 _interactiveDrag;
+    CGFloat              _dragOrigin;
     UIViewPropertyAnimator *_cardAnimator;
     BOOL                   _cardAppearanceTransitionActive;
     NSArray<UIViewController *> *_parentAppearanceChildren;
@@ -486,10 +487,14 @@ static const CGFloat kDismissFlickVelocity = 900;
     switch (state) {
         case UIGestureRecognizerStateBegan:
             [self interruptCardAnimationPreservingVisualState];
+            // A second pull starts at zero even when it caught a moving
+            // card. Carry the visible offset through the entire new drag.
+            _dragOrigin = self.preservesInterruptedDragOffset ? _card.view.transform.ty : 0;
             // Fall through.
         case UIGestureRecognizerStateChanged:
             _interactiveDrag = YES;
             [self beginBackdropSnapshot];
+            translation += _dragOrigin;
             _card.view.transform = CGAffineTransformMakeTranslation(0, translation);
             [self applyBackdropProgress:translation / height];
             break;

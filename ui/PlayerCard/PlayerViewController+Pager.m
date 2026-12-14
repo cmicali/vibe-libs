@@ -313,7 +313,14 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
     UIImage *fallback = [track respondsToSelector:@selector(fallbackArt)] ? track.fallbackArt : nil;
     UIImage *art = track.metadata.cachedArt ?: fallback ?: host.playerCardPlaceholderArt;
     if (current) {
-        [art vibePrepareColorAndBackdrop:NSOperationQueuePriorityHigh];
+        if (VibePlayerCardUsesNeutralCanvas()) {
+            [art vibePrepareColor:NSOperationQueuePriorityHigh completion:nil];
+        } else {
+            [art vibePrepareColorAndBackdrop:NSOperationQueuePriorityHigh];
+        }
+    }
+    if ([host respondsToSelector:@selector(playerCardStyledTempoForItem:)]) {
+        cell.styledTempo = [host playerCardStyledTempoForItem:track];
     }
     [cell configureWithTitle:track.displayTitle
                   titleColor:[UIColor labelColor]
@@ -321,19 +328,30 @@ static void WaveformWaitsForOpen(NSURL *url, void (^answer)(BOOL waits)) {
                  artistColor:(showError ? [UIColor systemRedColor]
                                         : [UIColor secondaryLabelColor])
                     fileInfo:[host playerCardFileInfoForItem:track]
-                   tempoInfo:[host playerCardTempoForItem:track]
+                   tempoInfo:cell.styledTempo.string ?: [host playerCardTempoForItem:track]
                    buffering:(current && !showError && _playback.bufferingNoticeShown)
                          art:art];
+    if ([host respondsToSelector:@selector(playerCardTextButtonForItem:artist:reusingButton:)]) {
+        cell.titleButton = [host playerCardTextButtonForItem:track artist:NO reusingButton:cell.titleButton];
+        cell.artistButton = showError || !track.displayArtist.length ? nil
+                : [host playerCardTextButtonForItem:track artist:YES reusingButton:cell.artistButton];
+    }
     [self applyPlayOrderToCell:cell atIndex:index];
     [cell setOutputRouteKind:_playback.outputRouteKind
                   deviceName:_playback.outputRouteName];
     // A settings change reaches here through reloadSettings.
     [cell setFXPadShown:host.playerCardShowsFXPad];
     [cell setStandardScrubberShown:[self usesStandardScrubber]];
+    if ([host respondsToSelector:@selector(playerCardProgressColor)]) {
+        cell.standardScrubber.minimumTrackTintColor = host.playerCardProgressColor;
+    }
     [cell setShuffleRepeatShown:host.playerCardShowsShuffleRepeat];
     NSString *queueSymbol = [host respondsToSelector:@selector(playerCardQueueSymbol)]
             ? host.playerCardQueueSymbol : nil;
     [cell setQueueSymbol:queueSymbol];
+    if (VibePlayerCardUsesNeutralCanvas() && [host respondsToSelector:@selector(playerCardAccessoryForItem:reusingView:)]) {
+        cell.queueAccessory = queueSymbol ? [host playerCardAccessoryForItem:track reusingView:cell.queueAccessory] : nil;
+    }
 }
 
 - (UICollectionViewCell *)collectionView:(UICollectionView *)collectionView

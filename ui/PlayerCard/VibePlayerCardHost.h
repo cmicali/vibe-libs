@@ -58,6 +58,11 @@ typedef NS_ENUM(NSInteger, VibePlayerCardScrubber) {
     VibePlayerCardScrubberStandard,
 };
 
+@protocol VibePlayerCardBackground <NSObject>
+// Cleared when the cover changes, then filled from the scrubber's color lookup.
+- (void)setArtworkColor:(nullable UIColor *)color;
+@end
+
 @protocol VibePlayerCardHost <NSObject>
 
 - (NSString *)playerCardLabel:(VibePlayerCardLabel)label;
@@ -93,6 +98,33 @@ typedef NS_ENUM(NSInteger, VibePlayerCardScrubber) {
 
 @optional
 
+// A neutral canvas that follows system appearance and gives portrait art
+// more room above a shorter scrubber. Read once when building the card.
+@property (nonatomic, readonly) BOOL playerCardUsesNeutralCanvas;
+
+// One fresh view per neutral page. Returning nil keeps the built-in gradient.
+- (nullable UIView<VibePlayerCardBackground> *)playerCardMakeBackgroundView;
+
+// Optional on neutral pages with a queue button. Return a 56 pt control
+// (44 pt in wide layouts), reconfiguring the page's last view when possible.
+// Return nil to give its space back to the route or the labels.
+- (nullable UIView *)playerCardAccessoryForItem:(id<VibePlayerCardItem>)item
+                                   reusingView:(nullable UIView *)view;
+
+// An optional transparent button over the title or artist. The page supplies
+// its frame and spoken label. Return nil for ordinary, noninteractive text.
+// The artist button is hidden while that line shows an error or buffering.
+- (nullable UIButton *)playerCardTextButtonForItem:(id<VibePlayerCardItem>)item
+                                            artist:(BOOL)artist
+                                     reusingButton:(nullable UIButton *)button;
+
+// A styled version of the tempo field. The cell keeps its typography,
+// VoiceOver text, and any mode glyphs. nil uses the ordinary tempo string.
+- (nullable NSAttributedString *)playerCardStyledTempoForItem:(id<VibePlayerCardItem>)item;
+
+// The filled part of the standard scrubber. Read again on reloadSettings.
+@property (nonatomic, readonly) UIColor *playerCardProgressColor;
+
 // The queue control: an SF Symbol's name, or nil for none. Its VoiceOver
 // label is VibePlayerCardLabelQueue, and its tap goes to the card's delegate
 // (playerViewControllerDidRequestQueue:). Without it the page has no queue
@@ -112,6 +144,7 @@ typedef NS_ENUM(NSInteger, VibePlayerCardScrubber) {
 void VibePlayerCardInstallHost(id<VibePlayerCardHost> host);
 // nil before the install.
 id<VibePlayerCardHost> _Nullable VibePlayerCardInstalledHost(void);
+BOOL VibePlayerCardUsesNeutralCanvas(void);
 // The host's word, or empty before the install.
 NSString *VibePlayerCardLabelText(VibePlayerCardLabel label);
 
