@@ -109,8 +109,8 @@ struct VibeListeningProgram {
     float balanceLeft, balanceRight;
     VibeCrossfeedFilter crossfeedFilter;
     uint32_t bandCount;
-    VibeListeningBand bands[kVibeListeningMaxBands];
-    VibeListeningBiquad filters[kVibeListeningMaxBands];
+    VibeListeningBand bands[kVibeEQMaxFilters];
+    VibeListeningBiquad filters[kVibeEQMaxFilters];
     double state[];              // channels × bandCount × 2, transposed direct form II
 };
 
@@ -158,23 +158,26 @@ static uint32_t VibeListeningSettleFrames(VibeListeningBiquad f, double sampleRa
 
 static VibeListeningProgram *VibeListeningProgramCreate(VibeListeningSettings *settings, uint32_t channels,
                                                         double sampleRate) {
-    VibeListeningBiquad filters[kVibeListeningMaxBands];
-    VibeListeningBand bands[kVibeListeningMaxBands];
+    VibeListeningBiquad filters[kVibeEQMaxFilters];
+    VibeListeningBand bands[kVibeEQMaxFilters];
     uint32_t bandCount = 0;
     double preampDB = 0;
     if (settings.eqEnabled) {
         preampDB = [settings effectivePreampDBAtRate:sampleRate];
         NSUInteger slot = 0;
         for (VibeEQBand *band in settings.bands) {
-            if (!band.neutral && bandCount < kVibeListeningMaxBands) {
+            NSUInteger count = band.neutral ? 0 : VibeEQSectionCount(band);
+            for (NSUInteger i = 0; i < count && bandCount < kVibeEQMaxFilters; i++) {
                 double tuning = VibeListeningTuning(band.frequency, sampleRate);
+                double q = VibeEQSectionQ(band, i);
                 VibeListeningBiquad filter =
-                    VibeEQFilter(band.type, band.frequency, band.gainDB, band.q, sampleRate, settings.eqOptions);
-                bands[bandCount] = (VibeListeningBand){slot, band.type, tuning, band.gainDB, band.q,
+                    VibeEQFilter(band.type, band.frequency, band.gainDB, q, sampleRate, settings.eqOptions);
+                bands[bandCount] = (VibeListeningBand){slot + i, band.type, tuning, band.gainDB, q,
                                                        VibeListeningSettleFrames(filter, sampleRate)};
                 filters[bandCount++] = filter;
             }
-            slot++;
+            // Changing the slope must not renumber later bands' filter histories.
+            slot += kVibeEQMaxSections;
         }
     }
     VibeListeningProgram *program = VibeListeningProgramAllocate(channels, bandCount);
@@ -203,7 +206,7 @@ static VibeListeningProgram *VibeListeningProgramCreate(VibeListeningSettings *s
 
 // A step program has room for every band, and the render fills it.
 static VibeListeningProgram *VibeListeningStepCreate(uint32_t channels) {
-    VibeListeningProgram *program = VibeListeningProgramAllocate(channels, kVibeListeningMaxBands);
+    VibeListeningProgram *program = VibeListeningProgramAllocate(channels, kVibeEQMaxFilters);
     if (program) {
         program->step = YES;
     }
@@ -235,7 +238,16 @@ typedef struct {
     float recent[2][kMeterTaps - 1];
 } VibeOutputMeter;
 
+typedef struct {
+    VibeListeningBand from, to;
+} VibeListeningMove;
+
+typedef double VibeEQPair __attribute__((ext_vector_type(2)));
+
 struct VibeListeningStage {
+    // Allocate and touch the scratch space before the first render.
+    VibeEQPair work[kChunkFrames];
+    VibeListeningMove moves[kVibeEQMaxFilters];
     float kernel[kPhases - 1][kTaps];
     float *delay;
     uint32_t length, position, filled;
@@ -294,11 +306,11 @@ VibeListeningStage *VibeListeningStageCreate(uint32_t channels, double sampleRat
     if (!stage) {
         return NULL;
     }
+    VibeListeningTouch(stage, sizeof(*stage));
     stage->length = (uint32_t)fmin(8192, round(sampleRate * 0.005));
     stage->gain = stage->blockGain = stage->previousGain = 1;
     stage->release = (float)(1 - exp(-1 / (sampleRate * 0.08)));
     stage->windowFrames = (uint32_t)fmin(UINT32_MAX, round(sampleRate * 0.01));
-    VibeListeningTouch(&stage->output, sizeof(stage->output));
     atomic_init(&stage->revision, 0);
     for (int c = 0; c < 2; c++) {
         atomic_init(&stage->samples[c], 0);
@@ -474,31 +486,39 @@ static void VibeListeningSwapAndMono(float *left, float *right, BOOL swap, BOOL 
     }
 }
 
-// One channel's preamp and EQ. Each band runs over the whole chunk with its
-// coefficients and state in locals, in double, so the cascade keeps double
-// precision between bands.
-static void VibeListeningEQ(VibeListeningProgram *program, double *state, float *samples, uint32_t frames)
-    CA_REALTIME_API {
-    double work[kChunkFrames];
-    double preamp = program->preamp;
-    for (uint32_t i = 0; i < frames; i++) {
-        work[i] = samples[i] * preamp;
-    }
-    for (uint32_t b = 0; b < program->bandCount; b++) {
-        VibeListeningBiquad f = program->filters[b];
-        double s0 = state[2 * b], s1 = state[2 * b + 1];
+// A pair of channels shares coefficients. Each lane keeps its own
+// double-precision history and stays in double between sections.
+static void VibeListeningEQ(VibeListeningProgram *program, VibeEQPair *work,
+                            float *const *buffers, uint32_t channels, uint32_t frames) CA_REALTIME_API {
+    size_t stride = 2 * program->bandCount;
+    for (uint32_t c = 0; c < channels; c += 2) {
+        BOOL paired = c + 1 < channels;
+        float *left = buffers[c], *right = paired ? buffers[c + 1] : left;
+        double *l = program->state + c * stride, *r = paired ? l + stride : l;
         for (uint32_t i = 0; i < frames; i++) {
-            double x = work[i];
-            double y = f.b0 * x + s0;
-            s0 = f.b1 * x - f.a1 * y + s1;
-            s1 = f.b2 * x - f.a2 * y;
-            work[i] = y;
+            work[i] = (VibeEQPair){left[i], right[i]} * program->preamp;
         }
-        state[2 * b] = fabs(s0) < kDenormalFloor ? 0 : s0;
-        state[2 * b + 1] = fabs(s1) < kDenormalFloor ? 0 : s1;
-    }
-    for (uint32_t i = 0; i < frames; i++) {
-        samples[i] = (float)work[i];
+        for (uint32_t b = 0; b < program->bandCount; b++) {
+            VibeListeningBiquad f = program->filters[b];
+            VibeEQPair s0 = {l[2 * b], r[2 * b]}, s1 = {l[2 * b + 1], r[2 * b + 1]};
+            for (uint32_t i = 0; i < frames; i++) {
+                VibeEQPair x = work[i];
+                VibeEQPair y = f.b0 * x + s0;
+                s0 = f.b1 * x - f.a1 * y + s1;
+                s1 = f.b2 * x - f.a2 * y;
+                work[i] = y;
+            }
+            l[2 * b] = fabs(s0.x) < kDenormalFloor ? 0 : s0.x;
+            l[2 * b + 1] = fabs(s1.x) < kDenormalFloor ? 0 : s1.x;
+            if (paired) {
+                r[2 * b] = fabs(s0.y) < kDenormalFloor ? 0 : s0.y;
+                r[2 * b + 1] = fabs(s1.y) < kDenormalFloor ? 0 : s1.y;
+            }
+        }
+        for (uint32_t i = 0; i < frames; i++) {
+            left[i] = (float)work[i].x;
+            if (paired) right[i] = (float)work[i].y;
+        }
     }
 }
 
@@ -523,17 +543,16 @@ static void VibeListeningCrossfeed(VibeCrossfeedFilter *filter, float *left, flo
     *filter = f;
 }
 
-static void VibeListeningProgramRun(VibeListeningProgram *program, float *const *buffers, uint32_t channels,
+static void VibeListeningProgramRun(VibeListeningStage *stage, VibeListeningProgram *program, float *const *buffers,
                                     uint32_t frames) CA_REALTIME_API {
+    uint32_t channels = stage->channels;
     if (!program || program->neutral || channels == 0) {
         return;
     }
     float *left = buffers[0], *right = channels >= 2 ? buffers[1] : buffers[0];
     VibeListeningSwapAndMono(left, right, program->swap, program->mono, frames);
     if (program->bandCount > 0 || program->preamp != 1.0) {
-        for (uint32_t c = 0; c < channels; c++) {
-            VibeListeningEQ(program, program->state + (size_t)c * program->bandCount * 2, buffers[c], frames);
-        }
+        VibeListeningEQ(program, stage->work, buffers, channels, frames);
     }
     if (program->crossfeed) {
         VibeListeningCrossfeed(&program->crossfeedFilter, left, right, frames);
@@ -641,10 +660,6 @@ static uint32_t VibeListeningProgramInherit(VibeListeningProgram *to, const Vibe
     return warmUp;
 }
 
-typedef struct {
-    VibeListeningBand from, to;
-} VibeListeningMove;
-
 static BOOL VibeListeningSameTools(const VibeListeningProgram *a, const VibeListeningProgram *b) CA_REALTIME_API {
     return a->swap == b->swap && a->mono == b->mono && a->crossfeed == b->crossfeed &&
            a->crossfeedFilter.loA0 == b->crossfeedFilter.loA0 && a->crossfeedFilter.hiA0 == b->crossfeedFilter.hiA0 &&
@@ -676,14 +691,14 @@ static inline double VibeListeningLogStep(double a, double z, double share) CA_R
 // walked, and 1.2 dB carried in one fade. A peak or shelf at one end only moves from or to 0 dB. The
 // preamp moves the step's share in dB, and doesn't count toward the steps,
 // since it only scales the level. The coefficients come from libm alone, at
-// most a few calls for each of 20 bands, once a step.
-static uint32_t VibeListeningPlanStep(const VibeListeningStage *stage, VibeListeningProgram *step,
+// most a few calls per filter section, once a step.
+static uint32_t VibeListeningPlanStep(VibeListeningStage *stage, VibeListeningProgram *step,
                                       const VibeListeningProgram *from,
                                       const VibeListeningProgram *to) CA_REALTIME_API {
     if (!from || from->options != to->options || !VibeListeningSameTools(from, to)) {
         return 0;
     }
-    VibeListeningMove moves[kVibeListeningMaxBands];
+    VibeListeningMove *moves = stage->moves;
     uint32_t count = 0, steps = 0, f = 0, t = 0, settle = 0;
     while (f < from->bandCount || t < to->bandCount) {
         NSUInteger fromSlot = f < from->bandCount ? from->bands[f].slot : NSUIntegerMax;
@@ -700,8 +715,8 @@ static uint32_t VibeListeningPlanStep(const VibeListeningStage *stage, VibeListe
             move.from = move.to = to->bands[t++];
             move.from.gainDB = 0;
         }
-        // Slots are under 20, so this only guards the array.
-        if (count == kVibeListeningMaxBands || move.from.type != move.to.type ||
+        // Guard the scratch array as we merge both sets of slots.
+        if (count == kVibeEQMaxFilters || move.from.type != move.to.type ||
             (fromSlot != toSlot && !VibeListeningBandHasGain(move.from))) {
             return 0;
         }
@@ -769,6 +784,14 @@ static uint32_t VibeListeningChunk(VibeListeningStage *stage, float *const *buff
             VibeListeningRetire(stage, stage->target);
             stage->target = next;
             stage->walking = NO;
+            // With no effect on either side, even a fade between identical
+            // buffers would write the samples and could change signed zero.
+            if (next->neutral && (!stage->current || stage->current->neutral)) {
+                VibeListeningRetire(stage, stage->current);
+                stage->current = next;
+                stage->target = NULL;
+                return frames;
+            }
         }
         if (stage->target) {
             // The step program the render isn't playing.
@@ -813,8 +836,8 @@ static uint32_t VibeListeningChunk(VibeListeningStage *stage, float *const *buff
                 stage->scratch[c][i] = buffers[c][i];
             }
         }
-        VibeListeningProgramRun(warming ? stage->current : stage->previous, stage->scratch, channels, frames);
-        VibeListeningProgramRun(warming ? stage->previous : stage->current, buffers, channels, frames);
+        VibeListeningProgramRun(stage, warming ? stage->current : stage->previous, stage->scratch, frames);
+        VibeListeningProgramRun(stage, warming ? stage->previous : stage->current, buffers, frames);
         if (warming) {
             stage->warmUpFrames -= frames;
         }
@@ -839,7 +862,7 @@ static uint32_t VibeListeningChunk(VibeListeningStage *stage, float *const *buff
     }
     else {
         *changed |= stage->current && !stage->current->neutral;
-        VibeListeningProgramRun(stage->current, buffers, channels, frames);
+        VibeListeningProgramRun(stage, stage->current, buffers, frames);
     }
     return frames;
 }

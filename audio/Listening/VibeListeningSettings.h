@@ -30,6 +30,8 @@ typedef NS_ENUM(NSInteger, VibeEQBandType) {
 @property (nonatomic, readonly) double gainDB;     // -24 to +24; the pass filters ignore it
 @property (nonatomic, readonly) double q;          // 0.1 to 10
 @property (nonatomic, readonly) BOOL enabled;
+// Pass filters use 12, 24, 36, or 48 dB per octave. The default is 12.
+@property (nonatomic, readonly) NSInteger slopeDBPerOctave;
 
 // Enabled. Each value is held to its range, and a value that isn't a number
 // takes the default: 1000 Hz, 0 dB, and a Q of 0.707.
@@ -38,7 +40,13 @@ typedef NS_ENUM(NSInteger, VibeEQBandType) {
                    frequency:(double)frequency
                       gainDB:(double)gainDB
                            q:(double)q
-                     enabled:(BOOL)enabled NS_DESIGNATED_INITIALIZER;
+                     enabled:(BOOL)enabled;
+- (instancetype)initWithType:(VibeEQBandType)type
+                   frequency:(double)frequency
+                      gainDB:(double)gainDB
+                           q:(double)q
+                     enabled:(BOOL)enabled
+            slopeDBPerOctave:(NSInteger)slope NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 
 // A copy with one field changed.
@@ -93,6 +101,9 @@ typedef struct {
 
 // Nothing would change a sample, so a stage can pass the signal through.
 @property (nonatomic, readonly, getter=isNeutral) BOOL neutral;
+// The two parts of the listening stage can change the signal independently.
+@property (nonatomic, readonly) BOOL eqChangesSamples;
+@property (nonatomic, readonly) BOOL channelsChangeSamples;
 // The automatic preamp at the playback rate, or the manual preamp, in dB; 0
 // when the EQ is off.
 - (double)effectivePreampDBAtRate:(double)sampleRate;

@@ -226,12 +226,17 @@ static NSString *VibeEQNodeAccessibilityValue(VibeEQBand *band, NSLocale *locale
 - (NSData *)responseForBand:(VibeEQBand *)band {
     NSMutableData *response = [NSMutableData dataWithLength:_frequencies.length];
     if (band.neutral) return response;
-    VibeListeningBiquad filter = VibeEQFilter(band.type, band.frequency, band.gainDB, band.q, _sampleRate, _eqOptions);
     const double *hz = _frequencies.bytes;
     double *db = response.mutableBytes;
     NSUInteger count = response.length / sizeof(double);
+    VibeListeningBiquad filters[kVibeEQMaxSections];
+    NSUInteger sections = VibeEQSectionCount(band);
+    for (NSUInteger section = 0; section < sections; section++) {
+        filters[section] = VibeEQFilter(band.type, band.frequency, band.gainDB,
+                                        VibeEQSectionQ(band, section), _sampleRate, _eqOptions);
+    }
     for (NSUInteger i = 0; i < count; i++) {
-        db[i] = VibeListeningBiquadResponseDB(filter, hz[i], _sampleRate);
+        db[i] = VibeEQResponseDB(filters, sections, hz[i], _sampleRate);
     }
     return response;
 }

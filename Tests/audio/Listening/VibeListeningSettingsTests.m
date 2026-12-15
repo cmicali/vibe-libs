@@ -242,6 +242,19 @@ static VibeListeningSettings *Edited(void (^edit)(VibeMutableListeningSettings *
     }
 }
 
+- (void)testPassSlopesKeepTheirCutoffGain {
+    for (NSInteger slope = 12; slope <= 48; slope += 12) {
+        for (NSInteger type = VibeEQBandTypeLowPass; type <= VibeEQBandTypeHighPass; type++) {
+            VibeEQBand *band = [[VibeEQBand alloc] initWithType:type frequency:200 gainDB:0 q:M_SQRT1_2
+                                                       enabled:YES slopeDBPerOctave:slope];
+            double stop = type == VibeEQBandTypeLowPass ? 400 : 100;
+            XCTAssertEqualWithAccuracy(VibeListeningResponseDB(@[band], 200, 48000), -3.01, 0.01);
+            XCTAssertEqualWithAccuracy(VibeListeningResponseDB(@[band], stop, 48000), -slope, 0.4);
+            XCTAssertEqual([band bandWithEnabled:NO].slopeDBPerOctave, slope);
+        }
+    }
+}
+
 - (void)testShelvesAndPassFiltersHaveTheirShape {
     VibeEQBand *low = [VibeEQBand bandWithType:VibeEQBandTypeLowShelf frequency:200 gainDB:6 q:0.707];
     XCTAssertEqualWithAccuracy(VibeListeningResponseDB(@[low], 20, 48000), 6, 0.1);
