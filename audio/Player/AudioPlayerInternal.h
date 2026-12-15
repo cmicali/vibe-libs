@@ -306,6 +306,8 @@ static inline int64_t VibeTrackEndFrameInFile(id<VibePlayableItem> track, AudioF
 // A new voice for the current file at `position`, the old one retiring beside
 // it; requires a current voice and file.
 - (void)revoiceOnQueueAtPosition:(NSTimeInterval)position;
+- (void)applyOverlayOnQueueForTrack:(id<VibePlayableItem>)track voice:(VibeVoiceID)voice
+                             start:(double)start baseFrames:(uint64_t)base;
 
 // The full-tuple publisher. The partial writers are the two unpublish
 // variants, republishEstimatedWindowOnQueue and the stall's park

@@ -48,6 +48,7 @@
 
 #import <AVFAudio/AVFAudio.h>
 #import "FadeMath.h"
+#import "VibeAudioOverlay.h"
 #import "AudioResampler.h"
 #import "PlaybackGainRules.h"
 
@@ -165,6 +166,10 @@ typedef struct VibeVoiceMix VibeVoiceMix;
 @property (nonatomic, readonly) uint32_t ringFrames;
 // What VibeVoiceBusRender reads; valid for the bus's life.
 - (VibeVoiceMix *)mix;
+
+// Voice zero selects the next start. The player queue owns publication.
+- (void)setOverlay:(nullable VibeAudioOverlay)overlay data:(nullable NSData *)data
+          forVoice:(VibeVoiceID)voice start:(double)start baseFrames:(uint64_t)base;
 // Called on the player queue when a voice goes live or fails before its
 // first frame, when a stopped voice's last turn has left its file, and when
 // a slot frees, so the player drains then rather than at its next poll.

@@ -68,6 +68,8 @@ One **output unit** pulls the render on both platforms: `AudioOutputUnit`, an ou
 
 ## The voice bus
 
+**An optional overlay follows one item.** The bus adds it at the voice's consumed frame, up to the next file boundary, before varispeed and the master stages. A seek gives it the new start. Bit-perfect output bypasses it. Three slots let the queue replace its immutable bytes while the render reads them. Each keeps one slot and exchanges it with the spare. Only the queue retains and releases the data.
+
 `AudioVoiceBus.h` carries the contract. This is the shape.
 
 | File | Owns |

@@ -273,6 +273,25 @@ OSStatus VibeVoiceBusRenderMarked(VibeVoiceMix *mix, BOOL *isSilence, const Audi
                 atomic_store_explicit(&slot->fileGain, fileGain, memory_order_relaxed);
                 VibeVoiceMixFrames(mix, s, slot, output, channels, consumed, ending, frames - ending, ramping, gain, fileGain, mixedFrames, changedFrames);
             }
+            if (atomic_load_explicit(&mix->pendingOverlay, memory_order_acquire) & kOverlayReady) {
+                mix->readOverlay = atomic_exchange_explicit(&mix->pendingOverlay, mix->readOverlay,
+                                                             memory_order_acq_rel) & ~kOverlayReady;
+            }
+            const VibeOverlaySlice *layer = &mix->overlays[mix->readOverlay];
+            if (layer->add && slot->rampAction != VibeVoiceActionRetire &&
+                layer->voice == atomic_load_explicit(&slot->generation, memory_order_relaxed)) {
+                uint64_t origin = atomic_load_explicit(&slot->armedConsumed, memory_order_relaxed) + layer->base;
+                // A gapless successor may be audible before the queue adopts it.
+                uint64_t split = atomic_load_explicit(&slot->armedWritten, memory_order_relaxed) + layer->base;
+                uint32_t count = frames;
+                if (boundary != kUnset && boundary > split) {
+                    count = boundary > consumed ? ending : 0;
+                }
+                if (count && consumed >= origin && layer->add(layer->bytes,
+                        layer->start + (consumed - origin) / layer->rate, layer->rate, count, output)) {
+                    if (changedFrames) memset(changedFrames, 1, count);
+                }
+            }
             if (!slot->consuming) {
                 slot->consuming = 1;
                 VibeStampWrite(slot, &slot->startStamp, timestamp, 0, mix->hostTicksPerFrame);

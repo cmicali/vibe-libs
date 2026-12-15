@@ -14,6 +14,7 @@
 #import "AudioError.h"     // domain, userInfo key and codes; re-exported here
 #import "PlaybackGainRules.h"
 #import "PlaybackIntent.h"
+#import "VibeAudioOverlay.h"
 #import "VibeListeningSettings.h"
 #import "VibePlayableItem.h"
 
@@ -93,6 +94,11 @@ NS_ASSUME_NONNULL_BEGIN
 // after the meter, whose gain is its cube so the travel reads as loudness.
 // 1, the default, leaves every sample untouched; 0 is silence.
 @property (atomic) float volume;
+
+// One optional layer on a particular item, before pitch, effects and
+// volume. Follows seeks. Bit-perfect output bypasses it. Pass NULL to
+// remove it. The player copies data and releases it off the render thread.
+- (void)setOverlay:(nullable VibeAudioOverlay)overlay data:(nullable NSData *)data forTrack:(id<VibePlayableItem>)track;
 
 // Whether the meter publishes band levels. An app enables it only while a
 // visible indicator wants levels and the output is sounding. Main thread
