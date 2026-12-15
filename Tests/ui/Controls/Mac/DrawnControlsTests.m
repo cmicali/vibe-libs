@@ -11,6 +11,7 @@
 
 #import "DrawnViewTestSupport.h"
 #import "DrawnControls.h"
+#import "VibeDetentSlider.h"
 
 static const CGFloat kSliderWidth = 120;
 static const CGFloat kSliderHeight = 20;
@@ -28,6 +29,22 @@ static const CGFloat kKnobHalf = 9;
     [super setUp];
     _window = VibeOffscreenWindow(NSMakeSize(200, 100));
 }
+
+- (void)testDoubleClickReturnsToTheMarkedValueOnlyWhenEnabled {
+    VibeDetentSlider *slider = [VibeDetentSlider sliderWithValue:.2 minValue:0 maxValue:1 target:self action:@selector(reset:)];
+    slider.detentValue = .75;
+    NSEvent *event = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSMakePoint(12, 10)
+                                  modifierFlags:0 timestamp:0 windowNumber:_window.windowNumber
+                                        context:nil eventNumber:0 clickCount:2 pressure:1];
+    slider.enabled = NO;
+    [slider mouseDown:event];
+    XCTAssertEqual(slider.doubleValue, .2);
+    slider.enabled = YES;
+    [slider mouseDown:event];
+    XCTAssertEqual(slider.doubleValue, .75);
+}
+
+- (void)reset:(id)sender {}
 
 - (VibeSlider *)sliderAt:(double)value dark:(BOOL)dark {
     VibeSlider *slider = [[VibeSlider alloc] initWithFrame:NSMakeRect(0, 0, kSliderWidth, kSliderHeight)];

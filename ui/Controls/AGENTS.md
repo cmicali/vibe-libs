@@ -76,7 +76,7 @@ It fades to its highlight color on hover and dims to half that while pressed. It
 
 - **`VibeSlider`** runs from 0 to 1. Its fill is `trackFillColor`, or the system accent when that is nil. `knobColor` replaces the system knob. It is a VoiceOver slider that steps 5%. Its spoken value is whatever `accessibilityValueFormatter` returns, so the control formats nothing. It sends its action from the mouse-down, from every drag that moves it, and always from the mouse-up, each from its own event handler. So `NSApp.currentEvent` tells a target which one it was. `moveBySteps:` moves it by whole or fractional 5% steps, and sends the action when it moved.
 - **`VibeSwitch`** matches the small `NSSwitch`, with its slide, Space under full keyboard access, and a VoiceOver checkbox of the switch subrole. Setting `state` neither slides nor sends the action.
-- **`VibeDetentSlider`** is an `NSSlider` with a detent, in a file of its own. It draws ticks above and below the track at `detentValue`, where its action snaps.
+- **`VibeDetentSlider`** draws ticks above and below the track at `detentValue`. Double-clicking resets the slider to that value and sends its action. Set `detentTolerance` to snap a drag near the mark. It defaults to zero and leaves keyboard and accessibility steps alone.
 
 ### VibeAccentRowView
 
