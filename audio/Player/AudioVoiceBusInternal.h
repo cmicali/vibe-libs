@@ -140,7 +140,22 @@ typedef struct {
     int32_t consuming;
 } VibeVoiceSlot;
 
+typedef struct {
+    VibeVoiceID voice;
+    VibeAudioOverlay _Nullable add;
+    const void * _Nullable bytes;
+    double start, rate;
+    uint64_t base;
+} VibeOverlaySlice;
+
+// One slot for the render, one for the queue, and one for the handoff.
+// Only the exchange transfers ownership. The ready bit is never an index.
+enum { kOverlayReady = 4 };
+
 struct VibeVoiceMix {
+    VibeOverlaySlice overlays[3];
+    _Atomic int pendingOverlay;
+    int readOverlay;
     uint32_t channels;
     uint32_t capacity;  // frames per ring, a power of two
     uint32_t mask;
@@ -270,6 +285,8 @@ static inline AudioTimeStamp VibeStampRead(const VibeVoiceStamp *field) {
     NSMutableSet<AudioFileHandle *> *_withheldFiles; // a retired decoder may be inside these; queue-owned
     float *_mixStorage;
     VibeVoiceMix *_mix;
+    NSData *_overlayData[3];
+    int _writeOverlay;
     AudioVoiceRecord *_records[kVoiceSlots];
     NSMutableArray<AudioVoiceRecord *> *_pending;
     NSMutableArray<NSNumber *> *_endedPending; // killed before a slot; the next drain reports them ended

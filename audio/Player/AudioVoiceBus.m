@@ -42,6 +42,8 @@
         return nil;
     }
     _mix->channels = channels;
+    atomic_init(&_mix->pendingOverlay, 1);
+    _writeOverlay = 2;
     _mix->capacity = capacity;
     _mix->mask = capacity - 1;
     _mix->hostTicksPerFrame = ticksPerFrame;
@@ -89,6 +91,16 @@
 - (void)dealloc {
     free(_mixStorage);
     free(_mix);
+}
+
+- (void)setOverlay:(VibeAudioOverlay)overlay data:(NSData *)data
+          forVoice:(VibeVoiceID)voice start:(double)start baseFrames:(uint64_t)base {
+    _overlayData[_writeOverlay] = data;
+    _mix->overlays[_writeOverlay] = (VibeOverlaySlice){
+        voice ?: _nextIdentifier, overlay, data.bytes, start, _format.sampleRate, base
+    };
+    _writeOverlay = atomic_exchange_explicit(&_mix->pendingOverlay, _writeOverlay | kOverlayReady,
+                                               memory_order_acq_rel) & ~kOverlayReady;
 }
 
 - (VibeVoiceMix *)mix {

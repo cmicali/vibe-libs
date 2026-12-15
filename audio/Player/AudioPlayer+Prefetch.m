@@ -174,6 +174,7 @@
             : snapshot.consumed > snapshot.boundary ? snapshot.fileGain : snapshot.successorGain;
     [self publishState:_state voice:voice file:file fileGain:fileGain window:window startSeconds:0 baseFrames:baseFrames];
     self.currentTrack = startedTrack;
+    [self applyOverlayOnQueueForTrack:startedTrack voice:voice start:0 baseFrames:baseFrames];
     _currentRequestIdentifier = startedRequestIdentifier;
     [self armSignalProbeOnQueue:reason];
     uint64_t owningSubmittedPlayIdentifier = _activeSubmittedPlayIdentifier;

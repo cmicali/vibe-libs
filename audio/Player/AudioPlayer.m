@@ -47,6 +47,9 @@ VibeAudioFileOpener const VibePlayerFileOpener =
 };
 
 @implementation AudioPlayer {
+    VibeAudioOverlay _overlay;
+    NSData *_overlayData;
+    __weak id<VibePlayableItem> _overlayTrack;
     float                   _maxPitch;
     float                   _volume;
     BOOL                    _volumeUpdatePending; // under _stateLock
@@ -534,6 +537,7 @@ submittedPlayIdentifier:(uint64_t)submittedPlayIdentifier {
     AVAudioFramePosition startFrame = VibeClampedStartFrame(startIntent.position, sampleRate, window);
     NSTimeInterval startSeconds = VibeWindowSecondsAtFrame(startFrame, sampleRate, window);
     float fileGain = [self fileGainOfItem:track inFile:file];
+    if (_overlay) [self applyOverlayOnQueueForTrack:track voice:0 start:startSeconds baseFrames:0];
     VibeVoiceID voice = [self startVoiceOnQueueForFile:file atFrame:startFrame
                                               endFrame:VibeTrackEndFrameInFile(track, file) fileGain:fileGain
                                       fadeMilliseconds:(_incomingFadeMilliseconds ?: kFadeDurationMilliseconds)
@@ -1264,6 +1268,25 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
 
 #pragma mark - Voices
 
+- (void)setOverlay:(VibeAudioOverlay)overlay data:(NSData *)data forTrack:(id<VibePlayableItem>)track {
+    NSData *snapshot = [data copy];
+    dispatch_async(_queue, ^{
+        self->_overlay = snapshot.length ? overlay : NULL;
+        self->_overlayData = snapshot;
+        self->_overlayTrack = track;
+        if (self->_voice) {
+            [self applyOverlayOnQueueForTrack:self.currentTrack voice:self->_voice
+                                       start:self->_voiceStartSeconds baseFrames:self->_promotedBaseFrames];
+        }
+    });
+}
+
+- (void)applyOverlayOnQueueForTrack:(id<VibePlayableItem>)track voice:(VibeVoiceID)voice
+                             start:(double)start baseFrames:(uint64_t)base {
+    BOOL use = _overlay && _overlayTrack == track && ![self bitPerfectOnQueue];
+    [_voiceBus setOverlay:use ? _overlay : NULL data:use ? _overlayData : nil forVoice:voice start:start baseFrames:base];
+}
+
 // The one gain rule. Bit-perfect output ramps at most the declick, clamped
 // here because a play submitted before the mode landed carries a longer
 // length. With Declick off every declick-length ramp is a cut; a longer one
@@ -1312,13 +1335,15 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
     AVAudioFramePosition startFrame = VibeClampedStartFrame(position, sampleRate, window);
     VibeVoiceID oldVoice = [self unpublishVoiceOnQueue];
     [self retireVoiceOnQueue:oldVoice milliseconds:kFadeDurationMilliseconds];
+    double start = VibeWindowSecondsAtFrame(startFrame, sampleRate, window);
+    if (_overlay) [self applyOverlayOnQueueForTrack:self.currentTrack voice:0 start:start baseFrames:0];
     VibeVoiceID voice = [self startVoiceOnQueueForFile:file atFrame:startFrame
                                               endFrame:VibeTrackEndFrameInFile(self.currentTrack, file)
                                               fileGain:_currentFileGain
                                       fadeMilliseconds:kFadeDurationMilliseconds
                                                 paused:_state == VibePlayerStatePaused];
     [self publishState:_state voice:voice file:file fileGain:_currentFileGain window:window
-          startSeconds:VibeWindowSecondsAtFrame(startFrame, sampleRate, window) baseFrames:0];
+          startSeconds:start baseFrames:0];
 }
 
 // A voice that cannot be heard (not live, paused, cut, or under a stopped

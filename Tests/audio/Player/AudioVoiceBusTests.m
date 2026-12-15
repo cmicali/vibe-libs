@@ -11,12 +11,45 @@
 #import "DSFFixtures.h"
 #include <libkern/OSByteOrder.h>
 
+static bool VibeTestAddPulse(const void *data, double start, double rate, UInt32 count, AudioBufferList *output) CA_REALTIME_API {
+    double offset = (*(const double *)data - start) * rate;
+    if (offset < -.5 || offset >= count - .5) return false;
+    for (UInt32 c = 0; c < output->mNumberBuffers; c++) {
+        ((float *)output->mBuffers[c].mData)[(UInt32)(offset + .5)] += .25f;
+    }
+    return true;
+}
+
 @interface AudioVoiceBusTests : AudioVoiceBusTestCase
 @end
 
 @implementation AudioVoiceBusTests
 
 #pragma mark - Passthrough and ends
+
+- (void)testOverlayLandsOnItsTrackFrameAndStopsAtTheSuccessor {
+    NSData *source = [self noiseFrames:16000 channels:2 seed:39];
+    NSURL *url = [self writePCM:source rate:kRate channels:2 name:@"layer.wav"];
+    for (NSNumber *block in @[@63, @512, @4096]) {
+        for (NSUInteger target = 6502; target <= 6504; target++) {
+            [self makeBusAtRate:kRate channels:2];
+            double time = (1200 + target) / kRate;
+            [_bus setOverlay:VibeTestAddPulse data:[NSData dataWithBytes:&time length:sizeof(time)]
+                    forVoice:0 start:1200 / kRate baseFrames:0];
+            VibeVoiceID voice = [_bus startVoiceWithFile:[self open:url] atFrame:0 endFrame:6503
+                                                fileGain:1 gain:1 ramp:[self unity] paused:NO];
+            XCTAssertTrue([_bus queueSuccessor:[self open:url] startFrame:6503 endFrame:0 fileGain:1 forVoice:voice]);
+            NSData *pcm = [self renderUntilEnded:voice blockSize:block.unsignedIntValue limit:32000];
+            NSMutableData *expected = source.mutableCopy;
+            float *pair = (float *)expected.mutableBytes + 2 * target;
+            if (target < 6503) {
+                pair[0] += .25f;
+                pair[1] += .25f;
+            }
+            [self assertCapture:[pcm subdataWithRange:NSMakeRange(0, source.length)] equalsSource:expected];
+        }
+    }
+}
 
 // The gain and the stamps are the render's to write, so a snapshot reads them
 // through atomics and a seqlock; ThreadSanitizer reports a plain read here.
@@ -35,6 +68,9 @@
         }
     });
     for (NSUInteger i = 0; i < 10000; i++) {
+        double time = i / kRate;
+        [_bus setOverlay:VibeTestAddPulse data:[NSData dataWithBytes:&time length:sizeof(time)]
+                forVoice:voice start:0 baseFrames:0];
         VibeVoiceSnapshot snapshot = [_bus snapshotOfVoice:voice];
         XCTAssertTrue(snapshot.gain >= 0 && snapshot.gain <= 1);
     }
