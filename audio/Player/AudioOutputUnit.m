@@ -154,7 +154,7 @@ static _Atomic uintptr_t VibeListenerTokens;
 
 // The unit the token names, retained, or NULL. The caller drops the reference
 // on the unit's queue.
-static void *VibeRetainListenerUnit(void *refCon, dispatch_queue_t *queue);
+static void *VibeRetainListenerUnit(void *refCon, dispatch_queue_t __strong *queue);
 
 #if TARGET_OS_OSX
 // The bound device's delays that the unit watches, every scope and element.
@@ -189,7 +189,7 @@ static const UInt32 kVibeLatencySelectorCount = sizeof(kVibeLatencySelectors) / 
     uintptr_t _listenerToken;
 }
 
-static void *VibeRetainListenerUnit(void *refCon, dispatch_queue_t *queue) {
+static void *VibeRetainListenerUnit(void *refCon, dispatch_queue_t __strong *queue) {
     void *held = NULL;
     @autoreleasepool {
         os_unfair_lock_lock(&VibeListenerUnitsLock);

@@ -7,10 +7,11 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// Ticks above and below the track at detentValue, where its action snaps.
-// NSSlider's own tick marks are evenly spaced and single-sided.
+// Double-click to return to the marked value and send the slider's action.
 @interface VibeDetentSlider : NSSlider
 @property (nonatomic) double detentValue;
+// Optional mouse snap distance in slider units. Keyboard steps stay precise.
+@property (nonatomic) double detentTolerance;
 @end
 
 NS_ASSUME_NONNULL_END

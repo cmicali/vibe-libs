@@ -5,7 +5,28 @@
 
 #import "VibeDetentSlider.h"
 
-@implementation VibeDetentSlider
+@implementation VibeDetentSlider {
+    BOOL _trackingMouse;
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    if (!self.enabled) return;
+    if (event.clickCount == 2) {
+        self.doubleValue = self.detentValue;
+        [self sendAction:self.action to:self.target];
+        return;
+    }
+    _trackingMouse = YES;
+    [super mouseDown:event];
+    _trackingMouse = NO;
+}
+
+- (BOOL)sendAction:(SEL)action to:(id)target {
+    if (_trackingMouse && fabs(self.doubleValue - self.detentValue) < self.detentTolerance) {
+        self.doubleValue = self.detentValue;
+    }
+    return [super sendAction:action to:target];
+}
 
 - (void)drawRect:(NSRect)dirtyRect {
     [super drawRect:dirtyRect];

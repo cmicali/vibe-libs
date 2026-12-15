@@ -881,10 +881,11 @@ BOOL VibeListeningStageRender(VibeListeningStage *stage, float *const *channels,
     float *chunk[kVibeListeningMaxChannels] = {NULL};
     for (uint32_t offset = 0; offset < frames;) {
         uint32_t count = frames - offset < kChunkFrames ? frames - offset : kChunkFrames;
-        // A stage has a channel, so the first is set outside the loop, where
-        // the static analyzer sees it.
+        // Make both sides of the first pair explicit for the analyzer.
+        // A mono stage reads the first channel for both sides.
         chunk[0] = channels[0] + offset;
-        for (uint32_t c = 1; c < stage->channels; c++) {
+        chunk[1] = stage->channels >= 2 ? channels[1] + offset : chunk[0];
+        for (uint32_t c = 2; c < stage->channels; c++) {
             chunk[c] = channels[c] + offset;
         }
         offset += VibeListeningChunk(stage, chunk, count, &changed);
