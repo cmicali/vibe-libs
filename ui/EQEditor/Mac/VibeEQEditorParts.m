@@ -64,7 +64,8 @@ BOOL VibeEQBandHasGain(VibeEQBandType type) {
 }
 
 VibeEQBand *VibeEQBandChanged(VibeEQBand *band, VibeEQBandType type, double frequency, double gainDB, double q) {
-    return [[VibeEQBand alloc] initWithType:type frequency:frequency gainDB:gainDB q:q enabled:band.enabled];
+    return [[VibeEQBand alloc] initWithType:type frequency:frequency gainDB:gainDB q:q enabled:band.enabled
+                              slopeDBPerOctave:band.slopeDBPerOctave];
 }
 
 NSString *VibeEQBandName(VibeEQEditorStrings *strings, NSUInteger index) {

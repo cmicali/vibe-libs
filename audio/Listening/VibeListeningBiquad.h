@@ -13,6 +13,21 @@ typedef struct {
     double b0, b1, b2, a1, a2;  // normalized, so a0 is 1
 } VibeListeningBiquad;
 
+enum { kVibeEQMaxSections = 4, kVibeEQMaxFilters = kVibeListeningMaxBands * kVibeEQMaxSections };
+
+static inline NSUInteger VibeEQSectionCount(VibeEQBand *band) {
+    return (NSUInteger)band.slopeDBPerOctave / 12;
+}
+
+// Cascade Butterworth pole pairs, lowest Q first. Their gains at the
+// cutoff multiply to 1/sqrt(2). Scale one pair so the product is the
+// user's Q, keeping the graph handle at the cutoff gain for every slope.
+static inline double VibeEQSectionQ(VibeEQBand *band, NSUInteger section, NSUInteger count) {
+    if (count == 1) return band.q;
+    double q = 0.5 / cos(M_PI * (2 * section + 1) / (4 * count));
+    return section == 0 ? q * M_SQRT2 * band.q : q;
+}
+
 // A band's center is held under 0.48 of the rate, so a high band at a low rate
 // stays a filter.
 static inline VibeListeningBiquad VibeListeningBiquadMake(VibeEQBandType type, double frequency, double gainDB,
@@ -95,11 +110,37 @@ static inline VibeListeningBiquad VibeEQFilter(VibeEQBandType type, double hz, d
                                  2 * (p - d) / a, (p + d - dk) / a};
 }
 
-static inline double VibeListeningBiquadResponseDB(VibeListeningBiquad f, double frequency, double sampleRate) {
+static inline NSUInteger VibeEQBandFilters(VibeEQBand *band, double rate, VibeEQOptions options,
+                                           VibeListeningBiquad *filters, NSUInteger capacity) {
+    NSUInteger count = VibeEQSectionCount(band);
+    NSUInteger written = MIN(count, capacity);
+    for (NSUInteger i = 0; i < written; i++) {
+        filters[i] = VibeEQFilter(band.type, band.frequency, band.gainDB, VibeEQSectionQ(band, i, count), rate, options);
+    }
+    return written;
+}
+
+// Every section sees the same frequency. Combine up to eight powers
+// before taking a log. Even eight at the floor (1e-240) fit in a double.
+static inline double VibeEQResponseDB(const VibeListeningBiquad *filters, NSUInteger count,
+                                      double frequency, double sampleRate) {
     double w = 2.0 * M_PI * frequency / sampleRate;
     double c1 = cos(w), s1 = sin(w), c2 = cos(2 * w), s2 = sin(2 * w);
-    double nr = f.b0 + f.b1 * c1 + f.b2 * c2, ni = -(f.b1 * s1 + f.b2 * s2);
-    double dr = 1.0 + f.a1 * c1 + f.a2 * c2, di = -(f.a1 * s1 + f.a2 * s2);
-    double power = (nr * nr + ni * ni) / (dr * dr + di * di);
-    return 10.0 * log10(fmax(power, 1e-30));
+    double db = 0;
+    for (NSUInteger start = 0; start < count; start += 8) {
+        double product = 1;
+        NSUInteger end = MIN(start + 8, count);
+        for (NSUInteger i = start; i < end; i++) {
+            VibeListeningBiquad f = filters[i];
+            double nr = f.b0 + f.b1 * c1 + f.b2 * c2, ni = -(f.b1 * s1 + f.b2 * s2);
+            double dr = 1.0 + f.a1 * c1 + f.a2 * c2, di = -(f.a1 * s1 + f.a2 * s2);
+            product *= fmax((nr * nr + ni * ni) / (dr * dr + di * di), 1e-30);
+        }
+        db += 10.0 * log10(product);
+    }
+    return db;
+}
+
+static inline double VibeListeningBiquadResponseDB(VibeListeningBiquad f, double frequency, double sampleRate) {
+    return VibeEQResponseDB(&f, 1, frequency, sampleRate);
 }

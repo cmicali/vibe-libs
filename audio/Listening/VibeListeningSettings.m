@@ -18,10 +18,6 @@ static VibeEQBandType VibeHoldType(NSInteger type) {
                                                                            : VibeEQBandTypePeak;
 }
 
-static BOOL VibeBandTypeIsPass(VibeEQBandType type) {
-    return type == VibeEQBandTypeLowPass || type == VibeEQBandTypeHighPass;
-}
-
 // The plist names stay fixed, since an app keeps them in its defaults.
 static NSString *const kTypeNames[] = {@"peak", @"lowShelf", @"highShelf", @"lowPass", @"highPass"};
 static NSString *const kCrossfeedNames[] = {@"off", @"light", @"medium", @"strong"};
@@ -76,21 +72,33 @@ static const NSUInteger kGraphicBandCount = VibeCount(kGraphicFrequencies);
                       gainDB:(double)gainDB
                            q:(double)q
                      enabled:(BOOL)enabled {
+    return [self initWithType:type frequency:frequency gainDB:gainDB q:q enabled:enabled slopeDBPerOctave:12];
+}
+
+- (instancetype)initWithType:(VibeEQBandType)type
+                   frequency:(double)frequency
+                      gainDB:(double)gainDB
+                           q:(double)q
+                     enabled:(BOOL)enabled
+            slopeDBPerOctave:(NSInteger)slope {
     self = [super init];
     _type = VibeHoldType(type);
     _frequency = VibeHold(frequency, 20, 20000, 1000);
     _gainDB = VibeHold(gainDB, -24, 24, 0);
     _q = VibeHold(q, 0.1, 10, 0.707);
     _enabled = enabled;
+    _slopeDBPerOctave = VibeBandTypeIsPass(_type) && (slope == 24 || slope == 36 || slope == 48) ? slope : 12;
     return self;
 }
 
 - (instancetype)bandWithEnabled:(BOOL)enabled {
-    return [[[self class] alloc] initWithType:_type frequency:_frequency gainDB:_gainDB q:_q enabled:enabled];
+    return [[[self class] alloc] initWithType:_type frequency:_frequency gainDB:_gainDB q:_q enabled:enabled
+                               slopeDBPerOctave:_slopeDBPerOctave];
 }
 
 - (instancetype)bandWithGainDB:(double)gainDB {
-    return [[[self class] alloc] initWithType:_type frequency:_frequency gainDB:gainDB q:_q enabled:_enabled];
+    return [[[self class] alloc] initWithType:_type frequency:_frequency gainDB:gainDB q:_q enabled:_enabled
+                               slopeDBPerOctave:_slopeDBPerOctave];
 }
 
 - (BOOL)isNeutral {
@@ -106,6 +114,7 @@ static const NSUInteger kGraphicBandCount = VibeCount(kGraphicFrequencies);
     [coder encodeDouble:_frequency forKey:@"frequency"];
     [coder encodeDouble:_gainDB forKey:@"gainDB"];
     [coder encodeDouble:_q forKey:@"q"];
+    [coder encodeInteger:_slopeDBPerOctave forKey:@"slope"];
     [coder encodeBool:_enabled forKey:@"enabled"];
 }
 
@@ -114,7 +123,8 @@ static const NSUInteger kGraphicBandCount = VibeCount(kGraphicFrequencies);
                     frequency:[coder containsValueForKey:@"frequency"] ? [coder decodeDoubleForKey:@"frequency"] : NAN
                        gainDB:[coder decodeDoubleForKey:@"gainDB"]
                             q:[coder containsValueForKey:@"q"] ? [coder decodeDoubleForKey:@"q"] : NAN
-                      enabled:[coder containsValueForKey:@"enabled"] ? [coder decodeBoolForKey:@"enabled"] : YES];
+                      enabled:[coder containsValueForKey:@"enabled"] ? [coder decodeBoolForKey:@"enabled"] : YES
+             slopeDBPerOctave:[coder containsValueForKey:@"slope"] ? [coder decodeIntegerForKey:@"slope"] : 12];
 }
 
 - (NSDictionary *)propertyList {
@@ -124,6 +134,7 @@ static const NSUInteger kGraphicBandCount = VibeCount(kGraphicFrequencies);
         @"gainDB": @(_gainDB),
         @"q": @(_q),
         @"enabled": @(_enabled),
+        @"slope": @(_slopeDBPerOctave),
     };
 }
 
@@ -139,7 +150,8 @@ static const NSUInteger kGraphicBandCount = VibeCount(kGraphicFrequencies);
                                   frequency:VibeNumber(plist, @"frequency", NAN)
                                      gainDB:VibeNumber(plist, @"gainDB", 0)
                                           q:VibeNumber(plist, @"q", NAN)
-                                    enabled:VibeBool(plist, @"enabled", YES)];
+                                    enabled:VibeBool(plist, @"enabled", YES)
+                           slopeDBPerOctave:[plist[@"slope"] isKindOfClass:NSNumber.class] ? [plist[@"slope"] integerValue] : 12];
 }
 
 - (BOOL)isEqual:(id)object {
@@ -151,12 +163,12 @@ static const NSUInteger kGraphicBandCount = VibeCount(kGraphicFrequencies);
     }
     VibeEQBand *other = object;
     return other->_type == _type && other->_frequency == _frequency && other->_gainDB == _gainDB &&
-           other->_q == _q && other->_enabled == _enabled;
+           other->_q == _q && other->_slopeDBPerOctave == _slopeDBPerOctave && other->_enabled == _enabled;
 }
 
 - (NSUInteger)hash {
     return (NSUInteger)_type ^ (VibeHashDouble(_frequency) * 31) ^ (VibeHashDouble(_gainDB) * 131) ^
-           (VibeHashDouble(_q) * 1031) ^ (NSUInteger)_enabled << 7;
+           (VibeHashDouble(_q) * 1031) ^ (NSUInteger)_slopeDBPerOctave ^ (NSUInteger)_enabled << 7;
 }
 
 - (NSString *)description {
@@ -254,8 +266,12 @@ static double VibeHoldBalance(double balance) {
     return !_preampAutomatic && _preampDB != 0;
 }
 
+- (BOOL)channelsChangeSamples {
+    return _crossfeed != VibeCrossfeedOff || _mono || _swapChannels || _balance != 0;
+}
+
 - (BOOL)isNeutral {
-    return ![self eqChangesSamples] && _crossfeed == VibeCrossfeedOff && !_mono && !_swapChannels && _balance == 0;
+    return !self.eqChangesSamples && !self.channelsChangeSamples;
 }
 
 - (double)automaticPreampDBAtRate:(double)rate {
@@ -480,26 +496,20 @@ static double VibeHoldBalance(double balance) {
 
 typedef struct {
     NSUInteger count;
-    VibeListeningBiquad filters[kVibeListeningMaxBands];
+    VibeListeningBiquad filters[kVibeEQMaxFilters];
 } VibeFilterSet;
 
 static VibeFilterSet VibeFilterSetMake(NSArray<VibeEQBand *> *bands, double sampleRate, VibeEQOptions options) {
     VibeFilterSet set = {0};
     for (VibeEQBand *band in bands) {
-        if (!band.neutral && set.count < kVibeListeningMaxBands) {
-            set.filters[set.count++] =
-                VibeEQFilter(band.type, band.frequency, band.gainDB, band.q, sampleRate, options);
-        }
+        if (band.neutral) continue;
+        set.count += VibeEQBandFilters(band, sampleRate, options, set.filters + set.count, kVibeEQMaxFilters - set.count);
     }
     return set;
 }
 
 static double VibeFilterSetResponseDB(const VibeFilterSet *set, double frequency, double sampleRate) {
-    double dB = 0;
-    for (NSUInteger i = 0; i < set->count; i++) {
-        dB += VibeListeningBiquadResponseDB(set->filters[i], frequency, sampleRate);
-    }
-    return dB;
+    return VibeEQResponseDB(set->filters, set->count, frequency, sampleRate);
 }
 
 double VibeListeningResponseDB(NSArray<VibeEQBand *> *bands, double frequency, double sampleRate) {

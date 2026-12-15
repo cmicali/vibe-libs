@@ -4,6 +4,7 @@
 //
 
 #import "VibeEQPresetFile.h"
+#import "VibeListeningBiquad.h"
 
 NSErrorDomain const VibeEQPresetFileErrorDomain = @"VibeEQPresetFileErrorDomain";
 
@@ -148,14 +149,19 @@ static NSString *Number(double value) {
         [VibeEQBandTypeLowPass] = @"LPQ", [VibeEQBandTypeHighPass] = @"HPQ",
     };
     NSMutableString *text = [NSMutableString stringWithFormat:@"Preamp: %@ dB\n", Number(preset.preampDB)];
-    [preset.bands enumerateObjectsUsingBlock:^(VibeEQBand *band, NSUInteger index, BOOL *stop) {
-        [text appendFormat:@"Filter %lu: %@ %@ Fc %@ Hz", (unsigned long)index + 1, band.enabled ? @"ON" : @"OFF",
-                           kTypeNames[band.type], Number(band.frequency)];
-        if (band.type != VibeEQBandTypeLowPass && band.type != VibeEQBandTypeHighPass) {
-            [text appendFormat:@" Gain %@ dB", Number(band.gainDB)];
+    unsigned long index = 0;
+    for (VibeEQBand *band in preset.bands) {
+        NSUInteger count = VibeEQSectionCount(band);
+        NSString *frequency = Number(band.frequency);
+        for (NSUInteger i = 0; i < count; i++) {
+            [text appendFormat:@"Filter %lu: %@ %@ Fc %@ Hz", ++index, band.enabled ? @"ON" : @"OFF",
+                               kTypeNames[band.type], frequency];
+            if (!VibeBandTypeIsPass(band.type)) {
+                [text appendFormat:@" Gain %@ dB", Number(band.gainDB)];
+            }
+            [text appendFormat:@" Q %@\n", Number(VibeEQSectionQ(band, i, count))];
         }
-        [text appendFormat:@" Q %@\n", Number(band.q)];
-    }];
+    }
     return text;
 }
 

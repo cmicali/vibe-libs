@@ -228,6 +228,7 @@ static NSArray<NSArray<NSNumber *> *> *CycleLevelsDB(VibeListeningStage *stage, 
     VibeListeningStage *stage = [self stageWithChannels:2 rate:48000 settings:[VibeListeningSettings neutralSettings]];
     NSArray *planes = Planes(2, 48000);
     FillNoise(planes, 1, 0.9f);
+    Plane(planes, 0)[0] = -0.0f;
     NSArray *original = CopyPlanes(planes);
     RenderPlanes(stage, planes, kSlice);
     XCTAssertEqualObjects(planes, original);
@@ -264,6 +265,31 @@ static NSArray<NSArray<NSNumber *> *> *CycleLevelsDB(VibeListeningStage *stage, 
 }
 
 #pragma mark - The EQ
+
+- (void)testFullSlopeCascadeKeepsEachChannelsHistoryAcrossSlices {
+    NSMutableArray *bands = [NSMutableArray array];
+    for (NSUInteger i = 0; i < kVibeListeningMaxBands; i++) {
+        [bands addObject:[[VibeEQBand alloc] initWithType:VibeEQBandTypeLowPass frequency:8000 + i * 500
+                                                  gainDB:0 q:M_SQRT1_2 enabled:YES slopeDBPerOctave:48]];
+    }
+    VibeListeningSettings *settings = EQ(bands);
+    NSArray *input = Planes(3, 8193);
+    FillNoise(input, 42, 0.1f);
+    NSArray *output = CopyPlanes(input);
+    RenderPlanes([self stageWithChannels:3 rate:48000 settings:settings], output, 257);
+    for (NSUInteger c = 0; c < input.count; c++) {
+        RenderPlanes([self stageWithChannels:1 rate:48000 settings:settings], @[input[c]], 257);
+        XCTAssertTrue([output[c] isEqual:input[c]], @"channel %lu", (unsigned long)c);
+    }
+}
+
+- (void)testSteeperPassFiltersMatchTheResponse {
+    for (NSInteger type = VibeEQBandTypeLowPass; type <= VibeEQBandTypeHighPass; type++) {
+        VibeEQBand *band = [[VibeEQBand alloc] initWithType:type frequency:1000 gainDB:0 q:0.707
+                                                   enabled:YES slopeDBPerOctave:48];
+        [self assertBands:@[band] matchTheResponseAt:@[@500, @1000, @2000] rates:@[@44100, @48000]];
+    }
+}
 
 - (void)testEachFilterTypeMatchesTheResponseAtEachRate {
     NSArray<VibeEQBand *> *cases = @[

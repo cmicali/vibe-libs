@@ -48,6 +48,29 @@
     }
 }
 
+- (void)testSwitchingOnFlatEQWithTheMeterOpenLeavesEverySampleAlone {
+    for (NSNumber *bits in @[@16, @24]) {
+        [self makePlayerWithBitPerfect:NO];
+        _player.dither = YES;
+        [_player debugSetOutputBits:bits.unsignedIntValue deviceVolumeDecibels:0];
+        [self playTrack:[VibeTestTrack withURL:_files[1]]];
+        [self render:4096];
+        NSNumber *renders = _player.debugRenderCounts[@"ditherRenders"];
+        _player.outputMeterEnabled = YES;
+        VibeMutableListeningSettings *flat = [VibeListeningSettings.neutralSettings mutableCopy];
+        flat.eqEnabled = YES;
+        flat.bands = @[[VibeEQBand bandWithType:VibeEQBandTypeLowShelf frequency:160 gainDB:0 q:0.7],
+                       [VibeEQBand bandWithType:VibeEQBandTypePeak frequency:1000 gainDB:0 q:0.7],
+                       [VibeEQBand bandWithType:VibeEQBandTypeHighShelf frequency:4000 gainDB:0 q:0.7]];
+        _player.listening = flat;
+        [self render:4096];
+        XCTAssertGreaterThan(_player.outputLevels.peak, 0);
+        XCTAssertFalse(_player.soundEffectsProcessing);
+        XCTAssertEqualObjects(_player.debugRenderCounts[@"ditherRenders"], renders);
+        [self assertFile:1 gain:1 from:4096 count:4096 atIndex:4096 in:bits.stringValue];
+    }
+}
+
 - (void)testTheClipWarningFollowsTheVolumeRampBeforeDither {
     [self makePlayerWithBitPerfect:NO];
     _player.volume = 0.5f;
