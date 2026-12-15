@@ -22,8 +22,7 @@ static inline NSUInteger VibeEQSectionCount(VibeEQBand *band) {
 // Cascade Butterworth pole pairs, lowest Q first. Their gains at the
 // cutoff multiply to 1/sqrt(2). Scale one pair so the product is the
 // user's Q, keeping the graph handle at the cutoff gain for every slope.
-static inline double VibeEQSectionQ(VibeEQBand *band, NSUInteger section) {
-    NSUInteger count = VibeEQSectionCount(band);
+static inline double VibeEQSectionQ(VibeEQBand *band, NSUInteger section, NSUInteger count) {
     if (count == 1) return band.q;
     double q = 0.5 / cos(M_PI * (2 * section + 1) / (4 * count));
     return section == 0 ? q * M_SQRT2 * band.q : q;
@@ -109,6 +108,16 @@ static inline VibeListeningBiquad VibeEQFilter(VibeEQBandType type, double hz, d
     double a = p + d + dk;
     return (VibeListeningBiquad){(p + n + nk) / a, 2 * (p - n) / a, (p + n - nk) / a,
                                  2 * (p - d) / a, (p + d - dk) / a};
+}
+
+static inline NSUInteger VibeEQBandFilters(VibeEQBand *band, double rate, VibeEQOptions options,
+                                           VibeListeningBiquad *filters, NSUInteger capacity) {
+    NSUInteger count = VibeEQSectionCount(band);
+    NSUInteger written = MIN(count, capacity);
+    for (NSUInteger i = 0; i < written; i++) {
+        filters[i] = VibeEQFilter(band.type, band.frequency, band.gainDB, VibeEQSectionQ(band, i, count), rate, options);
+    }
+    return written;
 }
 
 // Every section sees the same frequency. Combine up to eight powers

@@ -151,13 +151,15 @@ static NSString *Number(double value) {
     NSMutableString *text = [NSMutableString stringWithFormat:@"Preamp: %@ dB\n", Number(preset.preampDB)];
     unsigned long index = 0;
     for (VibeEQBand *band in preset.bands) {
-        for (NSUInteger i = 0; i < VibeEQSectionCount(band); i++) {
+        NSUInteger count = VibeEQSectionCount(band);
+        NSString *frequency = Number(band.frequency);
+        for (NSUInteger i = 0; i < count; i++) {
             [text appendFormat:@"Filter %lu: %@ %@ Fc %@ Hz", ++index, band.enabled ? @"ON" : @"OFF",
-                               kTypeNames[band.type], Number(band.frequency)];
-            if (band.type != VibeEQBandTypeLowPass && band.type != VibeEQBandTypeHighPass) {
+                               kTypeNames[band.type], frequency];
+            if (!VibeBandTypeIsPass(band.type)) {
                 [text appendFormat:@" Gain %@ dB", Number(band.gainDB)];
             }
-            [text appendFormat:@" Q %@\n", Number(VibeEQSectionQ(band, i))];
+            [text appendFormat:@" Q %@\n", Number(VibeEQSectionQ(band, i, count))];
         }
     }
     return text;

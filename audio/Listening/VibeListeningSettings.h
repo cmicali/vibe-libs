@@ -22,6 +22,10 @@ typedef NS_ENUM(NSInteger, VibeEQBandType) {
     VibeEQBandTypeHighPass,
 };
 
+static inline BOOL VibeBandTypeIsPass(VibeEQBandType type) {
+    return type == VibeEQBandTypeLowPass || type == VibeEQBandTypeHighPass;
+}
+
 // One filter of the EQ.
 @interface VibeEQBand : NSObject <NSCopying, NSSecureCoding>
 

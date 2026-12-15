@@ -164,20 +164,22 @@ static VibeListeningProgram *VibeListeningProgramCreate(VibeListeningSettings *s
     double preampDB = 0;
     if (settings.eqEnabled) {
         preampDB = [settings effectivePreampDBAtRate:sampleRate];
-        NSUInteger slot = 0;
+        NSUInteger nextSlot = 0;
         for (VibeEQBand *band in settings.bands) {
-            NSUInteger count = band.neutral ? 0 : VibeEQSectionCount(band);
+            // Changing the slope must not renumber later bands' filter histories.
+            NSUInteger slot = nextSlot;
+            nextSlot += kVibeEQMaxSections;
+            if (band.neutral) continue;
+            NSUInteger count = VibeEQSectionCount(band);
+            double tuning = VibeListeningTuning(band.frequency, sampleRate);
             for (NSUInteger i = 0; i < count && bandCount < kVibeEQMaxFilters; i++) {
-                double tuning = VibeListeningTuning(band.frequency, sampleRate);
-                double q = VibeEQSectionQ(band, i);
+                double q = VibeEQSectionQ(band, i, count);
                 VibeListeningBiquad filter =
                     VibeEQFilter(band.type, band.frequency, band.gainDB, q, sampleRate, settings.eqOptions);
                 bands[bandCount] = (VibeListeningBand){slot + i, band.type, tuning, band.gainDB, q,
                                                        VibeListeningSettleFrames(filter, sampleRate)};
                 filters[bandCount++] = filter;
             }
-            // Changing the slope must not renumber later bands' filter histories.
-            slot += kVibeEQMaxSections;
         }
     }
     VibeListeningProgram *program = VibeListeningProgramAllocate(channels, bandCount);
@@ -486,6 +488,10 @@ static void VibeListeningSwapAndMono(float *left, float *right, BOOL swap, BOOL 
     }
 }
 
+static inline double VibeListeningFlushDenormal(double value) CA_REALTIME_API {
+    return fabs(value) < kDenormalFloor ? 0 : value;
+}
+
 // A pair of channels shares coefficients. Each lane keeps its own
 // double-precision history and stays in double between sections.
 static void VibeListeningEQ(VibeListeningProgram *program, VibeEQPair *work,
@@ -508,11 +514,11 @@ static void VibeListeningEQ(VibeListeningProgram *program, VibeEQPair *work,
                 s1 = f.b2 * x - f.a2 * y;
                 work[i] = y;
             }
-            l[2 * b] = fabs(s0.x) < kDenormalFloor ? 0 : s0.x;
-            l[2 * b + 1] = fabs(s1.x) < kDenormalFloor ? 0 : s1.x;
+            l[2 * b] = VibeListeningFlushDenormal(s0.x);
+            l[2 * b + 1] = VibeListeningFlushDenormal(s1.x);
             if (paired) {
-                r[2 * b] = fabs(s0.y) < kDenormalFloor ? 0 : s0.y;
-                r[2 * b + 1] = fabs(s1.y) < kDenormalFloor ? 0 : s1.y;
+                r[2 * b] = VibeListeningFlushDenormal(s0.y);
+                r[2 * b + 1] = VibeListeningFlushDenormal(s1.y);
             }
         }
         for (uint32_t i = 0; i < frames; i++) {

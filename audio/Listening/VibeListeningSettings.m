@@ -18,10 +18,6 @@ static VibeEQBandType VibeHoldType(NSInteger type) {
                                                                            : VibeEQBandTypePeak;
 }
 
-static BOOL VibeBandTypeIsPass(VibeEQBandType type) {
-    return type == VibeEQBandTypeLowPass || type == VibeEQBandTypeHighPass;
-}
-
 // The plist names stay fixed, since an app keeps them in its defaults.
 static NSString *const kTypeNames[] = {@"peak", @"lowShelf", @"highShelf", @"lowPass", @"highPass"};
 static NSString *const kCrossfeedNames[] = {@"off", @"light", @"medium", @"strong"};
@@ -507,10 +503,7 @@ static VibeFilterSet VibeFilterSetMake(NSArray<VibeEQBand *> *bands, double samp
     VibeFilterSet set = {0};
     for (VibeEQBand *band in bands) {
         if (band.neutral) continue;
-        for (NSUInteger i = 0; i < VibeEQSectionCount(band) && set.count < kVibeEQMaxFilters; i++) {
-            set.filters[set.count++] =
-                VibeEQFilter(band.type, band.frequency, band.gainDB, VibeEQSectionQ(band, i), sampleRate, options);
-        }
+        set.count += VibeEQBandFilters(band, sampleRate, options, set.filters + set.count, kVibeEQMaxFilters - set.count);
     }
     return set;
 }
