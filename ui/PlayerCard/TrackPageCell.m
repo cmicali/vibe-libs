@@ -922,6 +922,7 @@ static UIImage *TransportGradientImage(void) {
     NSArray<NSLayoutConstraint *> *layout = strip ? _stripLayout
             : compact ? _compactLayout
             : wide ? _landscapeLayout : _portraitLayout;
+    if (!layout) return;
     BOOL regular = _neutral && layout == _portraitLayout && width >= 620;
     if (_neutral && layout == _portraitLayout) {
         CGFloat inset = MAX(26, (width - 444) / 2);
