@@ -14,6 +14,51 @@
 #include <attachedpictureframe.h>
 #include <id3v2tag.h>
 #include <wavfile.h>
+#include <stdlib.h>
+
+FOUNDATION_EXTERN int ConsumerQuitDuringTagRead(void);
+
+static void WaitForRead(dispatch_semaphore_t event, const char *step) {
+    if (dispatch_semaphore_wait(event, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC))) {
+        fprintf(stderr, "consumer: timed out waiting for %s\n", step);
+        _Exit(1);
+    }
+}
+
+// Run in a fresh process. Exit calls handlers in reverse order, so a static
+// signature built during the open would be destroyed before the read resumes.
+int ConsumerQuitDuringTagRead(void) {
+    dispatch_semaphore_t reading = dispatch_semaphore_create(0);
+    dispatch_semaphore_t resume = dispatch_semaphore_create(0);
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    if (atexit_b(^{
+        dispatch_semaphore_signal(resume);
+        WaitForRead(done, "the MP3 open to finish");
+    })) return 1;
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        @autoreleasepool {
+            // MPEG-1 Layer III, 320 kbps, as in TagLibAudioFileTests.
+            NSMutableData *frames = [NSMutableData dataWithLength:38 * 1044];
+            for (NSUInteger i = 0; i < 38; ++i) {
+                memcpy((uint8_t *)frames.mutableBytes + i * 1044, "\xFF\xFB\xE0\x00", 4);
+            }
+            VibeTagByteRangeRead read = ^NSData *(NSURL *url, uint64_t offset, uint64_t length, NSError **error) {
+                dispatch_semaphore_signal(reading);
+                WaitForRead(resume, "exit");
+                return [frames subdataWithRange:NSMakeRange(offset, length)];
+            };
+            TagLibAudioFile file("/song.mp3", false, read, frames.length);
+            if (file.isNull()) {
+                fprintf(stderr, "consumer: MP3 open failed during exit\n");
+                _Exit(1);
+            }
+        }
+        dispatch_semaphore_signal(done);
+    });
+    WaitForRead(reading, "the MP3 header read");
+    return 0;
+}
 
 static BOOL Fail(const char *what) {
     fprintf(stderr, "consumer: %s\n", what);

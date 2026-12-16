@@ -71,6 +71,7 @@ consumer:
 	xcodebuild build -project Tests/Consumer/Consumer.xcodeproj -scheme Consumer -configuration Release \
 		-derivedDataPath build/ConsumerDerivedData -quiet
 	build/ConsumerDerivedData/Build/Products/Release/Consumer
+	build/ConsumerDerivedData/Build/Products/Release/Consumer --quit-during-tag-read
 
 # The message filter a move runs, the commit-msg hook, and ready-to-push have
 # their tests here too.

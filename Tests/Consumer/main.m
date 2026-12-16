@@ -89,6 +89,7 @@
 
 // Tags.mm's check, in Objective-C++, since the wrapper's header is C++.
 FOUNDATION_EXTERN BOOL ConsumerReadsTags(void);
+FOUNDATION_EXTERN int ConsumerQuitDuringTagRead(void);
 // Metadata.mm's check, since TagLib's writer is C++.
 FOUNDATION_EXTERN BOOL ConsumerLoadsMetadata(void);
 // Waveform.mm's check, since the waveform's headers are C++.
@@ -551,7 +552,10 @@ static BOOL TonePassesFXAndMeter(void) {
     return YES;
 }
 
-int main(void) {
+int main(int argc, const char *argv[]) {
+    if (argc == 2 && strcmp(argv[1], "--quit-during-tag-read") == 0) {
+        return ConsumerQuitDuringTagRead();
+    }
     // An app pushes its error domain at launch, before any player exists.
     VibeAudioErrorSetDomain(@"vibe-libs.Consumer");
     VibeVarispeed *stage = VibeVarispeedCreate(2, kFrames);
