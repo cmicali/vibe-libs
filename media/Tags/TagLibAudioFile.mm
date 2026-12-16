@@ -10,6 +10,7 @@
 #include "VibeCheckedFileStream.h"
 
 #include <algorithm>
+#include <cstring>
 #include <map>
 #include <mutex>
 #include <memory>
@@ -275,8 +276,10 @@ bool TagLibAudioFile::isOgg(TagLib::IOStream *stream) {
 // MPEG has no signature of its own, so a file named as MPEG is checked for
 // another container's, after any ID3v2 tag. FileRef's list (TagLib #1490).
 bool TagLibAudioFile::hasOtherContainerSignature(TagLib::IOStream *stream) {
-    static const TagLib::ByteVector asfGuid("\x30\x26\xB2\x75\x8E\x66\xCF\x11"
-                                            "\xA6\xD9\x00\xAA\x00\x62\xCE\x6C", 16);
+    // TRAP: exit can destroy a static ByteVector while a worker reads the header.
+    static constexpr char asfGuid[] = "\x30\x26\xB2\x75\x8E\x66\xCF\x11"
+                                      "\xA6\xD9\x00\xAA\x00\x62\xCE\x6C";
+    constexpr auto guidSize = sizeof(asfGuid) - 1;
     const TagLib::ByteVector id = TagLib::Utils::readHeader(stream, 24, true);
     // A WAVE holding MPEG audio stays MPEG, which also finds tags after the RIFF data.
     if (id.startsWith("RIFF") && id.containsAt("WAVE", 8) && id.containsAt("fmt ", 12)) {
@@ -287,7 +290,8 @@ bool TagLibAudioFile::hasOtherContainerSignature(TagLib::IOStream *stream) {
     }
     return id.startsWith("RIFF") || id.startsWith("RF64") || id.startsWith("BW64") ||
            id.startsWith("FORM") || id.containsAt("ftyp", 4) || id.startsWith("fLaC") ||
-           id.startsWith("OggS") || id.startsWith("\x1A\x45\xDF\xA3") || id.startsWith(asfGuid) ||
+           id.startsWith("OggS") || id.startsWith("\x1A\x45\xDF\xA3") ||
+           (id.size() >= guidSize && std::memcmp(id.data(), asfGuid, guidSize) == 0) ||
            id.startsWith("MAC ") || id.startsWith("wvpk") || id.startsWith("TTA") ||
            id.startsWith("MPCK") || id.startsWith("MP+") || id.startsWith("DSD ") ||
            id.startsWith("FRM8") || id.startsWith("ajkg");
