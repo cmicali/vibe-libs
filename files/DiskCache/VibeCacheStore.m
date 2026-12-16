@@ -8,6 +8,7 @@
 #import "VibeMacros.h"
 
 #import <CommonCrypto/CommonDigest.h>
+#import <errno.h>
 #import <fcntl.h>
 #import <pthread.h>
 #import <sqlite3.h>
@@ -19,7 +20,7 @@
 
 // TRAP: until the first release, a schema change edits this one schema and
 // bumps the version. A store of another version is removed and made again.
-static const int VibeCacheSchemaVersion = 2;
+static const int VibeCacheSchemaVersion = 3;
 
 static NSString *const VibeCacheDatabaseName = @"Cache.sqlite";
 static NSString *const VibeCacheLockName = @"Cache.lock";
@@ -43,9 +44,6 @@ static const int64_t VibeCacheMaintenanceDelay = 10;
 // A read's uses are written together this long after the first.
 static const int64_t VibeCacheTouchDelayMs = 500;
 
-// The triggers keep the totals, list each file a row lets go in `pending` as
-// doomed, and remove the shared items no entry names any more. So no write
-// path has to remember any of it.
 static const char *const VibeCacheSchema =
     // An entry's row id is its key's hash (VibeCacheKeyID), so a lookup is one
     // descent of the table's tree, with no index of the keys to read first.
@@ -85,37 +83,7 @@ static const char *const VibeCacheSchema =
     "CREATE TABLE meta(name TEXT NOT NULL PRIMARY KEY, value) WITHOUT ROWID;"
     "CREATE TABLE totals(id INTEGER PRIMARY KEY CHECK (id = 0),"
     "  entries INTEGER NOT NULL, shared INTEGER NOT NULL, bytes INTEGER NOT NULL);"
-    "INSERT INTO totals VALUES(0, 0, 0, 0);"
-    "CREATE TRIGGER entries_insert AFTER INSERT ON entries BEGIN"
-    "  UPDATE totals SET entries = entries + 1, bytes = bytes + NEW.size; END;"
-    "CREATE TRIGGER entries_delete AFTER DELETE ON entries BEGIN"
-    "  UPDATE totals SET entries = entries - 1, bytes = bytes - OLD.size;"
-    "  INSERT OR REPLACE INTO pending SELECT OLD.file, 1 WHERE OLD.file IS NOT NULL;"
-    "  DELETE FROM shared WHERE OLD.shared IS NOT NULL AND name = OLD.shared"
-    "    AND NOT EXISTS (SELECT 1 FROM entries WHERE shared = OLD.shared); END;"
-    "CREATE TRIGGER entries_size AFTER UPDATE OF size ON entries BEGIN"
-    "  UPDATE totals SET bytes = bytes - OLD.size + NEW.size; END;"
-    "CREATE TRIGGER entries_file AFTER UPDATE OF file ON entries"
-    "  WHEN OLD.file IS NOT NULL AND OLD.file IS NOT NEW.file BEGIN"
-    "  INSERT OR REPLACE INTO pending VALUES (OLD.file, 1); END;"
-    "CREATE TRIGGER entries_shared AFTER UPDATE OF shared ON entries"
-    "  WHEN OLD.shared IS NOT NULL AND OLD.shared IS NOT NEW.shared BEGIN"
-    "  DELETE FROM shared WHERE name = OLD.shared"
-    "    AND NOT EXISTS (SELECT 1 FROM entries WHERE shared = OLD.shared); END;"
-    "CREATE TRIGGER shared_insert AFTER INSERT ON shared BEGIN"
-    "  UPDATE totals SET shared = shared + 1, bytes = bytes + NEW.size;"
-    "  INSERT INTO part_bytes VALUES (NEW.part, NEW.size)"
-    "    ON CONFLICT(part) DO UPDATE SET bytes = bytes + NEW.size; END;"
-    "CREATE TRIGGER shared_delete AFTER DELETE ON shared BEGIN"
-    "  UPDATE totals SET shared = shared - 1, bytes = bytes - OLD.size;"
-    "  UPDATE part_bytes SET bytes = bytes - OLD.size WHERE part = OLD.part;"
-    "  INSERT OR REPLACE INTO pending SELECT OLD.file, 1 WHERE OLD.file IS NOT NULL; END;"
-    "CREATE TRIGGER shared_size AFTER UPDATE OF size ON shared BEGIN"
-    "  UPDATE totals SET bytes = bytes - OLD.size + NEW.size;"
-    "  UPDATE part_bytes SET bytes = bytes - OLD.size + NEW.size WHERE part = NEW.part; END;"
-    "CREATE TRIGGER shared_file AFTER UPDATE OF file ON shared"
-    "  WHEN OLD.file IS NOT NULL AND OLD.file IS NOT NEW.file BEGIN"
-    "  INSERT OR REPLACE INTO pending VALUES (OLD.file, 1); END;";
+    "INSERT INTO totals VALUES(0, 0, 0, 0);";
 
 // The statements a write runs, which an open prepares ahead of the first.
 // An entry's statements take its key as ?1 and its row id as ?9
@@ -131,7 +99,8 @@ static const char *const VibeCacheUpsertShared =
     "ON CONFLICT(name, part) DO UPDATE SET format = excluded.format, "
     "data = excluded.data, file = excluded.file, size = excluded.size, used = excluded.used, "
     "written = excluded.written";
-static const char *const VibeCacheRemoveEntry = "DELETE FROM entries WHERE id = ?9 AND key = ?1";
+static const char *const VibeCacheRemoveEntry =
+    "DELETE FROM entries WHERE id = ?9 AND key = ?1 RETURNING size, file, shared";
 static const char *const VibeCacheDoomedFiles = "SELECT file FROM pending WHERE doomed = 1";
 static const char *const VibeCacheTotalBytes = "SELECT bytes FROM totals";
 
@@ -646,11 +615,17 @@ static int VibeCacheNoteJournal(void *context, sqlite3 *db, const char *name, in
     sqlite3_stmt *list = doomedOnly ? [self statement:VibeCacheDoomedFiles]
                                     : [self statement:"SELECT file FROM pending"];
     BOOL any = NO;
-    while (sqlite3_step(list) == SQLITE_ROW) {
+    BOOL retry = NO;
+    int rc;
+    while ((rc = sqlite3_step(list)) == SQLITE_ROW) {
         any = YES;
-        unlink([self pathOfFile:VibeCacheColumnText(list, 0)].fileSystemRepresentation);
+        if (unlink([self pathOfFile:VibeCacheColumnText(list, 0)].fileSystemRepresentation) && errno != ENOENT) {
+            // Retry the whole list later. File names are unique.
+            retry = YES;
+        }
     }
     sqlite3_reset(list);
+    if (retry || rc != SQLITE_DONE) return;
     if (any) {
         [self run:doomedOnly ? [self statement:"DELETE FROM pending WHERE doomed = 1"]
                              : [self statement:"DELETE FROM pending"]];
@@ -804,7 +779,7 @@ static int VibeCacheNoteJournal(void *context, sqlite3 *db, const char *name, in
 
 // A file this store wrote whose row never committed.
 - (void)dropWrittenFile:(NSString *)file {
-    unlink([self pathOfFile:file].fileSystemRepresentation);
+    if (unlink([self pathOfFile:file].fileSystemRepresentation) && errno != ENOENT) return;
     sqlite3_stmt *stmt = [self statement:"DELETE FROM pending WHERE file = ?1"];
     VibeCacheBindText(stmt, 1, file);
     [self run:stmt];
@@ -982,12 +957,14 @@ static NSData *_Nullable VibeCacheReadFile(NSString *path, sqlite3_int64 size) {
         if (!self->_writer) {
             return;
         }
-        sqlite3_stmt *stmt = key ? [self statement:"DELETE FROM entries WHERE id = ?9 AND key = ?1 AND file = ?3"]
-                                 : [self statement:"DELETE FROM shared WHERE name = ?1 AND part = ?2 AND file = ?3"];
-        VibeCacheBindRow(stmt, key, name, part);
-        VibeCacheBindText(stmt, 3, file);
-        [self run:stmt];
-        [self removePendingFiles:YES];
+        [self transaction:^BOOL {
+            sqlite3_stmt *stmt = key
+                ? [self statement:"DELETE FROM entries WHERE id = ?9 AND key = ?1 AND file = ?3 RETURNING size, file, shared"]
+                : [self statement:"DELETE FROM shared WHERE name = ?1 AND part = ?2 AND file = ?3 RETURNING size, file, part"];
+            VibeCacheBindRow(stmt, key, name, part);
+            VibeCacheBindText(stmt, 3, file);
+            return [self deleteRows:stmt entries:key != nil];
+        }];
     });
 }
 
@@ -1096,14 +1073,14 @@ static NSData *_Nullable VibeCacheReadFile(NSString *path, sqlite3_int64 size) {
         for (NSString *key in entries) {
             VibeCacheBindKey(stmt, key);
             sqlite3_bind_int64(stmt, 2, today);
-            [self run:stmt];
+            if (![self run:stmt]) return NO;
         }
         stmt = [self statement:"UPDATE shared SET used = ?3 WHERE name = ?1 AND part = ?2 AND used < ?3"];
         for (NSArray<NSString *> *pair in shared) {
             VibeCacheBindText(stmt, 1, pair[0]);
             VibeCacheBindText(stmt, 2, pair[1]);
             sqlite3_bind_int64(stmt, 3, today);
-            [self run:stmt];
+            if (![self run:stmt]) return NO;
         }
         return YES;
     }];
@@ -1157,10 +1134,14 @@ static NSData *_Nullable VibeCacheReadFile(NSString *path, sqlite3_int64 size) {
                 sqlite3_stmt *has = [self statement:"SELECT 1 FROM shared WHERE name = ?1 AND part = ?2"];
                 VibeCacheBindText(has, 1, sharedName);
                 VibeCacheBindText(has, 2, part);
-                BOOL present = sqlite3_step(has) == SQLITE_ROW;
+                int rc = sqlite3_step(has);
                 sqlite3_reset(has);
-                if (present) {
+                if (rc == SQLITE_ROW) {
                     continue;
+                }
+                if (rc != SQLITE_DONE) {
+                    [self noteResult:rc];
+                    return;
                 }
             }
             [partNames addObject:part];
@@ -1257,6 +1238,66 @@ static NSData *_Nullable VibeCacheReadFile(NSString *path, sqlite3_int64 size) {
     }];
 }
 
+// The row and these changes share a transaction. A part's budget also
+// counts toward the total, even if it has a separate limit.
+- (BOOL)adjustCount:(int)count bytes:(int64_t)bytes part:(nullable NSString *)part
+              retire:(nullable NSString *)file {
+    sqlite3_stmt *total = [self statement:part
+        ? "UPDATE totals SET shared = shared + ?1, bytes = bytes + ?2 WHERE id = 0"
+        : "UPDATE totals SET entries = entries + ?1, bytes = bytes + ?2 WHERE id = 0"];
+    sqlite3_bind_int(total, 1, count);
+    sqlite3_bind_int64(total, 2, bytes);
+    if (![self run:total] || sqlite3_changes(_writer) != 1) return NO;
+    if (part) {
+        sqlite3_stmt *budget = [self statement:count > 0
+            ? "INSERT INTO part_bytes VALUES(?1, ?2) ON CONFLICT(part) DO UPDATE SET bytes = bytes + excluded.bytes"
+            : "UPDATE part_bytes SET bytes = bytes + ?2 WHERE part = ?1"];
+        VibeCacheBindText(budget, 1, part);
+        sqlite3_bind_int64(budget, 2, bytes);
+        if (![self run:budget] || sqlite3_changes(_writer) != 1) return NO;
+    }
+    if (file) {
+        sqlite3_stmt *pending = [self statement:"INSERT INTO pending VALUES(?1, 1)"];
+        VibeCacheBindText(pending, 1, file);
+        if (![self run:pending]) return NO;
+    }
+    return YES;
+}
+
+// Every delete returns the old size, file, and either the entry's shared
+// name or the shared row's part. An entry can release several parts.
+- (BOOL)deleteRows:(sqlite3_stmt *)stmt entries:(BOOL)entries {
+    return [self deleteRows:stmt entries:entries removed:NULL];
+}
+
+- (BOOL)deleteRows:(sqlite3_stmt *)stmt entries:(BOOL)entries removed:(int *_Nullable)removed {
+    if (!stmt || sqlite3_get_autocommit(_writer)) return NO;
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        count++;
+        NSString *item = VibeCacheColumnText(stmt, 2);
+        if (![self adjustCount:-1 bytes:-sqlite3_column_int64(stmt, 0)
+                          part:entries ? nil : item retire:VibeCacheColumnText(stmt, 1)] ||
+            (entries && item && ![self releaseUnusedItem:item])) {
+            sqlite3_reset(stmt);
+            return NO;
+        }
+    }
+    sqlite3_reset(stmt);
+    [self noteResult:rc];
+    if (removed) *removed = count;
+    return rc == SQLITE_DONE;
+}
+
+- (BOOL)releaseUnusedItem:(NSString *)name {
+    sqlite3_stmt *parts = [self statement:
+        "DELETE FROM shared WHERE name = ?1 AND NOT EXISTS (SELECT 1 FROM entries WHERE shared = ?1) "
+        "RETURNING size, file, part"];
+    VibeCacheBindText(parts, 1, name);
+    return [self deleteRows:parts entries:NO];
+}
+
 // Writes or replaces one row, an entry under key or a shared item's part, with
 // its blob in the row or its file's name. Inside a transaction. Queue only.
 - (BOOL)upsertRowForKey:(nullable NSString *)key
@@ -1268,6 +1309,25 @@ static NSData *_Nullable VibeCacheReadFile(NSString *path, sqlite3_int64 size) {
                    file:(nullable NSString *)file
                    size:(NSUInteger)size
                    used:(int64_t)used {
+    if (sqlite3_get_autocommit(_writer)) return NO;
+    // An id collision replaces the old key, so check the id alone here.
+    sqlite3_stmt *old = [self statement:key ? "SELECT size, file, shared FROM entries WHERE id = ?1"
+                                            : "SELECT size, file FROM shared WHERE name = ?1 AND part = ?2"];
+    if (key) {
+        sqlite3_bind_int64(old, 1, VibeCacheKeyID(key));
+    } else {
+        VibeCacheBindRow(old, nil, name, part);
+    }
+    int rc = sqlite3_step(old);
+    BOOL replacing = rc == SQLITE_ROW;
+    int64_t previous = replacing ? sqlite3_column_int64(old, 0) : 0;
+    NSString *oldFile = replacing ? VibeCacheColumnText(old, 1) : nil;
+    NSString *oldItem = replacing && key ? VibeCacheColumnText(old, 2) : nil;
+    sqlite3_reset(old);
+    if (!replacing && rc != SQLITE_DONE) {
+        [self noteResult:rc];
+        return NO;
+    }
     sqlite3_stmt *stmt = [self statement:key ? VibeCacheUpsertEntry : VibeCacheUpsertShared];
     if (key) {
         VibeCacheBindKey(stmt, key);
@@ -1286,7 +1346,10 @@ static NSData *_Nullable VibeCacheReadFile(NSString *path, sqlite3_int64 size) {
     sqlite3_bind_int64(stmt, 6, (sqlite3_int64)size);
     sqlite3_bind_int64(stmt, 7, used);
     sqlite3_bind_int64(stmt, 10, [self nextWritten]);
-    return [self run:stmt];
+    if (![self run:stmt] || sqlite3_changes(_writer) != 1) return NO;
+    if (![self adjustCount:replacing ? 0 : 1 bytes:(int64_t)size - previous part:part
+                    retire:[oldFile isEqualToString:file] ? nil : oldFile]) return NO;
+    return !oldItem || [oldItem isEqualToString:sharedName] || [self releaseUnusedItem:oldItem];
 }
 
 - (BOOL)adoptFileAtPath:(NSString *)path forKey:(NSString *)key format:(NSInteger)format lastUse:(nullable NSDate *)lastUse {
@@ -1302,9 +1365,10 @@ static NSData *_Nullable VibeCacheReadFile(NSString *path, sqlite3_int64 size) {
         // An entry already there is newer than the file.
         sqlite3_stmt *has = [self statement:"SELECT 1 FROM entries WHERE id = ?9 AND key = ?1"];
         VibeCacheBindKey(has, key);
-        BOOL present = sqlite3_step(has) == SQLITE_ROW;
+        int rc = sqlite3_step(has);
         sqlite3_reset(has);
-        if (present) {
+        if (rc != SQLITE_DONE) {
+            [self noteResult:rc];
             return;
         }
         int64_t today = [self today];
@@ -1337,14 +1401,14 @@ static NSData *_Nullable VibeCacheReadFile(NSString *path, sqlite3_int64 size) {
     return adopted;
 }
 
-// Removes one row. The triggers list its file and the shared item it was the
-// last to name. Queue only.
+// Queue only.
 - (void)removeRowOfKey:(nullable NSString *)key name:(nullable NSString *)name part:(nullable NSString *)part {
-    sqlite3_stmt *stmt = key ? [self statement:VibeCacheRemoveEntry]
-                             : [self statement:"DELETE FROM shared WHERE name = ?1 AND part = ?2"];
-    VibeCacheBindRow(stmt, key, name, part);
-    [self run:stmt];
-    [self removePendingFiles:YES];
+    [self transaction:^BOOL {
+        sqlite3_stmt *stmt = key ? [self statement:VibeCacheRemoveEntry]
+            : [self statement:"DELETE FROM shared WHERE name = ?1 AND part = ?2 RETURNING size, file, part"];
+        VibeCacheBindRow(stmt, key, name, part);
+        return [self deleteRows:stmt entries:key != nil];
+    }];
 }
 
 - (void)removeEntryForKey:(NSString *)key {
@@ -1392,13 +1456,16 @@ static NSData *_Nullable VibeCacheReadFile(NSString *path, sqlite3_int64 size) {
             // The row the new key's id holds goes first, whatever its key,
             // while the moved row still names its shared item, so the two
             // can share one.
-            sqlite3_stmt *remove = [self statement:"DELETE FROM entries WHERE id = ?9"];
-            sqlite3_bind_int64(remove, 9, VibeCacheKeyID(newKey));
+            if (VibeCacheKeyID(oldKey) != VibeCacheKeyID(newKey)) {
+                sqlite3_stmt *remove = [self statement:"DELETE FROM entries WHERE id = ?9 RETURNING size, file, shared"];
+                sqlite3_bind_int64(remove, 9, VibeCacheKeyID(newKey));
+                if (![self deleteRows:remove entries:YES]) return NO;
+            }
             sqlite3_stmt *move = [self statement:"UPDATE entries SET id = ?8, key = ?2 WHERE id = ?9 AND key = ?1"];
             VibeCacheBindKey(move, oldKey);
             VibeCacheBindText(move, 2, newKey);
             sqlite3_bind_int64(move, 8, VibeCacheKeyID(newKey));
-            return [self run:remove] && [self run:move];
+            return [self run:move] && sqlite3_changes(self->_writer) == 1;
         }];
     }];
     return moved;
@@ -1538,9 +1605,9 @@ static NSData *_Nullable VibeCacheReadFile(NSString *path, sqlite3_int64 size) {
             rows[count][1] = sqlite3_column_int64(oldest, 1);
             count++;
         }
-        sqlite3_reset(oldest);
-        sqlite3_stmt *removeEntry = [self statement:"DELETE FROM entries WHERE rowid = ?1"];
-        sqlite3_stmt *removeShared = [self statement:"DELETE FROM shared WHERE rowid = ?1"];
+        if (sqlite3_reset(oldest) != SQLITE_OK) return NO;
+        sqlite3_stmt *removeEntry = [self statement:"DELETE FROM entries WHERE rowid = ?1 RETURNING size, file, shared"];
+        sqlite3_stmt *removeShared = [self statement:"DELETE FROM shared WHERE rowid = ?1 RETURNING size, file, part"];
         for (int i = 0; i < count; i++) {
             if (target > 0 && [self bytesOfBudget:part apart:apart] <= target) {
                 reachedTarget = YES;
@@ -1548,7 +1615,7 @@ static NSData *_Nullable VibeCacheReadFile(NSString *path, sqlite3_int64 size) {
             }
             sqlite3_stmt *stmt = rows[i][0] == 0 ? removeEntry : removeShared;
             sqlite3_bind_int64(stmt, 1, rows[i][1]);
-            [self run:stmt];
+            if (![self deleteRows:stmt entries:rows[i][0] == 0]) return NO;
             removed++;
         }
         return YES;
@@ -1625,18 +1692,16 @@ static NSData *_Nullable VibeCacheReadFile(NSString *path, sqlite3_int64 size) {
 }
 
 // One batch of the shared items no entry names: those written before any entry
-// named them, whose entry never came. The triggers take the rest as they go.
+// named them, whose entry never came. Entry changes take the rest.
 // YES when more may remain.
 - (BOOL)sweepUnnamedShared {
     __block int removed = 0;
     BOOL committed = [self transaction:^BOOL {
         sqlite3_stmt *stmt = [self statement:
             "DELETE FROM shared WHERE rowid IN (SELECT rowid FROM shared WHERE NOT EXISTS "
-            "(SELECT 1 FROM entries WHERE entries.shared = shared.name) LIMIT ?1)"];
+            "(SELECT 1 FROM entries WHERE entries.shared = shared.name) LIMIT ?1) RETURNING size, file, part"];
         sqlite3_bind_int(stmt, 1, VibeCacheBatch);
-        BOOL ran = [self run:stmt];
-        removed = sqlite3_changes(self->_writer);
-        return ran;
+        return [self deleteRows:stmt entries:NO removed:&removed];
     }];
     return committed && removed == VibeCacheBatch;
 }
