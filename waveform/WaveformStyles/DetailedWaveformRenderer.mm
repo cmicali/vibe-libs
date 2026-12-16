@@ -100,6 +100,178 @@ static void VibeFillSpans(float *bottoms, float *tops, const float *samples, siz
     }
 }
 
+// Everything a picture reads but its samples, resolved on main, so the
+// raster can run beside it.
+struct VibeDetailedLook {
+    enum Kind { None, Columns, Bars, Wiggle } kind = None;
+    VibeRenderPixels pixels;
+    CGSize size = CGSizeZero;
+    BOOL flipped = NO;
+    BOOL centered = YES;
+    // The morph's state: pixel rounding, and the recycled picture.
+    BOOL settled = YES;
+    // barMinHeight, in pixels.
+    CGFloat minimumHeight = 0;
+    // The step styles' columns.
+    wavecore::StepWindow window;
+    double framesPerPixel = 0;
+    // The bar styles' bar width, in pixels.
+    double barWidth = 0;
+    CGFloat widthScale = 1;
+    // The picture's CGColorSpaceRef, held.
+    id space = nil;
+};
+
+// The state only a raster touches: on main, or on the renderer's queue.
+// Kept across rebuilds, so none allocates.
+struct VibeDetailedRaster {
+    std::vector<float> bottoms;
+    std::vector<float> tops;
+    std::unique_ptr<wavecore::ColumnCoverage> coverage;
+    VibeStepPicture picture;
+
+    CGImageRef _Nullable draw(const VibeDetailedLook &look, const std::vector<float> &samples) CF_RETURNS_RETAINED;
+
+private:
+    // The coverage of a picture this tall.
+    wavecore::ColumnCoverage &coverageForHeight(int height) {
+        if (!coverage || coverage->height() != height) {
+            coverage = std::make_unique<wavecore::ColumnCoverage>(height);
+        }
+        return *coverage;
+    }
+    void fillSpans(const VibeDetailedLook &look, const std::vector<float> &samples) {
+        size_t count = samples.size() / 2;
+        bottoms.resize(count);
+        tops.resize(count);
+        VibeFillSpans(bottoms.data(), tops.data(), samples.data(), count, look.pixels.height, look.minimumHeight,
+                      look.centered, look.settled);
+    }
+    CGImageRef _Nullable drawColumns(const VibeDetailedLook &look, const std::vector<float> &samples) CF_RETURNS_RETAINED;
+    CGImageRef _Nullable drawBars(const VibeDetailedLook &look, const std::vector<float> &samples) CF_RETURNS_RETAINED;
+    CGImageRef _Nullable drawWiggle(const VibeDetailedLook &look, const std::vector<float> &samples) CF_RETURNS_RETAINED;
+};
+
+CGImageRef VibeDetailedRaster::draw(const VibeDetailedLook &look, const std::vector<float> &samples) {
+    VibeSignpostBegin(waveform_raster);
+    CGImageRef image = NULL;
+    if (samples.empty()) {
+        // Nothing to draw: nothing kept at the size of the waveform last drawn.
+        std::vector<float>().swap(bottoms);
+        std::vector<float>().swap(tops);
+        coverage.reset();
+        picture.clear();
+    } else if (look.kind == VibeDetailedLook::Columns) {
+        image = drawColumns(look, samples);
+    } else if (look.kind == VibeDetailedLook::Bars) {
+        image = drawBars(look, samples);
+    } else if (look.kind == VibeDetailedLook::Wiggle) {
+        image = drawWiggle(look, samples);
+    }
+    VibeSignpostEnd(waveform_raster);
+    return image;
+}
+
+// The two steps' columns, each landing in the pixels it overlaps by its
+// share, the coarser weighted by how near the view is to its scale.
+CGImageRef VibeDetailedRaster::drawColumns(const VibeDetailedLook &look, const std::vector<float> &samples) {
+    const VibeRenderPixels &pixels = look.pixels;
+    const wavecore::StepWindow &window = look.window;
+    if (samples.size() != window.columnCount() * 2) {
+        return NULL;
+    }
+    fillSpans(look, samples);
+    const float *bottomsData = bottoms.data(), *topsData = tops.data();
+    double framesPerPixel = look.framesPerPixel;
+    const double perPixel[2] = {framesPerPixel / window.parts[0].framesPerColumn(),
+                                framesPerPixel / window.parts[1].framesPerColumn()};
+    VibeStepPicture::Look stepLook = {pixels.height, pixels.scale, look.flipped, framesPerPixel,
+                                      {window.parts[0].step, window.parts[1].step}, window.coarse};
+    stepLook.style = {(float)look.centered, (float)look.minimumHeight, (float)look.settled};
+    // The rows the spans reach, from the top.
+    float lowest = 0, highest = 0;
+    vDSP_minv(bottomsData, 1, &lowest, bottoms.size());
+    vDSP_maxv(topsData, 1, &highest, tops.size());
+    wavecore::ColumnCoverage &columns = coverageForHeight(pixels.height);
+    // A column's coverage costs less than copying it, unless only a sliver
+    // changes: a streaming load's front. Measured scrolling a window by half
+    // its width, the copy cost a third more than drawing the half.
+    return picture.newImage(stepLook, pixels, window, 2, samples, (int)floorf(pixels.height - highest),
+                            (int)ceilf(pixels.height - lowest), 0.25f, (__bridge CGColorSpaceRef)look.space,
+                            !look.settled, [&](uint32_t *out, ptrdiff_t stride, int x0, int x1) {
+        columns.draw(x0, x1, out, stride, [&](int x, auto add) {
+            for (int p = 0; p < 2; p++) {
+                float weight = window.weight(p);
+                size_t offset = window.offset(p);
+                if (weight > 0) {
+                    wavecore::ForEachColumnShare(x, perPixel[p], window.parts[p].first, window.parts[p].count,
+                                                 [&](size_t i, float share) {
+                        add(bottomsData[offset + i], topsData[offset + i], weight * share);
+                    });
+                }
+            }
+        });
+    });
+}
+
+// Bars at the style's pitch and width, each pixel covered by its part of them.
+CGImageRef VibeDetailedRaster::drawBars(const VibeDetailedLook &look, const std::vector<float> &samples) {
+    const VibeRenderPixels &pixels = look.pixels;
+    NSUInteger count = samples.size() / 2;
+    fillSpans(look, samples);
+    const float *bottomsData = bottoms.data(), *topsData = tops.data();
+    double pitch = look.size.width * pixels.scale / count;
+    double barWidth = look.barWidth;
+    wavecore::ColumnCoverage &columns = coverageForHeight(pixels.height);
+    return VibeNewLayerImage((__bridge CGColorSpaceRef)look.space, look.flipped, pixels.width(), pixels.height,
+                             [&](uint32_t *out, ptrdiff_t stride) {
+        columns.draw(pixels.x0, pixels.x1, out, stride, [&](int x, auto add) {
+            long first = MAX(0L, (long)floor((x - barWidth) / pitch));
+            long end = MIN((long)count, (long)ceil((x + 1) / pitch));
+            for (long i = first; i < end; i++) {
+                double overlap = fmin(x + 1, i * pitch + barWidth) - fmax(x, i * pitch);
+                if (overlap > 0) {
+                    add(bottomsData[i], topsData[i], (float)overlap);
+                }
+            }
+        });
+    });
+}
+
+// The centerline stroked by Core Graphics, the render window's part of it,
+// into the one image factory's pixels. The rows are handed top-down, and the
+// CTM flips them for a flipped layer.
+CGImageRef VibeDetailedRaster::drawWiggle(const VibeDetailedLook &look, const std::vector<float> &samples) {
+    const VibeRenderPixels &pixels = look.pixels;
+    CGSize size = look.size;
+    NSUInteger count = samples.size() / 2;
+    CGColorSpaceRef space = (__bridge CGColorSpaceRef)look.space;
+    return VibeNewLayerImage(space, NO, pixels.width(), pixels.height, [&](uint32_t *out, ptrdiff_t stride) {
+        CGContextRef ctx = CGBitmapContextCreate(out, (size_t)pixels.width(), (size_t)pixels.height, 8,
+                (size_t)stride * sizeof(uint32_t), VibePictureColorSpace(space),
+                (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+        if (!ctx) {
+            return;
+        }
+        if (look.flipped) {
+            CGContextTranslateCTM(ctx, 0, pixels.height);
+            CGContextScaleCTM(ctx, 1, -1);
+        }
+        CGContextScaleCTM(ctx, pixels.scale, pixels.height / size.height);
+        CGContextTranslateCTM(ctx, -pixels.x0 / pixels.scale, 0);
+        CGPathRef path = VibeNewWigglePath(size, samples.data(), count, look.centered, look.widthScale,
+                pixels.frameForHeight(size.height));
+        CGContextAddPath(ctx, path);
+        CGContextSetRGBStrokeColor(ctx, 1, 1, 1, 1);
+        CGContextSetLineWidth(ctx, VibeWiggleStrokeForSize(size, count, look.widthScale));
+        CGContextSetLineCap(ctx, kCGLineCapRound);
+        CGContextSetLineJoin(ctx, kCGLineJoinRound);
+        CGContextStrokePath(ctx);
+        CGPathRelease(path);
+        CGContextRelease(ctx);
+    });
+}
+
 @implementation DetailedWaveformRenderer {
     BOOL _wiggle;
     // One mask for the whole stack: masking each gradient would rasterize and
@@ -117,13 +289,10 @@ static void VibeFillSpans(float *bottoms, float *tops, const float *samples, siz
     // lit slice is the waveform, not a line over it.
     CALayer *_hoverColumn;
 
-    // Kept across morph frames and fills, so neither allocates.
-    std::vector<float> _bottoms;
-    std::vector<float> _tops;
+    // Kept across fills, so none allocates.
     std::vector<wavecore::Column> _columns;
     std::vector<float> _levels;
-    std::unique_ptr<wavecore::ColumnCoverage> _coverage;
-    VibeStepPicture _picture;
+    std::shared_ptr<VibeDetailedRaster> _raster;
 }
 
 + (NSString *)styleIdentifier {
@@ -159,6 +328,7 @@ static void VibeFillSpans(float *bottoms, float *tops, const float *samples, siz
         NSAssert(!wiggle || self.class == DetailedWaveformRenderer.class,
                  @"Wiggle variants require DetailedWaveformRenderer's geometry hooks");
         _wiggle = wiggle;
+        _raster = std::make_shared<VibeDetailedRaster>();
         __weak __typeof__(self) weakSelf = self;
         _morph = [[WaveformMorphEngine alloc]
                 initWithVScale:^CGFloat(CGFloat height) {
@@ -453,125 +623,59 @@ static const double kLevelPixels = 4;
 // window, by the style's geometry.
 - (void)rebuildMask {
     const std::vector<float> &samples = [_morph displayedSamples];
-    VibeRenderPixels pixels = _pixels;
-    CGSize size = _morph.size;
     NSUInteger count = samples.size() / 2;
-    BOOL flipped = _barMask.contentsAreFlipped;
-    CGImageRef image = NULL;
+    VibeDetailedLook look;
+    look.pixels = _pixels;
+    look.size = _morph.size;
+    look.flipped = _barMask.contentsAreFlipped;
     // An empty picture draws nothing: Wiggle's flattened loops have faded out.
     float opacity = count > 0 ? 1 : 0;
-    VibeSignpostBegin(waveform_raster);
     if (count == 0) {
         // Nothing to draw: nothing kept at the size of the waveform last drawn.
-        std::vector<float>().swap(_bottoms);
-        std::vector<float>().swap(_tops);
         std::vector<wavecore::Column>().swap(_columns);
         std::vector<wavecore::Column>().swap(_fillColumns);
         std::vector<float>().swap(_levels);
-        _coverage.reset();
-        _picture.clear();
-    }
-    if (count > 0 && pixels.width() > 0 && pixels.height > 0) {
+    } else if (look.pixels.width() > 0 && look.pixels.height > 0) {
         if (_wiggle) {
             opacity = [self wiggleOpacityForSamples:samples];
-            image = opacity > 0 ? [self newWiggleImageForSamples:samples pixels:pixels size:size flipped:flipped]
-                                : NULL;
+            look.kind = opacity > 0 ? VibeDetailedLook::Wiggle : VibeDetailedLook::None;
         } else if ([self columnsPerPoint] > 0) {
-            image = [self newColumnImageForSamples:samples pixels:pixels flipped:flipped];
+            look.kind = VibeDetailedLook::Columns;
         } else {
-            image = [self newBarImageForSamples:samples pixels:pixels size:size flipped:flipped];
+            look.kind = VibeDetailedLook::Bars;
         }
     }
+    look.centered = self.centered;
+    look.settled = _morph.isSettled;
+    look.minimumHeight = _morph.barMinHeight * look.pixels.scale;
+    look.widthScale = self.barWidthScale;
+    look.space = (__bridge id)self.pictureColorSpace;
+    if (look.kind == VibeDetailedLook::Columns) {
+        look.window = _window;
+        look.framesPerPixel = [self framesPerPixel];
+    } else if (look.kind == VibeDetailedLook::Bars) {
+        look.barWidth = [self barWidthForWidth:look.size.width barCount:count] * look.pixels.scale;
+    }
+    std::shared_ptr<VibeDetailedRaster> raster = _raster;
+    CGRect frame = look.pixels.frameForHeight(look.size.height);
+    CGFloat scale = look.pixels.scale;
+    __weak __typeof__(self) weakSelf = self;
+    VibeDrawPicture(self, samples, [raster, look](const std::vector<float> &drawn) {
+        return raster->draw(look, drawn);
+    }, ^(CGImageRef image) {
+        [weakSelf installMask:image frame:frame scale:scale opacity:opacity];
+    });
+}
+
+// Frame, scale, and contents together, so a picture is never stretched.
+- (void)installMask:(CGImageRef)image frame:(CGRect)frame scale:(CGFloat)scale opacity:(float)opacity {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _barMask.frame = pixels.frameForHeight(size.height);
+    _barMask.frame = frame;
+    _barMask.contentsScale = scale;
     _barMask.contents = (__bridge id)image;
     _barMask.opacity = opacity;
     [CATransaction commit];
-    CGImageRelease(image);
-    VibeSignpostEnd(waveform_raster);
-}
-
-- (void)fillSpansForSamples:(const std::vector<float> &)samples height:(CGFloat)height scale:(CGFloat)scale {
-    size_t count = samples.size() / 2;
-    _bottoms.resize(count);
-    _tops.resize(count);
-    VibeFillSpans(_bottoms.data(), _tops.data(), samples.data(), count, height, _morph.barMinHeight * scale,
-                  self.centered, _morph.isSettled);
-}
-
-// The coverage of a picture this tall, kept across rebuilds.
-- (wavecore::ColumnCoverage &)coverageForHeight:(int)height {
-    if (!_coverage || _coverage->height() != height) {
-        _coverage = std::make_unique<wavecore::ColumnCoverage>(height);
-    }
-    return *_coverage;
-}
-
-// The two steps' columns, each landing in the pixels it overlaps by its
-// share, the coarser weighted by how near the view is to its scale.
-- (CGImageRef)newColumnImageForSamples:(const std::vector<float> &)samples pixels:(VibeRenderPixels)pixels
-                               flipped:(BOOL)flipped CF_RETURNS_RETAINED {
-    wavecore::StepWindow window = _window;
-    if (samples.size() != window.columnCount() * 2) {
-        return NULL;
-    }
-    [self fillSpansForSamples:samples height:pixels.height scale:pixels.scale];
-    const float *bottoms = _bottoms.data(), *tops = _tops.data();
-    double framesPerPixel = [self framesPerPixel];
-    const double perPixel[2] = {framesPerPixel / window.parts[0].framesPerColumn(),
-                                framesPerPixel / window.parts[1].framesPerColumn()};
-    VibeStepPicture::Look look = {pixels.height, pixels.scale, flipped, framesPerPixel,
-                                  {window.parts[0].step, window.parts[1].step}, window.coarse};
-    look.style = {(float)self.centered, (float)(_morph.barMinHeight * pixels.scale), (float)_morph.isSettled};
-    // The rows the spans reach, from the top.
-    float lowest = 0, highest = 0;
-    vDSP_minv(bottoms, 1, &lowest, _bottoms.size());
-    vDSP_maxv(tops, 1, &highest, _tops.size());
-    wavecore::ColumnCoverage &columns = [self coverageForHeight:pixels.height];
-    // A column's coverage costs less than copying it, unless only a sliver
-    // changes: a streaming load's front. Measured scrolling a window by half
-    // its width, the copy cost a third more than drawing the half.
-    return _picture.newImage(look, pixels, window, 2, samples, (int)floorf(pixels.height - highest),
-                             (int)ceilf(pixels.height - lowest), 0.25f, self.pictureColorSpace, !_morph.isSettled,
-                             [&](uint32_t *out, ptrdiff_t stride, int x0, int x1) {
-        columns.draw(x0, x1, out, stride, [&](int x, auto add) {
-            for (int p = 0; p < 2; p++) {
-                float weight = window.weight(p);
-                size_t offset = window.offset(p);
-                if (weight > 0) {
-                    wavecore::ForEachColumnShare(x, perPixel[p], window.parts[p].first, window.parts[p].count,
-                                                 [&](size_t i, float share) {
-                        add(bottoms[offset + i], tops[offset + i], weight * share);
-                    });
-                }
-            }
-        });
-    });
-}
-
-// Bars at the style's pitch and width, each pixel covered by its part of them.
-- (CGImageRef)newBarImageForSamples:(const std::vector<float> &)samples pixels:(VibeRenderPixels)pixels
-                               size:(CGSize)size flipped:(BOOL)flipped CF_RETURNS_RETAINED {
-    NSUInteger count = samples.size() / 2;
-    [self fillSpansForSamples:samples height:pixels.height scale:pixels.scale];
-    const float *bottoms = _bottoms.data(), *tops = _tops.data();
-    double pitch = size.width * pixels.scale / count;
-    double barWidth = [self barWidthForWidth:size.width barCount:count] * pixels.scale;
-    wavecore::ColumnCoverage &columns = [self coverageForHeight:pixels.height];
-    return VibeNewLayerImage(self.pictureColorSpace, flipped, pixels.width(), pixels.height,
-                             [&](uint32_t *out, ptrdiff_t stride) {
-        columns.draw(pixels.x0, pixels.x1, out, stride, [&](int x, auto add) {
-            long first = MAX(0L, (long)floor((x - barWidth) / pitch));
-            long end = MIN((long)count, (long)ceil((x + 1) / pitch));
-            for (long i = first; i < end; i++) {
-                double overlap = fmin(x + 1, i * pitch + barWidth) - fmax(x, i * pitch);
-                if (overlap > 0) {
-                    add(bottoms[i], tops[i], (float)overlap);
-                }
-            }
-        });
-    });
 }
 
 // Fade as the last loops flatten below their pitch; otherwise their connected
@@ -583,39 +687,6 @@ static const double kLevelPixels = 4;
     float peak = 0;
     for (size_t i = 1; i < samples.size(); i += 2) peak = MAX(peak, samples[i]);
     return MIN(1, peak * VibeWiggleVScale(_morph.size.height, self.centered, self.barWidthScale) / kWigglePitch);
-}
-
-// The centerline stroked by Core Graphics, the render window's part of it,
-// into the one image factory's pixels. The rows are handed top-down, and the
-// CTM flips them for a flipped layer.
-- (CGImageRef)newWiggleImageForSamples:(const std::vector<float> &)samples pixels:(VibeRenderPixels)pixels
-                                  size:(CGSize)size flipped:(BOOL)flipped CF_RETURNS_RETAINED {
-    NSUInteger count = samples.size() / 2;
-    CGColorSpaceRef space = self.pictureColorSpace;
-    return VibeNewLayerImage(space, NO, pixels.width(), pixels.height, [&](uint32_t *out, ptrdiff_t stride) {
-        CGContextRef ctx = CGBitmapContextCreate(out, (size_t)pixels.width(), (size_t)pixels.height, 8,
-                (size_t)stride * sizeof(uint32_t), VibePictureColorSpace(space),
-                (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
-        if (!ctx) {
-            return;
-        }
-        if (flipped) {
-            CGContextTranslateCTM(ctx, 0, pixels.height);
-            CGContextScaleCTM(ctx, 1, -1);
-        }
-        CGContextScaleCTM(ctx, pixels.scale, pixels.height / size.height);
-        CGContextTranslateCTM(ctx, -pixels.x0 / pixels.scale, 0);
-        CGPathRef path = VibeNewWigglePath(size, samples.data(), count, self.centered, self.barWidthScale,
-                pixels.frameForHeight(size.height));
-        CGContextAddPath(ctx, path);
-        CGContextSetRGBStrokeColor(ctx, 1, 1, 1, 1);
-        CGContextSetLineWidth(ctx, VibeWiggleStrokeForSize(size, count, self.barWidthScale));
-        CGContextSetLineCap(ctx, kCGLineCapRound);
-        CGContextSetLineJoin(ctx, kCGLineJoinRound);
-        CGContextStrokePath(ctx);
-        CGPathRelease(path);
-        CGContextRelease(ctx);
-    });
 }
 
 @end

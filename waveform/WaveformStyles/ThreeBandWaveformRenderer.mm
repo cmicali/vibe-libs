@@ -181,6 +181,26 @@ static id VibePinned(CALayer *layer, CGFloat scale) {
     return layer;
 }
 
+// Everything the picture reads but its samples, resolved on main, so the
+// raster can run beside it.
+struct VibeThreeBandLook {
+    VibeRenderPixels pixels;
+    wavecore::StepWindow window;
+    NSUInteger stride = 0;
+    double framesPerPixel = 0;
+    BOOL centered = YES;
+    BOOL spectrum = NO;
+    BOOL flipped = NO;
+    // Off at rest, where a spare picture would only double the memory.
+    BOOL recycle = NO;
+    float fills[kLayerCount][3] = {};
+    // The picture's CGColorSpaceRef, held.
+    id space = nil;
+};
+
+static CGImageRef _Nullable VibeNewThreeBandPicture(VibeStepPicture &drawn, const VibeThreeBandLook &look,
+                                                    const std::vector<float> &displayed) CF_RETURNS_RETAINED;
+
 @implementation ThreeBandWaveformRenderer {
     CALayer *_container;
     // Dim the composited picture so outer rings cannot show through inner
@@ -202,7 +222,8 @@ static id VibePinned(CALayer *layer, CGFloat scale) {
     CALayer *_hoverHost;
     CALayer *_hoverMask;
     CALayer *_hoverColumn;
-    VibeStepPicture _drawn;
+    // Touched only by a raster: on main, or on the renderer's queue.
+    std::shared_ptr<VibeStepPicture> _drawn;
     // Spectrum's color windows and its columns' peaks, kept across fills.
     std::vector<float> _bandMeanSquares;
     // The colors are part of the target, so a coloring change refills it.
@@ -217,6 +238,7 @@ static id VibePinned(CALayer *layer, CGFloat scale) {
     self = [super initWithLayer:parentLayer bounds:bounds isDark:isDark];
     if (self) {
         _spectrum = [self.class paletteKind] == VibeWaveformPaletteKindSpectrum;
+        _drawn = std::make_shared<VibeStepPicture>();
         __weak __typeof__(self) weakSelf = self;
         _morph = [[WaveformMorphEngine alloc]
                 initWithVScale:^CGFloat(CGFloat height) { return VibeBarVScale(height); }
@@ -504,115 +526,149 @@ static const double kPeakShapeReachSeconds = 0.06;
     }
 }
 
-// The morph's rebuild callback. Each pixel column reads the two steps
-// linearly between their columns' centers, crossfaded, and paints the sets of
-// bands in order; the fill's coverage smooths their tops.
+// The morph's rebuild callback: the picture of the displayed samples.
 - (void)rebuildPicture {
     const std::vector<float> &displayed = [_morph displayedSamples];
     VibeRenderPixels pixels = _pixels;
     wavecore::StepWindow window = _window;
     NSUInteger stride = _morph.samplesPerBar;
-    CGImageRef image = NULL;
-    VibeSignpostBegin(waveform_raster);
-    if (!displayed.empty() && displayed.size() == window.columnCount() * stride && pixels.width() > 0 &&
-        pixels.height > 0) {
-        const float *samples = displayed.data();
-        double framesPerPixel = [self framesPerPixel];
-        const double framesPerColumn[2] = {window.parts[0].framesPerColumn(), window.parts[1].framesPerColumn()};
-        CGFloat height = pixels.height;
-        CGFloat midY = height / 2, baseline = VibeBarBaseline(height), vscale = VibeBarVScale(height);
-        // The hairline holds even after a clear, so a cleared picture collapses
-        // onto it. Below it 3-Band's stacked bands blended into stray colors,
-        // column by column. An empty view that has settled keeps no samples,
-        // so it draws nothing.
-        CGFloat minimum = pixels.scale;
-        BOOL centered = self.centered, spectrum = _spectrum;
-        float fills[kLayerCount][3];
-        memcpy(fills, _fills, sizeof(fills));
-        VibeStepPicture::Look look = {pixels.height, pixels.scale, _picture.contentsAreFlipped, framesPerPixel,
-                                      {window.parts[0].step, window.parts[1].step}, window.coarse};
-        look.style[0] = centered;
-        look.style[1] = spectrum;
-        memcpy(&look.style[2], fills, sizeof(fills));
-        // A pixel's bands read between columns, so none stands above the
-        // tallest column's, or below the hairline. One pass over every
-        // sample: Spectrum's color levels make it a looser bound, and a pass
-        // a band at a stride cost 3% of a resize.
-        float tallestLevel = 0;
-        vDSP_maxv(samples, 1, &tallestLevel, displayed.size());
-        CGFloat tallest = MAX(minimum / 2, fminf(fmaxf(tallestLevel, 0), 1) * vscale);
-        CGFloat inkLow = centered ? midY - tallest : baseline, inkHigh = centered ? midY + tallest : baseline + 2 * tallest;
-        // Seven spans a column cost more than copying it.
-        image = _drawn.newImage(look, pixels, window, stride, displayed, (int)floor(height - inkHigh),
-                                (int)ceil(height - inkLow), 0.75f, self.pictureColorSpace, !_morph.isSettled,
-                                [&](uint32_t *out, ptrdiff_t rowStride, int x0, int x1) {
-            wavecore::ColumnPaint column(pixels.height);
-            for (int x = x0; x < x1; x++) {
-                column.clear();
-                float bar[kSpectrumSamplesPerBar] = {};
-                double center = (x + 0.5) * framesPerPixel;
-                float weights = 0;
-                for (int p = 0; p < 2; p++) {
-                    float weight = window.weight(p);
-                    if (weight > 0 && window.parts[p].count > 0) {
-                        wavecore::ColumnPair pair = wavecore::ColumnPairAroundFrame(
-                                center, framesPerColumn[p], window.parts[p].first, window.parts[p].count);
-                        const float *left = samples + (window.offset(p) + pair.left) * stride;
-                        const float *right = samples + (window.offset(p) + pair.right) * stride;
-                        // Spectrum's colors come from the column that gives
-                        // the pixel more of its height. Read between the two,
-                        // the pixel rising into a kick took the color before
-                        // it.
-                        const float *colors = left[0] * (1 - pair.toRight) >= right[0] * pair.toRight ? left : right;
-                        for (NSUInteger k = 0; k < stride; k++) {
-                            float level = spectrum && k > 0 ? colors[k] : left[k] + (right[k] - left[k]) * pair.toRight;
-                            bar[k] += weight * level;
-                        }
-                        weights += weight;
-                    }
-                }
-                if (weights > 0) {
-                    for (NSUInteger k = 0; k < stride; k++) bar[k] /= weights;
-                }
-                CGFloat half[wavecore::kBandCount];
-                CGFloat tallest = spectrum ? MAX(clampRange((CGFloat)bar[0], 0, 1) * vscale, minimum / 2)
-                                           : VibeThreeBandHalves(bar, vscale, minimum, half);
-                if (spectrum) {
-                    float rgb[3];
-                    VibeSpectrumColor(bar + 1, fills, rgb);
-                    CGFloat bottom = centered ? midY - tallest : baseline;
-                    column.paintSpan(bottom, bottom + 2 * tallest, rgb[0], rgb[1], rgb[2]);
-                } else {
-                    CGFloat lowMid = MIN(half[0], half[1]);
-                    const CGFloat heights[8] = {tallest, half[0], half[1], lowMid, half[2], MIN(half[0], half[2]),
-                                                MIN(half[1], half[2]), MIN(lowMid, half[2])};
-                    for (NSUInteger layer = 0; layer < kLayerCount; layer++) {
-                        CGFloat h = heights[kBandsForLayer[layer]];
-                        CGFloat bottom = centered ? midY - h : baseline;
-                        column.paintSpan(bottom, bottom + 2 * h, fills[layer][0], fills[layer][1], fills[layer][2]);
-                    }
-                }
-                column.write(out + (x - x0), rowStride);
-            }
-        });
-    }
-    if (!image) {
-        _drawn.clear();
+    BOOL draws = !displayed.empty() && displayed.size() == window.columnCount() * stride && pixels.width() > 0 &&
+                 pixels.height > 0;
+    if (!draws) {
         std::vector<float>().swap(_bandMeanSquares);
     }
+    // Everything the raster reads but the samples, resolved here, since it
+    // may run beside main.
+    VibeThreeBandLook look;
+    look.pixels = pixels;
+    look.window = window;
+    look.stride = stride;
+    look.framesPerPixel = [self framesPerPixel];
+    look.centered = self.centered;
+    look.spectrum = _spectrum;
+    look.flipped = _picture.contentsAreFlipped;
+    look.recycle = !_morph.isSettled;
+    memcpy(look.fills, _fills, sizeof(_fills));
+    look.space = (__bridge id)self.pictureColorSpace;
+    std::shared_ptr<VibeStepPicture> drawn = _drawn;
+    auto raster = [drawn, look, draws](const std::vector<float> &samples) -> CGImageRef {
+        VibeSignpostBegin(waveform_raster);
+        CGImageRef image = draws ? VibeNewThreeBandPicture(*drawn, look, samples) : NULL;
+        if (!image) {
+            drawn->clear();
+        }
+        VibeSignpostEnd(waveform_raster);
+        return image;
+    };
     CGRect frame = pixels.frameForHeight(_morph.size.height);
+    CGFloat scale = pixels.scale;
+    __weak __typeof__(self) weakSelf = self;
+    VibeDrawPicture(self, displayed, raster, ^(CGImageRef image) {
+        [weakSelf installPicture:image frame:frame scale:scale];
+    });
+}
+
+// Frame, scale, and contents together, so a picture is never stretched.
+- (void)installPicture:(CGImageRef)image frame:(CGRect)frame scale:(CGFloat)scale {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _picture.frame = frame;
+    _picture.contentsScale = scale;
     _picture.contents = (__bridge id)image;
     _hoverMask.frame = frame;
+    _hoverMask.contentsScale = scale;
     _hoverMask.contents = (__bridge id)image;
     [CATransaction commit];
-    CGImageRelease(image);
-    VibeSignpostEnd(waveform_raster);
 }
 
 @end
+
+// The picture's raster. Each pixel column reads the two steps linearly
+// between their columns' centers, crossfaded, and paints the sets of bands in
+// order; the fill's coverage smooths their tops.
+static CGImageRef VibeNewThreeBandPicture(VibeStepPicture &drawn, const VibeThreeBandLook &in,
+                                          const std::vector<float> &displayed) {
+    const VibeRenderPixels &pixels = in.pixels;
+    const wavecore::StepWindow &window = in.window;
+    NSUInteger stride = in.stride;
+    const float *samples = displayed.data();
+    double framesPerPixel = in.framesPerPixel;
+    const double framesPerColumn[2] = {window.parts[0].framesPerColumn(), window.parts[1].framesPerColumn()};
+    CGFloat height = pixels.height;
+    CGFloat midY = height / 2, baseline = VibeBarBaseline(height), vscale = VibeBarVScale(height);
+    // The hairline holds even after a clear, so a cleared picture collapses
+    // onto it. Below it 3-Band's stacked bands blended into stray colors,
+    // column by column. An empty view that has settled keeps no samples, so
+    // it draws nothing.
+    CGFloat minimum = pixels.scale;
+    BOOL centered = in.centered, spectrum = in.spectrum;
+    const float (*fills)[3] = in.fills;
+    VibeStepPicture::Look look = {pixels.height, pixels.scale, in.flipped, framesPerPixel,
+                                  {window.parts[0].step, window.parts[1].step}, window.coarse};
+    look.style[0] = centered;
+    look.style[1] = spectrum;
+    memcpy(&look.style[2], in.fills, sizeof(in.fills));
+    // A pixel's bands read between columns, so none stands above the tallest
+    // column's, or below the hairline. One pass over every sample:
+    // Spectrum's color levels make it a looser bound, and a pass a band at a
+    // stride cost 3% of a resize.
+    float tallestLevel = 0;
+    vDSP_maxv(samples, 1, &tallestLevel, displayed.size());
+    CGFloat tallest = MAX(minimum / 2, fminf(fmaxf(tallestLevel, 0), 1) * vscale);
+    CGFloat inkLow = centered ? midY - tallest : baseline, inkHigh = centered ? midY + tallest : baseline + 2 * tallest;
+    // Seven spans a column cost more than copying it.
+    return drawn.newImage(look, pixels, window, stride, displayed, (int)floor(height - inkHigh),
+                          (int)ceil(height - inkLow), 0.75f, (__bridge CGColorSpaceRef)in.space, in.recycle,
+                          [&](uint32_t *out, ptrdiff_t rowStride, int x0, int x1) {
+        wavecore::ColumnPaint column(pixels.height);
+        for (int x = x0; x < x1; x++) {
+            column.clear();
+            float bar[kSpectrumSamplesPerBar] = {};
+            double center = (x + 0.5) * framesPerPixel;
+            float weights = 0;
+            for (int p = 0; p < 2; p++) {
+                float weight = window.weight(p);
+                if (weight > 0 && window.parts[p].count > 0) {
+                    wavecore::ColumnPair pair = wavecore::ColumnPairAroundFrame(
+                            center, framesPerColumn[p], window.parts[p].first, window.parts[p].count);
+                    const float *left = samples + (window.offset(p) + pair.left) * stride;
+                    const float *right = samples + (window.offset(p) + pair.right) * stride;
+                    // Spectrum's colors come from the column that gives the
+                    // pixel more of its height. Read between the two, the
+                    // pixel rising into a kick took the color before it.
+                    const float *colors = left[0] * (1 - pair.toRight) >= right[0] * pair.toRight ? left : right;
+                    for (NSUInteger k = 0; k < stride; k++) {
+                        float level = spectrum && k > 0 ? colors[k] : left[k] + (right[k] - left[k]) * pair.toRight;
+                        bar[k] += weight * level;
+                    }
+                    weights += weight;
+                }
+            }
+            if (weights > 0) {
+                for (NSUInteger k = 0; k < stride; k++) bar[k] /= weights;
+            }
+            CGFloat half[wavecore::kBandCount];
+            CGFloat tallest = spectrum ? MAX(clampRange((CGFloat)bar[0], 0, 1) * vscale, minimum / 2)
+                                       : VibeThreeBandHalves(bar, vscale, minimum, half);
+            if (spectrum) {
+                float rgb[3];
+                VibeSpectrumColor(bar + 1, fills, rgb);
+                CGFloat bottom = centered ? midY - tallest : baseline;
+                column.paintSpan(bottom, bottom + 2 * tallest, rgb[0], rgb[1], rgb[2]);
+            } else {
+                CGFloat lowMid = MIN(half[0], half[1]);
+                const CGFloat heights[8] = {tallest, half[0], half[1], lowMid, half[2], MIN(half[0], half[2]),
+                                            MIN(half[1], half[2]), MIN(lowMid, half[2])};
+                for (NSUInteger layer = 0; layer < kLayerCount; layer++) {
+                    CGFloat h = heights[kBandsForLayer[layer]];
+                    CGFloat bottom = centered ? midY - h : baseline;
+                    column.paintSpan(bottom, bottom + 2 * h, fills[layer][0], fills[layer][1], fills[layer][2]);
+                }
+            }
+            column.write(out + (x - x0), rowStride);
+        }
+    });
+}
 
 @implementation SpectrumWaveformRenderer
 
