@@ -1402,7 +1402,7 @@ static CGFloat VibeInkAt(const VibeTestPicture &picture, size_t x) {
         double bands[] = {8, 1, .25};
         for (int i = 0; i < 128; i++) wave.appendBin(-.5, .5, 16, bands, 64);
         wave.markComplete();
-        ThreeBandWaveformRenderer *renderer = (ThreeBandWaveformRenderer *)[self rendererForStyle:style];
+        WaveformRenderer *renderer = [self rendererForStyle:style];
         [renderer enableSampleTrace];
         renderer.parentLayer.contentsScale = 2;
         auto draw = [&](CGFloat width) {
@@ -1423,11 +1423,12 @@ static CGFloat VibeInkAt(const VibeTestPicture &picture, size_t x) {
         XCTAssertEqual(loaded.width, 1024u);
         if (loaded.width != 1024) continue;
         if ([style isEqual:@"spectrum"]) {
-            XCTAssertLessThan(CGRectGetHeight(VibeLitBounds(loaded)), 3);
-            XCTAssertGreaterThan(CGRectGetMinY(VibeLitBounds(loaded)), 40);
+            CGRect bounds = VibeLitBounds(loaded);
+            XCTAssertLessThan(CGRectGetHeight(bounds), 3);
+            XCTAssertGreaterThan(CGRectGetMinY(bounds), 40);
             bool keptColor = false;
-            for (size_t row = 0; row < loaded.height; row++) {
-                if (loaded.alpha(512, row) == 255 && loaded.rgb(512, row) == waiting.rgb(512, 80)) keptColor = true;
+            for (size_t row = 0; row < loaded.height && !keptColor; row++) {
+                keptColor = loaded.alpha(512, row) == 255 && loaded.rgb(512, row) == waiting.rgb(512, 80);
             }
             XCTAssertTrue(keptColor);
         } else {

@@ -318,6 +318,12 @@ static inline void VibePlaceHoverColumn(CALayer *lit, CALayer *played, CGRect co
 - (void)fillLevels:(float *)out stride:(NSUInteger)stride columns:(const wavecore::Column *)columns
              count:(NSUInteger)count waveform:(AudioWaveform *)waveform;
 
+// A centered view that loads detail blocks can opt in before the first
+// waveform. Detailed always uses the trace. Band styles blend it in on zoom.
+- (void)enableSampleTrace;
+// After a draw, whether the view should ask for missing sample blocks.
+@property (nonatomic, readonly) BOOL readsSampleTrace;
+
 // Signed low and high samples, with the same local gain in every style.
 - (void)fillTrace:(float *)out stride:(NSUInteger)stride framesPerColumn:(double)frames
             first:(int64_t)first count:(NSUInteger)count columnsPerPixel:(double)columnsPerPixel

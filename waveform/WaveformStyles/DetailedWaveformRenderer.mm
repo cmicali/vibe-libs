@@ -511,13 +511,17 @@ CGImageRef VibeDetailedRaster::drawWiggle(const VibeDetailedLook &look, const st
     return fmin(density, framesPerPixel / framesPerColumn);
 }
 
+- (BOOL)readsSampleTrace {
+    return [self columnsPerPoint] > 0;
+}
+
 - (double)minimumFramesPerPointForWaveform:(AudioWaveform *)waveform {
-    if ([self columnsPerPoint] > 0 && waveform->isComplete()) {
+    if (self.readsSampleTrace && waveform->isComplete()) {
         return kVibeWaveformMinimumDetailFramesPerPoint;
     }
     // Wiggle counts its loops at rest, so a zoom only stretches them.
-    return [self columnsPerPoint] > 0 || _wiggle ? VibeWaveformMinimumFramesPerPoint(waveform->binFrames())
-                                                : [super minimumFramesPerPointForWaveform:waveform];
+    return self.readsSampleTrace || _wiggle ? VibeWaveformMinimumFramesPerPoint(waveform->binFrames())
+                                           : [super minimumFramesPerPointForWaveform:waveform];
 }
 
 - (void)fillColumns:(float *)out framesPerColumn:(double)frames first:(int64_t)first count:(NSUInteger)count

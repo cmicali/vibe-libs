@@ -362,6 +362,13 @@ struct VibePictureJobs {
     }
 }
 
+- (void)enableSampleTrace {
+}
+
+- (BOOL)readsSampleTrace {
+    return NO;
+}
+
 - (void)clearTrace {
     std::vector<wavecore::Column>().swap(_traceColumns);
     std::vector<wavecore::Column>().swap(_fillColumns);

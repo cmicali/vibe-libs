@@ -243,10 +243,14 @@ static CF_RETURNS_RETAINED CGImageRef _Nullable VibeNewThreeBandPicture(VibeStep
     // column's, or below the hairline. One pass over every sample:
     // Spectrum's color levels make it a looser bound, and a pass a band at a
     // stride cost 3% of a resize.
-    float tallestLevel = 0;
-    if (in.trace == 0) vDSP_maxv(samples, 1, &tallestLevel, displayed.size());
-    CGFloat tallest = MAX(minimum / 2, fminf(fmaxf(tallestLevel, 0), 1) * vscale);
-    if (in.trace > 0) tallest = midY;
+    CGFloat tallest = midY;
+    if (in.trace == 0) {
+        float tallestLevel = 0;
+        vDSP_maxv(samples, 1, &tallestLevel, displayed.size());
+        tallest = MAX(minimum / 2, fminf(fmaxf(tallestLevel, 0), 1) * vscale);
+    }
+    // A trace-enabled renderer reserves two slots even before the trace appears.
+    NSUInteger levels = in.trace > 0 ? stride : (spectrum ? kSpectrumSamplesPerBar : wavecore::kBandCount);
     CGFloat inkLow = centered ? midY - tallest : baseline, inkHigh = centered ? midY + tallest : baseline + 2 * tallest;
     // Seven spans a column cost more than copying it.
     return drawn.newImage(look, pixels, window, stride, displayed, (int)floor(height - inkHigh),
@@ -269,7 +273,7 @@ static CF_RETURNS_RETAINED CGImageRef _Nullable VibeNewThreeBandPicture(VibeStep
                     // pixel more of its height. Read between the two, the
                     // pixel rising into a kick took the color before it.
                     const float *colors = left[0] * (1 - pair.toRight) >= right[0] * pair.toRight ? left : right;
-                    for (NSUInteger k = 0; k < stride; k++) {
+                    for (NSUInteger k = 0; k < levels; k++) {
                         bool color = spectrum && k > 0 && k < kSpectrumSamplesPerBar;
                         float level = color ? colors[k] : left[k] + (right[k] - left[k]) * pair.toRight;
                         bar[k] += weight * level;
@@ -278,7 +282,7 @@ static CF_RETURNS_RETAINED CGImageRef _Nullable VibeNewThreeBandPicture(VibeStep
                 }
             }
             if (weights > 0) {
-                for (NSUInteger k = 0; k < stride; k++) bar[k] /= weights;
+                for (NSUInteger k = 0; k < levels; k++) bar[k] /= weights;
             }
             CGFloat half[wavecore::kBandCount];
             CGFloat tallest = spectrum ? MAX(clampRange((CGFloat)bar[0], 0, 1) * vscale, minimum / 2)
@@ -374,6 +378,10 @@ static CF_RETURNS_RETAINED CGImageRef _Nullable VibeNewThreeBandPicture(VibeStep
 
 - (BOOL)readsSampleTrace {
     return _trace > 0;
+}
+
+- (BOOL)canTraceWaveform:(AudioWaveform *)waveform {
+    return _sampleTrace && self.centered && waveform && waveform->isComplete();
 }
 
 - (void)dealloc {
@@ -516,7 +524,7 @@ static CF_RETURNS_RETAINED CGImageRef _Nullable VibeNewThreeBandPicture(VibeStep
     // Fade in over two doublings of zoom. A change within a step reuses
     // its signed samples, so only crossing the threshold needs a refill.
     float trace = 0;
-    if (_sampleTrace && self.centered && waveform && waveform->isComplete() && waveform->totalFrames() > 0) {
+    if ([self canTraceWaveform:waveform] && waveform->totalFrames() > 0) {
         double points = bounds.size.width * waveform->binFrames() / waveform->totalFrames();
         if (points > 1) trace = (float)fmin(1, log2(points) / 2);
     }
@@ -535,7 +543,7 @@ static CF_RETURNS_RETAINED CGImageRef _Nullable VibeNewThreeBandPicture(VibeStep
 }
 
 - (double)minimumFramesPerPointForWaveform:(AudioWaveform *)waveform {
-    if (_sampleTrace && self.centered && waveform->isComplete()) return kVibeWaveformMinimumDetailFramesPerPoint;
+    if ([self canTraceWaveform:waveform]) return kVibeWaveformMinimumDetailFramesPerPoint;
     return VibeWaveformMinimumFramesPerPoint(waveform->binFrames());
 }
 
@@ -583,7 +591,7 @@ static const double kPeakShapeReachSeconds = 0.06;
         double k = (double)(part.first + (int64_t)i);
         wavecore::Column column = waveform->column(k * frames, (k + 1) * frames);
         float *height = out + i * stride;
-        if (_sampleTrace) height[stride - 2] = height[stride - 1] = 0;
+        if (_sampleTrace && _trace == 0) height[stride - 2] = height[stride - 1] = 0;
         heights(column, height);
         if (peakShape > 0) {
             // Raised toward the peaks' shape: the column's peak scaled so the
@@ -600,7 +608,7 @@ static const double kPeakShapeReachSeconds = 0.06;
             }
         }
     }
-    if (_trace > 0 && count) {
+    if (_trace > 0) {
         [self fillTrace:out + stride - 2 stride:stride framesPerColumn:frames first:part.first count:count
          columnsPerPixel:1 waveform:waveform];
     }
