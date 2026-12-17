@@ -638,8 +638,9 @@ static int VibeCacheNoteJournal(void *context, sqlite3 *db, const char *name, in
         }
     }
     sqlite3_reset(list);
-    if (rc != SQLITE_DONE || !removed.count) return;
+    if (rc != SQLITE_DONE) return;
     if (!retry) {
+        if (!removed.count) return;
         [self run:doomedOnly ? [self statement:"DELETE FROM pending WHERE doomed = 1"]
                              : [self statement:"DELETE FROM pending"]];
         return;
@@ -655,7 +656,10 @@ static int VibeCacheNoteJournal(void *context, sqlite3 *db, const char *name, in
             return;
         }
     }
-    if (sqlite3_exec(_writer, "COMMIT", NULL, NULL, NULL) != SQLITE_OK) {
+    // Retry stuck names on reopen, like unfinished file writes. One
+    // inaccessible file should not cost an unlink on every later commit.
+    if (![self run:[self statement:"UPDATE pending SET doomed = 0 WHERE doomed = 1"]] ||
+        sqlite3_exec(_writer, "COMMIT", NULL, NULL, NULL) != SQLITE_OK) {
         sqlite3_exec(_writer, "ROLLBACK", NULL, NULL, NULL);
     }
 }
@@ -1663,6 +1667,14 @@ static NSData *_Nullable VibeCacheReadFile(NSString *path, sqlite3_int64 size) {
         }
         return YES;
     }];
+    // An age sweep may leave newer rows behind. A size trim that ran
+    // out of rows cannot still be over budget unless accounting drifted.
+    if (failed && committed && removed < VibeCacheBatch && !reachedTarget &&
+        [self bytesOfBudget:part apart:apart] > target) {
+        [self noteResult:SQLITE_CORRUPT];
+        *failed = YES;
+        return NO;
+    }
     if (failed && !committed) *failed = YES;
     return committed && removed == VibeCacheBatch && !reachedTarget;
 }

@@ -131,6 +131,23 @@ static NSString *VibeTestKey(NSUInteger i) {
     XCTAssertEqual(self.fileNames.count, 0u);
 }
 
+- (void)testInflatedTotalsCannotKeepAnEmptyCacheTrimming {
+    for (int i = 0; i < 40; i++) {
+        [self.store setData:VibeTestData(1024, 1) forKey:@(i).stringValue format:1 sharedName:nil];
+    }
+    [self waitForQueue];
+    sqlite3 *db = NULL;
+    NSString *path = [self.directory stringByAppendingPathComponent:@"Cache.sqlite"];
+    XCTAssertEqual(sqlite3_open(path.fileSystemRepresentation, &db), SQLITE_OK);
+    XCTAssertEqual(sqlite3_exec(db, "UPDATE totals SET bytes = bytes + 1000000000", NULL, NULL, NULL), SQLITE_OK);
+    sqlite3_close(db);
+    self.store.byteLimit = 1024 * 1024;
+    XCTAssertTrue([self waitForQueueUntil:^BOOL { return self.store.usage.bytes == 0; }]);
+    [self checkWriterState];
+    [self.store setData:VibeTestData(42, 1) forKey:@"after" format:1 sharedName:nil];
+    XCTAssertEqual(self.store.usage.bytes, 42u);
+}
+
 - (void)testMissingPartAccountingRebuildsInsteadOfRepeatingTheTrim {
     NSData *large = VibeTestData(200 * 1024, 1);
     [self.store setData:large forKey:@"a" format:1 sharedName:@"art"];
@@ -199,9 +216,10 @@ static NSString *VibeTestKey(NSUInteger i) {
     NSString *database = [self.directory stringByAppendingPathComponent:@"Cache.sqlite"];
     XCTAssertEqual(sqlite3_open_v2(database.fileSystemRepresentation, &db, SQLITE_OPEN_READONLY, NULL), SQLITE_OK);
     sqlite3_stmt *list = NULL;
-    XCTAssertEqual(sqlite3_prepare_v2(db, "SELECT count(*) FROM pending", -1, &list, NULL), SQLITE_OK);
+    XCTAssertEqual(sqlite3_prepare_v2(db, "SELECT count(*), sum(doomed) FROM pending", -1, &list, NULL), SQLITE_OK);
     XCTAssertEqual(sqlite3_step(list), SQLITE_ROW);
     XCTAssertEqual(sqlite3_column_int(list, 0), 1);
+    XCTAssertEqual(sqlite3_column_int(list, 1), 0);
     sqlite3_finalize(list);
     sqlite3_close(db);
     XCTAssertTrue([fm removeItemAtPath:path error:NULL]);
