@@ -6,11 +6,12 @@ The decoding half of the [Monkey's Audio](https://monkeysaudio.com) SDK 13.47 (`
 
 `MACLib/` holds the SDK's `Source/MACLib/` decode files, its `Old/` decoder for files older than 3.99, and the `Source/Shared/` files they need, all in one folder. It leaves out the encoder (`APECompress*.cpp` and `BitArray.cpp`), the WAV reader, the console tool, the DLL, the GUI, and everything Windows-only. It keeps the NEON filter, `NNFilterNeon.cpp`, which Apple silicon runs, and the SSE and AVX filters, which compile to nothing on arm64 and to SSE2 alone on x86_64. AltiVec and RISC-V are left out. `APECompress.h`, `BitArray.h`, `MACProgressHelper.h`, and `WAVInputSource.h` are there only because decode files include them.
 
-Three edits. The files keep upstream's CRLF line ends.
+Four edits. The files keep upstream's CRLF line ends.
 
 - **The folder is flat.** The SDK's `Source/Shared/` and `Source/MACLib/Old/` files sit beside `Source/MACLib/`'s, so every quoted include finds its header beside the file, and no search path is needed.
 - So three includes of `"Old/X.h"` lost the `Old/`: in `MACLib.cpp`, `APEDecompressCore.cpp`, and `UnBitArrayBase.cpp`.
 - `All.h` comments out `#define APE_SUPPORT_COMPRESS`, the SDK's own switch, so `MACLib.cpp` compiles without the encoder.
+- `APEDecompressCore.h` makes `m_bExit` a `std::atomic<bool>`, and includes `<atomic>`. The worker reads it at the top of its loop, after it posts a decoded frame, and the close sets it from another thread with no lock between the two. That was a data race, which the thread sanitizer reported in every close after a read. The race is upstream's, in 13.47.
 
 ## Building
 
@@ -27,7 +28,8 @@ The template adds only `MACLib/*.cpp`, with the dr_ decoders' flags: `-O3` in ev
 - **Each open decoder starts one thread of its own**, at its first read or seek, and joins it when it closes. The caller's thread reads each frame's bytes through the handle (`ScheduleFrameDecode`), and the worker decodes them a frame ahead. So the handle's reads, waits, and interruptions all happen on the caller's thread.
 - **A frame is 73,728 audio frames at Fast, Normal, and High, 4 times that at Extra High, and 16 times that at Insane**: 1.7, 6.7, and 26.7 s at 44.1 kHz. A seek decodes from the start of the frame that holds its target, so a seek costs up to one frame's decode. The speeds below give that cost.
 - **Each open decoder holds about two frames of PCM and one frame of the file's bytes**: the caller's frame buffer, the worker's, and the worker's input. For 16-bit stereo that is about 0.7 MB at Normal and 12 MB at Insane. A play, its prefetch, and a waveform pass each hold one.
-- **The SDK's thread state is plain fields**, such as `m_bExit` and `m_nErrorState`, set on one thread and read on the other. The thread sanitizer reports them. The semaphores order them in practice. They are upstream's.
+- **The close stops the worker, then joins it.** `~CAPEDecompressCore` sets `m_bExit`, posts the worker's semaphore, and joins its thread, so nothing the worker uses goes away while it runs. `AudioFileHandleAPETests`' `testACloseStopsTheWorkerWhereverItIs` closes it in each state, for `make test-tsan` to check.
+- **The SDK's other thread state is plain fields**, such as `m_nErrorState`. The two semaphores order each one: the caller sets it before it posts the worker, and the worker sets it before it posts the caller. Only `m_bExit` was read with no semaphore between, so only it is atomic.
 - **The open reads only the file's head**: any ID3v2 tags, the descriptor, the header, the seek table, and the source WAV's header. `VibeAPEDecoder.cpp` makes the APEv2 tag lazy, so the tag is read only when the last frame is, since the tag's size gives that frame's bytes. The SDK skips its ID3v1 check for a WAV whose trailing chunk is exactly 128 bytes. The lazy tag always checks.
 
 ## What it refuses
@@ -74,7 +76,7 @@ xcrun clang++ -std=c++11 -O2 -DPLATFORM_APPLE -w -I Source/MACLib -I Source/Shar
 
 ## Updating
 
-Copy the same files from the new SDK, flatten them into `MACLib/` again, and re-apply the three edits. Let the linker report anything new. Diff `MACLib.cpp`'s `CreateIAPEDecompressCore` against `VibeAPEDecoderOpen`'s version check. Then run this repo's `make test`, whose `AudioFileHandleAPETests` decode every level and width bit for bit, and whose `AudioFileHandleFuzzAPETests` and streaming tests read the fixtures through it.
+Copy the same files from the new SDK, flatten them into `MACLib/` again, and re-apply the four edits, unless the new SDK already makes `m_bExit` atomic. Let the linker report anything new. Diff `MACLib.cpp`'s `CreateIAPEDecompressCore` against `VibeAPEDecoderOpen`'s version check. Then run this repo's `make test`, whose `AudioFileHandleAPETests` decode every level and width bit for bit, and whose `AudioFileHandleFuzzAPETests` and streaming tests read the fixtures through it.
 
 ## License
 
