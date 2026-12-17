@@ -898,10 +898,11 @@ static NSArray<NSEvent *> *SentKeys(DebugVerbsKeyWindow *window, NSString *json)
         return window;
     };
     // Never asserts key status: activation may not take on CI.
-    NSDictionary *reply = JSONObject(Run(VibeDebugInputVerbs(options), @[@"click", @"10", @"20", @"left", @"2"],
+    NSDictionary *reply = JSONObject(Run(VibeDebugInputVerbs(options), @[@"click", @"10", @"20", @"left", @"2", @"command", @"shift"],
                                          NSNull.null));
     XCTAssertEqualObjects(reply[@"ok"], @YES);
     XCTAssertEqualObjects(reply[@"posted"], @"click");
+    XCTAssertEqualObjects(reply[@"modifiers"], (@[@"shift", @"cmd"]));
     NSArray<NSEvent *> *events = QueuedEvents(NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp);
     XCTAssertEqual(events.count, 4u);
     NSArray *types = @[@(NSEventTypeLeftMouseDown), @(NSEventTypeLeftMouseUp),
@@ -909,11 +910,28 @@ static NSArray<NSEvent *> *SentKeys(DebugVerbsKeyWindow *window, NSString *json)
     for (NSUInteger i = 0; i < events.count && i < 4; i++) {
         XCTAssertEqual(events[i].type, [types[i] unsignedIntegerValue]);
         XCTAssertEqual(events[i].clickCount, (NSInteger)(i / 2 + 1));
+        XCTAssertEqual(events[i].modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagShift),
+                       NSEventModifierFlagCommand | NSEventModifierFlagShift);
         XCTAssertEqual(events[i].windowNumber, window.windowNumber);
         NSPoint point = VibeContentPointForWindowPoint(window, events[i].locationInWindow);
         XCTAssertEqualWithAccuracy(point.x, 10, 0.001);
         XCTAssertEqualWithAccuracy(point.y, 20, 0.001, @"content points have a top-left origin");
     }
+}
+
+- (void)testClickWithAndWithoutModifiersAndNoCount {
+    NSWindow *window = [self windowOfSize:NSMakeSize(100, 100)];
+    NSEventMask mask = NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp;
+    QueuedEvents(mask);
+    XCTAssertNotNil(JSONObject(VibeInjectMouse(window, @[@"click", @"1", @"2", @"repeat"]))[@"error"]);
+    XCTAssertNotNil(JSONObject(VibeInjectMouse(window, @[@"mouse_down", @"1", @"2", @"cmd"]))[@"error"]);
+    XCTAssertEqual(QueuedEvents(mask).count, 0u);
+    NSDictionary *plain = JSONObject(VibeInjectMouse(window, @[@"click", @"1", @"2"]));
+    XCTAssertNil(plain[@"modifiers"]);
+    XCTAssertEqual(QueuedEvents(mask).count, 2u);
+    NSDictionary *modified = JSONObject(VibeInjectMouse(window, @[@"click", @"1", @"2", @"control", @"alt"]));
+    XCTAssertEqualObjects(modified[@"modifiers"], (@[@"opt", @"ctrl"]));
+    XCTAssertEqual(QueuedEvents(mask).count, 2u);
 }
 
 - (void)testDragPostsItsStepsBetweenOneDownAndOneUp {

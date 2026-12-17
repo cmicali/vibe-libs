@@ -74,6 +74,8 @@ The rule is `dev/DebugChannel`'s, under the same heading. An app lists the templ
 
 **TRAP: an `NSEvent` made from a `CGEvent` has no window.** NSApp drops it. So `scroll` places its point to read as the window point and sends the event to the window directly.
 
+`click <x> <y> [left|right] [clickCount] [shift|cmd|opt|ctrl...]` accepts the same modifier names as `key`. Each press and release carries them. The reply lists the modifiers only when supplied. Key repeat applies only to keys.
+
 An app's own verbs may call the posting functions, the key-code map, and the modifier parser, as a shortcut verb or a named gesture probe does.
 
 ## The screenshot

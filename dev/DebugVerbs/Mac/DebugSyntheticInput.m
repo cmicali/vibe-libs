@@ -17,6 +17,7 @@
 #import "DebugStandardVerbs.h"
 #import "DebugWindowCapture.h"
 #import "DebugWireFormat.h"
+#import "IntegerTokenRules.h"
 
 #pragma mark Input injection
 
@@ -297,19 +298,28 @@ NSPoint VibeContentPointForWindowPoint(NSWindow *window, NSPoint point) {
 // Replies with the hit-tested view, so a missed aim shows in the reply rather
 // than silently doing nothing.
 static NSString *VibeMouseReply(NSString *verb, NSWindow *window, NSPoint location,
-                                double x, double y) {
+                                double x, double y, NSEventModifierFlags flags) {
     NSView *content = window.contentView;
     NSView *hit = (content && content.superview)
             ? [content hitTest:[content.superview convertPoint:location fromView:nil]]
             : nil;
-    return VibeJSONString(@{
+    NSMutableDictionary *reply = [@{
         @"ok": @YES,
         @"posted": verb,
         @"x": @(x),
         @"y": @(y),
         @"hitView": hit ? hit.className : (id)NSNull.null,
         @"windowKey": @(window.isKeyWindow),
-    });
+    } mutableCopy];
+    if (flags) {
+        NSMutableArray *names = [NSMutableArray array];
+        if (flags & NSEventModifierFlagShift) [names addObject:@"shift"];
+        if (flags & NSEventModifierFlagCommand) [names addObject:@"cmd"];
+        if (flags & NSEventModifierFlagOption) [names addObject:@"opt"];
+        if (flags & NSEventModifierFlagControl) [names addObject:@"ctrl"];
+        reply[@"modifiers"] = names;
+    }
+    return VibeJSONString(reply);
 }
 
 static NSString *VibeFrontmostName(void) {
@@ -423,10 +433,10 @@ void VibeMakeWindowKeyForInjection(NSWindow *window) {
 }
 
 static NSEvent *VibeMouseEvent(NSEventType type, NSPoint location, NSInteger windowNumber,
-                               NSInteger clickCount, float pressure) {
+                               NSInteger clickCount, float pressure, NSEventModifierFlags flags) {
     return [NSEvent mouseEventWithType:type
                               location:location
-                         modifierFlags:0
+                         modifierFlags:flags
                              timestamp:VibeEventTimestamp()
                           windowNumber:windowNumber
                                context:nil
@@ -444,7 +454,7 @@ NSString *VibeInjectMouse(NSWindow *window, NSArray<NSString *> *tokens) {
     NSString *verb = tokens.firstObject;
     BOOL isClick = [verb isEqualToString:@"click"];
     NSString *usage = isClick
-            ? @"usage: click <x> <y> [left|right] [clickCount]"
+            ? @"usage: click <x> <y> [left|right] [clickCount] [shift|cmd|opt|ctrl...]"
             : [NSString stringWithFormat:@"usage: %@ <x> <y> [left|right]", verb];
     double x = 0, y = 0;
     if (tokens.count < 3 || !VibeParseDouble(tokens[1], &x) || !VibeParseDouble(tokens[2], &y)) {
@@ -461,15 +471,17 @@ NSString *VibeInjectMouse(NSWindow *window, NSArray<NSString *> *tokens) {
             next++;
         }
     }
-    NSInteger clickCount = 1;
-    if (isClick && tokens.count > next) {
-        clickCount = tokens[next].integerValue;
+    NSUInteger clickCount = 1;
+    if (isClick && tokens.count > next && VibeParseNonnegativeInteger(tokens[next], &clickCount)) {
         if (clickCount < 1 || clickCount > 3) {
             return VibeErrorJSON(@"clickCount must be 1-3");
         }
         next++;
     }
-    if (tokens.count > next) {
+    NSEventModifierFlags flags = 0;
+    BOOL repeat = NO;
+    NSString *error = nil;
+    if (tokens.count > next && (!isClick || !VibeParseModifiers(tokens, next, &flags, &repeat, &error) || repeat)) {
         return VibeErrorJSON(@"%@", usage);
     }
     NSPoint location = VibeWindowPointForContentPoint(window, x, y);
@@ -477,28 +489,28 @@ NSString *VibeInjectMouse(NSWindow *window, NSArray<NSString *> *tokens) {
     if (isClick) {
         // A double-click is two press cycles with an ascending clickCount, as
         // the window server delivers one.
-        for (NSInteger i = 1; i <= clickCount; i++) {
+        for (NSInteger i = 1; i <= (NSInteger)clickCount; i++) {
             [NSApp postEvent:VibeMouseEvent(right ? NSEventTypeRightMouseDown : NSEventTypeLeftMouseDown,
-                                            location, windowNumber, i, 1.0) atStart:NO];
+                                            location, windowNumber, i, 1.0, flags) atStart:NO];
             [NSApp postEvent:VibeMouseEvent(right ? NSEventTypeRightMouseUp : NSEventTypeLeftMouseUp,
-                                            location, windowNumber, i, 0.0) atStart:NO];
+                                            location, windowNumber, i, 0.0, flags) atStart:NO];
         }
     }
     else if ([verb isEqualToString:@"mouse_down"]) {
         [NSApp postEvent:VibeMouseEvent(right ? NSEventTypeRightMouseDown : NSEventTypeLeftMouseDown,
-                                        location, windowNumber, 1, 1.0) atStart:NO];
+                                        location, windowNumber, 1, 1.0, 0) atStart:NO];
     }
     else if ([verb isEqualToString:@"mouse_up"]) {
         [NSApp postEvent:VibeMouseEvent(right ? NSEventTypeRightMouseUp : NSEventTypeLeftMouseUp,
-                                        location, windowNumber, 1, 0.0) atStart:NO];
+                                        location, windowNumber, 1, 0.0, 0) atStart:NO];
     }
     else {
         NSEventType type = !haveButton ? NSEventTypeMouseMoved
                 : (right ? NSEventTypeRightMouseDragged : NSEventTypeLeftMouseDragged);
-        [NSApp postEvent:VibeMouseEvent(type, location, windowNumber, 0, haveButton ? 1.0 : 0.0)
+        [NSApp postEvent:VibeMouseEvent(type, location, windowNumber, 0, haveButton ? 1.0 : 0.0, 0)
                  atStart:NO];
     }
-    return VibeMouseReply(verb, window, location, x, y);
+    return VibeMouseReply(verb, window, location, x, y, flags);
 }
 
 // A whole left-button drag queued in one command, the only injection shape
@@ -523,18 +535,18 @@ NSString *VibeInjectDrag(NSWindow *window, NSArray<NSString *> *tokens) {
     }
     NSInteger windowNumber = window.windowNumber;
     NSPoint start = VibeWindowPointForContentPoint(window, x1, y1);
-    [NSApp postEvent:VibeMouseEvent(NSEventTypeLeftMouseDown, start, windowNumber, 1, 1.0)
+    [NSApp postEvent:VibeMouseEvent(NSEventTypeLeftMouseDown, start, windowNumber, 1, 1.0, 0)
              atStart:NO];
     for (NSInteger i = 1; i <= steps; i++) {
         double t = (double)i / steps;
         NSPoint p = VibeWindowPointForContentPoint(window, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t);
-        [NSApp postEvent:VibeMouseEvent(NSEventTypeLeftMouseDragged, p, windowNumber, 1, 1.0)
+        [NSApp postEvent:VibeMouseEvent(NSEventTypeLeftMouseDragged, p, windowNumber, 1, 1.0, 0)
                  atStart:NO];
     }
     NSPoint end = VibeWindowPointForContentPoint(window, x2, y2);
-    [NSApp postEvent:VibeMouseEvent(NSEventTypeLeftMouseUp, end, windowNumber, 1, 0.0)
+    [NSApp postEvent:VibeMouseEvent(NSEventTypeLeftMouseUp, end, windowNumber, 1, 0.0, 0)
              atStart:NO];
-    return VibeMouseReply(@"drag", window, start, x1, y1);
+    return VibeMouseReply(@"drag", window, start, x1, y1, 0);
 }
 
 // One scroll event at a content point, from the window's own dispatch down.
@@ -576,7 +588,7 @@ NSString *VibeInjectScroll(NSWindow *window, NSArray<NSString *> *tokens) {
     NSEvent *event = [NSEvent eventWithCGEvent:cg];
     CFRelease(cg);
     [window sendEvent:event];
-    return VibeMouseReply(@"scroll", window, location, x, y);
+    return VibeMouseReply(@"scroll", window, location, x, y, 0);
 }
 
 #pragma mark The input table
@@ -628,7 +640,7 @@ NSArray<NSDictionary *> *VibeDebugInputVerbs(VibeDebugStandardOptions *options) 
             });
             return nil;
         }),
-        VibeDebugCmd(@"click <x> <y> [left|right] [clickCount]", 0, mouse),
+        VibeDebugCmd(@"click <x> <y> [left|right] [clickCount] [shift|cmd|opt|ctrl...]", 0, mouse),
         VibeDebugCmd(@"mouse_down <x> <y> [left|right]", 0, mouse),
         VibeDebugCmd(@"mouse_up <x> <y> [left|right]", 0, mouse),
         VibeDebugCmd(@"mouse_move <x> <y> [left|right]", 0, mouse),
