@@ -266,6 +266,58 @@ static int64_t APEReadBytes(void *user, int64_t position, void *buffer, int64_t 
     return got;
 }
 
+// A close stops the SDK's worker wherever it is: never started, waiting for
+// its next frame, decoding one ahead, or done after a damaged frame. Without
+// Thread Sanitizer, this passes even when the close races the worker. Under
+// it (make test-tsan), the race reports, so the test closes many times, in
+// each state, on this thread and off it.
+- (void)testACloseStopsTheWorkerWhereverItIs {
+    NSData *whole = [NSData dataWithContentsOfURL:[self fixture:@"long"]];
+    NSMutableData *damaged = [whole mutableCopy];
+    uint8_t *raw = damaged.mutableBytes;
+    for (NSUInteger i = 70000; i < 70064; i++) {
+        raw[i] ^= 0x5A;
+    }
+    // Frames to read before the close: none, so no worker; a few, so it
+    // decodes the next frame ahead; past a frame; and the whole file.
+    const int64_t reads[] = {0, 100, 80000, INT64_MAX};
+    static float samples[2 * 4096];
+    float *planes[] = {samples};
+    dispatch_group_t closes = dispatch_group_create();
+    for (NSData *bytes in @[whole, damaged]) {
+        for (int round = 0; round < 8; round++) {
+            for (size_t r = 0; r < sizeof(reads) / sizeof(reads[0]); r++) {
+                int64_t wanted = reads[r];
+                int error = 0;
+                VibeAPEDecoder *decoder = VibeAPEDecoderOpen(APEReadBytes, (__bridge void *)bytes,
+                                                             (int64_t)bytes.length, &error);
+                XCTAssertTrue(decoder != NULL, @"%d", error);
+                XCTAssertLessThanOrEqual(VibeAPEDecoderFacts(decoder).channels, 2u, @"the samples hold two channels");
+                int64_t read = 0;
+                while (read < wanted) {
+                    bool failed = false;
+                    int64_t got = VibeAPEDecoderRead(decoder, planes, true, MIN((int64_t)4096, wanted - read), &failed);
+                    XCTAssertFalse(failed);
+                    if (got <= 0) {
+                        break;
+                    }
+                    read += got;
+                }
+                if (round % 2) {
+                    // As VibeAPEDecoderCloseLater does, but waited for, so no
+                    // worker outlives the test.
+                    dispatch_group_async(closes, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                        VibeAPEDecoderClose(decoder);
+                    });
+                } else {
+                    VibeAPEDecoderClose(decoder);
+                }
+            }
+        }
+    }
+    XCTAssertEqual(dispatch_group_wait(closes, dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC)), 0);
+}
+
 // The fixture with `edit` applied, opened by the wrapper alone: its refusal's
 // code, or 0 when it opens. The descriptor is 52 bytes, so the header starts
 // there, and the seek table after its 24 bytes, at 76.

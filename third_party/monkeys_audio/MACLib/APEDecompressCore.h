@@ -5,6 +5,7 @@
 #include "CircleBuffer.h"
 #include "Thread.h"
 #include "Semaphore.h"
+#include <atomic>
 
 namespace APE
 {
@@ -79,7 +80,7 @@ protected:
     CCircleBuffer m_cbFrameBuffer;
     bool m_bErrorDecodingCurrentFrame;
     bool m_bInterimMode;
-    bool m_bExit;
+    std::atomic<bool> m_bExit;
 };
 
 }
