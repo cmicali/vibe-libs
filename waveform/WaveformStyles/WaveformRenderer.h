@@ -20,6 +20,8 @@
 #include <utility>
 #include <vector>
 
+static constexpr double kVibeTraceFrames = 16;
+
 NS_ASSUME_NONNULL_BEGIN
 
 // The backing scale before a real answer exists (no window yet, contentsScale
@@ -276,6 +278,8 @@ static inline void VibePlaceHoverColumn(CALayer *lit, CALayer *played, CGRect co
     // The columns fillLevels: last read, kept across fills so a resize
     // allocates none.
     std::vector<wavecore::Column> _fillColumns;
+    std::vector<wavecore::Column> _traceColumns;
+    std::vector<float> _traceLevels;
 }
 
 @property (assign) BOOL isDark;
@@ -313,6 +317,18 @@ static inline void VibePlaceHoverColumn(CALayer *lit, CALayer *played, CGRect co
 // The same for columns already read.
 - (void)fillLevels:(float *)out stride:(NSUInteger)stride columns:(const wavecore::Column *)columns
              count:(NSUInteger)count waveform:(AudioWaveform *)waveform;
+
+// A centered view that loads detail blocks can opt in before the first
+// waveform. Detailed always uses the trace. Band styles blend it in on zoom.
+- (void)enableSampleTrace;
+// After a draw, whether the view should ask for missing sample blocks.
+@property (nonatomic, readonly) BOOL readsSampleTrace;
+
+// Signed low and high samples, with the same local gain in every style.
+- (void)fillTrace:(float *)out stride:(NSUInteger)stride framesPerColumn:(double)frames
+            first:(int64_t)first count:(NSUInteger)count columnsPerPixel:(double)columnsPerPixel
+         waveform:(AudioWaveform *)waveform;
+- (void)clearTrace;
 
 // The finest a zoom may show this style, in frames a point. Here the summary
 // alone, and no wider than the width where the bars stop growing in number.

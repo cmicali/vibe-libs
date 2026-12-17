@@ -362,6 +362,89 @@ struct VibePictureJobs {
     }
 }
 
+- (void)enableSampleTrace {
+}
+
+- (BOOL)readsSampleTrace {
+    return NO;
+}
+
+- (void)clearTrace {
+    std::vector<wavecore::Column>().swap(_traceColumns);
+    std::vector<wavecore::Column>().swap(_fillColumns);
+    std::vector<float>().swap(_traceLevels);
+}
+
+- (void)fillTrace:(float *)out stride:(NSUInteger)stride framesPerColumn:(double)frames
+            first:(int64_t)first count:(NSUInteger)count columnsPerPixel:(double)columnsPerPixel
+         waveform:(AudioWaveform *)waveform {
+    // Each column keeps its own min and max, scaled so the peaks draw the
+    // level around them: DC-offset asymmetry and fine texture survive. The
+    // level is the loudest window of each column on a coarser grid, read
+    // linearly between that grid's centers, so no edge of it shows when
+    // zoomed in.
+    double total = (double)waveform->totalFrames();
+    // Read past the visible window so the same trace draws through a scroll.
+    float reach = columnsPerPixel > 0 ? (float)std::clamp(kVibeTraceFrames / frames - 1, 0.0, 1.0) : 0;
+    size_t before = reach > 0 && first > 0 ? 1 : 0;
+    size_t after = reach > 0 && (first + (int64_t)count) * frames < total ? 1 : 0;
+    _traceColumns.resize(before + count + after);
+    waveform->columns(frames, first - (int64_t)before, _traceColumns.size(), _traceColumns.data());
+    // A finer level grid aliases into a comb as the window resizes.
+    double levelWidth = columnsPerPixel > 0 ? 4 * columnsPerPixel : 1;
+    double levelFrames = fmax(frames * levelWidth, total / kVibeWaveformLevelColumns);
+    double firstLevel = fmax(0, floor(((double)first + 0.5) * frames / levelFrames - 0.5));
+    double endLevel = fmin(ceil(total / levelFrames),
+                           floor(((double)first + count - 0.5) * frames / levelFrames - 0.5) + 2);
+    size_t levelCount = endLevel > firstLevel ? (size_t)(endLevel - firstLevel) : 0;
+    if (levelCount == 0) {
+        for (NSUInteger i = 0; i < count; i++) out[i * stride] = out[i * stride + 1] = 0;
+        return;
+    }
+    _traceLevels.resize(levelCount);
+    [self fillLevels:_traceLevels.data() stride:1 framesPerColumn:levelFrames first:(int64_t)firstLevel count:levelCount
+            waveform:waveform];
+    const float *levels = _traceLevels.data();
+    const wavecore::Column *levelColumns = _fillColumns.data();
+    for (NSUInteger i = 0; i < count; i++) {
+        wavecore::ColumnPair pair = wavecore::ColumnPairAroundFrame(((double)first + i + 0.5) * frames, levelFrames,
+                                                                    (int64_t)firstLevel, levelCount);
+        size_t left = pair.left, right = pair.right;
+        float toRight = pair.toRight;
+        float leftPeak = levelColumns[left].extent(), rightPeak = levelColumns[right].extent();
+        float leftGain = leftPeak > 0 ? levels[left] / leftPeak : 0;
+        float rightGain = rightPeak > 0 ? levels[right] / rightPeak : 0;
+        // Silence has no shape to scale: the music beside it reaches across.
+        if (leftPeak == 0) {
+            leftGain = rightGain;
+        } else if (rightPeak == 0) {
+            rightGain = leftGain;
+        }
+        // TRAP: the gain is the level over its peak, and a column scales its
+        // own peaks by it, capped at the louder level beside it. A column
+        // holding a transient then draws the transient's level, and the quiet
+        // columns beside it stay quiet. Scaled to the level directly, they
+        // would be drawn up to the transient's.
+        size_t index = before + i;
+        float lo = _traceColumns[index].lo, hi = _traceColumns[index].hi;
+        if (reach > 0) {
+            // Widen toward the trace on each side. A centered transient's
+            // neighbours keep their heights because its midpoint is zero.
+            const auto &previous = _traceColumns[index > 0 ? index - 1 : 0];
+            const auto &next = _traceColumns[std::min(index + 1, _traceColumns.size() - 1)];
+            float a = (previous.lo + previous.hi) * 0.5f;
+            float b = (next.lo + next.hi) * 0.5f;
+            lo += reach * (std::min({lo, a, b}) - lo);
+            hi += reach * (std::max({hi, a, b}) - hi);
+        }
+        float extent = fmaxf(fabsf(lo), fabsf(hi));
+        float gain = leftGain + (rightGain - leftGain) * toRight;
+        float scale = extent > 0 ? fminf(gain, fmaxf(levels[left], levels[right]) / extent) : 0;
+        out[i * stride] = lo * scale;
+        out[i * stride + 1] = hi * scale;
+    }
+}
+
 // Abstract: assert where the class is known, and return a nonnull marker so
 // Release registers something rather than crashing.
 + (NSString *)styleIdentifier {

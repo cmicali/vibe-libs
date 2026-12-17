@@ -29,8 +29,9 @@ const float *MixToMono(const float *samples, float *scratch, size_t frames, uint
 
 // Low, mid and high (BandSplit).
 constexpr size_t kBandCount = 3;
-// The finest bin a long file stores: 5.8 ms at 44.1 kHz.
+// Band styles keep finer attacks, within the same limit on memory.
 constexpr uint32_t kBaseBinFrames = 256;
+constexpr uint32_t kBandBinFrames = 64;
 // Short files take finer bins, down to one frame, until they hold this many.
 constexpr int64_t kMinimumBins = 8192;
 // Long files take coarser bins, so they hold no more than this many: about
@@ -46,10 +47,8 @@ constexpr size_t kSnapshotBins = 4 * kMinimumBins;
 // body. A column's mean would average each hit into the frames around it.
 constexpr double kTransientSeconds = 0.02;
 
-// 256 frames, or a finer power of two for a file too short to fill
-// kMinimumBins at 256, or a coarser one for a file too long to fit
-// kMaximumBins.
-uint32_t BinFramesForLength(int64_t frames);
+// Adjust the base width by powers of two to stay within the bin limits.
+uint32_t BinFramesForLength(int64_t frames, bool bands = false);
 
 // What a stretch of frames holds. lo and hi are the extremes of the frames it
 // covers. loudest is the RMS of the loudest kTransientSeconds window centred
