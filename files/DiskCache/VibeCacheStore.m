@@ -505,6 +505,17 @@ static NSString *VibeCacheMarkName(NSString *mark) {
     sqlite3_finalize(stmt);
     BOOL ready = NO;
     if (version == 0) {
+        // A kill during a rebuild can leave the files without their database.
+        // A new schema has no references to any of them.
+        NSFileManager *fm = NSFileManager.defaultManager;
+        if ([fm contentsOfDirectoryAtPath:_filesPath error:NULL].count) {
+            [self removeFolderAtPath:_filesPath];
+            if ([fm fileExistsAtPath:_filesPath] ||
+                ![fm createDirectoryAtPath:_filesPath withIntermediateDirectories:YES attributes:nil error:NULL]) {
+                [self closeWriter];
+                return NO;
+            }
+        }
         // The page size and auto_vacuum take effect only before the first table.
         NSString *setup = [NSString stringWithFormat:@"PRAGMA page_size = %d; PRAGMA auto_vacuum = INCREMENTAL;",
                                                      VibeCachePageSize];
@@ -614,21 +625,38 @@ static int VibeCacheNoteJournal(void *context, sqlite3 *db, const char *name, in
 - (void)removePendingFiles:(BOOL)doomedOnly {
     sqlite3_stmt *list = doomedOnly ? [self statement:VibeCacheDoomedFiles]
                                     : [self statement:"SELECT file FROM pending"];
-    BOOL any = NO;
+    if (!list) return;
     BOOL retry = NO;
+    NSMutableArray<NSString *> *removed = [NSMutableArray array];
     int rc;
     while ((rc = sqlite3_step(list)) == SQLITE_ROW) {
-        any = YES;
-        if (unlink([self pathOfFile:VibeCacheColumnText(list, 0)].fileSystemRepresentation) && errno != ENOENT) {
-            // Retry the whole list later. File names are unique.
+        NSString *file = VibeCacheColumnText(list, 0);
+        if (unlink([self pathOfFile:file].fileSystemRepresentation) && errno != ENOENT) {
             retry = YES;
+        } else {
+            [removed addObject:file];
         }
     }
     sqlite3_reset(list);
-    if (retry || rc != SQLITE_DONE) return;
-    if (any) {
+    if (rc != SQLITE_DONE || !removed.count) return;
+    if (!retry) {
         [self run:doomedOnly ? [self statement:"DELETE FROM pending WHERE doomed = 1"]
                              : [self statement:"DELETE FROM pending"]];
+        return;
+    }
+    // Leave only failed names for the next attempt. A crash here is safe.
+    // Already removed files will return ENOENT on the next open.
+    sqlite3_stmt *forget = [self statement:"DELETE FROM pending WHERE file = ?1"];
+    if (!forget || sqlite3_exec(_writer, "BEGIN", NULL, NULL, NULL) != SQLITE_OK) return;
+    for (NSString *file in removed) {
+        VibeCacheBindText(forget, 1, file);
+        if (![self run:forget]) {
+            sqlite3_exec(_writer, "ROLLBACK", NULL, NULL, NULL);
+            return;
+        }
+    }
+    if (sqlite3_exec(_writer, "COMMIT", NULL, NULL, NULL) != SQLITE_OK) {
+        sqlite3_exec(_writer, "ROLLBACK", NULL, NULL, NULL);
     }
 }
 
@@ -1238,6 +1266,15 @@ static NSData *_Nullable VibeCacheReadFile(NSString *path, sqlite3_int64 size) {
     }];
 }
 
+// Missing accounting rows mean the totals can no longer guide a trim.
+// Roll back this write before the queued rebuild replaces the cache.
+- (BOOL)adjustExistingRow:(sqlite3_stmt *)statement {
+    if (![self run:statement]) return NO;
+    if (sqlite3_changes(_writer) == 1) return YES;
+    [self noteResult:SQLITE_CORRUPT];
+    return NO;
+}
+
 // The row and these changes share a transaction. A part's budget also
 // counts toward the total, even if it has a separate limit.
 - (BOOL)adjustCount:(int)count bytes:(int64_t)bytes part:(nullable NSString *)part
@@ -1247,17 +1284,17 @@ static NSData *_Nullable VibeCacheReadFile(NSString *path, sqlite3_int64 size) {
         : "UPDATE totals SET entries = entries + ?1, bytes = bytes + ?2 WHERE id = 0"];
     sqlite3_bind_int(total, 1, count);
     sqlite3_bind_int64(total, 2, bytes);
-    if (![self run:total] || sqlite3_changes(_writer) != 1) return NO;
+    if (![self adjustExistingRow:total]) return NO;
     if (part) {
         sqlite3_stmt *budget = [self statement:count > 0
             ? "INSERT INTO part_bytes VALUES(?1, ?2) ON CONFLICT(part) DO UPDATE SET bytes = bytes + excluded.bytes"
             : "UPDATE part_bytes SET bytes = bytes + ?2 WHERE part = ?1"];
         VibeCacheBindText(budget, 1, part);
         sqlite3_bind_int64(budget, 2, bytes);
-        if (![self run:budget] || sqlite3_changes(_writer) != 1) return NO;
+        if (![self adjustExistingRow:budget]) return NO;
     }
     if (file) {
-        sqlite3_stmt *pending = [self statement:"INSERT INTO pending VALUES(?1, 1)"];
+        sqlite3_stmt *pending = [self statement:"INSERT INTO pending VALUES(?1, 1) ON CONFLICT(file) DO UPDATE SET doomed = 1"];
         VibeCacheBindText(pending, 1, file);
         if (![self run:pending]) return NO;
     }
@@ -1554,13 +1591,15 @@ static NSData *_Nullable VibeCacheReadFile(NSString *path, sqlite3_int64 size) {
         return;
     }
     _trimming = YES;
+    __block BOOL failed = NO;
     // The part's own budget first, then the rest's, each to 90% of its limit.
     // A budget at its target returns at once.
     [self repeatStep:^BOOL {
-        return (trimPart && [self removeOldestUsedBefore:INT64_MAX untilBytes:partLimit / 10 * 9 ofPart:part apart:nil])
-            || (trimRest && [self removeOldestUsedBefore:INT64_MAX untilBytes:limit / 10 * 9 ofPart:nil apart:part]);
+        return (trimPart && [self removeOldestUsedBefore:INT64_MAX untilBytes:partLimit / 10 * 9 ofPart:part apart:nil failed:&failed])
+            || (!failed && trimRest && [self removeOldestUsedBefore:INT64_MAX untilBytes:limit / 10 * 9 ofPart:nil apart:part failed:&failed]);
     } then:^{
         self->_trimming = NO;
+        if (failed) return;
         [self vacuum];
         // Writes during the trim skipped their own check.
         [self afterWrite];
@@ -1576,7 +1615,8 @@ static NSData *_Nullable VibeCacheReadFile(NSString *path, sqlite3_int64 size) {
 - (BOOL)removeOldestUsedBefore:(int64_t)cutoff
                     untilBytes:(unsigned long long)target
                         ofPart:(nullable NSString *)part
-                         apart:(nullable NSString *)apart {
+                         apart:(nullable NSString *)apart
+                        failed:(BOOL *)failed {
     if (target > 0 && [self bytesOfBudget:part apart:apart] <= target) {
         return NO;
     }
@@ -1620,6 +1660,7 @@ static NSData *_Nullable VibeCacheReadFile(NSString *path, sqlite3_int64 size) {
         }
         return YES;
     }];
+    if (failed && !committed) *failed = YES;
     return committed && removed == VibeCacheBatch && !reachedTarget;
 }
 
@@ -1677,7 +1718,7 @@ static NSData *_Nullable VibeCacheReadFile(NSString *path, sqlite3_int64 size) {
     [self setInteger:today forMeta:@"maintenance"];
     int64_t cutoff = [self ageCutoffOnDay:today];
     [self repeatStep:^BOOL {
-        return cutoff > INT64_MIN && [self removeOldestUsedBefore:cutoff untilBytes:0 ofPart:nil apart:nil];
+        return cutoff > INT64_MIN && [self removeOldestUsedBefore:cutoff untilBytes:0 ofPart:nil apart:nil failed:NULL];
     } then:^{
         [self repeatStep:^BOOL {
             return [self sweepUnnamedShared];
