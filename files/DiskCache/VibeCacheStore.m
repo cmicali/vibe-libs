@@ -1392,8 +1392,8 @@ static NSData *_Nullable VibeCacheReadFile(NSString *path, sqlite3_int64 size) {
     sqlite3_bind_int64(stmt, 10, [self nextWritten]);
     if (![self run:stmt] || sqlite3_changes(_writer) != 1) return NO;
     if (![self adjustCount:replacing ? 0 : 1 bytes:(int64_t)size - previous part:part
-                    retire:[oldFile isEqualToString:file] ? nil : oldFile]) return NO;
-    return !oldItem || [oldItem isEqualToString:sharedName] || [self releaseUnusedItem:oldItem];
+                    retire:file && [oldFile isEqualToString:file] ? nil : oldFile]) return NO;
+    return !oldItem || (sharedName && [oldItem isEqualToString:sharedName]) || [self releaseUnusedItem:oldItem];
 }
 
 - (BOOL)adoptFileAtPath:(NSString *)path forKey:(NSString *)key format:(NSInteger)format lastUse:(nullable NSDate *)lastUse {
