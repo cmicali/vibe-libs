@@ -89,6 +89,187 @@ static NSString *VibeTestKey(NSUInteger i) {
     return [NSFileManager.defaultManager contentsOfDirectoryAtPath:self.filesPath error:NULL] ?: @[];
 }
 
+- (void)checkWriterState {
+    sqlite3 *db = NULL;
+    NSString *path = [self.directory stringByAppendingPathComponent:@"Cache.sqlite"];
+    XCTAssertEqual(sqlite3_open_v2(path.fileSystemRepresentation, &db, SQLITE_OPEN_READONLY, NULL), SQLITE_OK);
+    const char *check =
+        "SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema WHERE type='trigger') "
+        "AND entries=(SELECT count(*) FROM entries) AND shared=(SELECT count(*) FROM shared) "
+        "AND bytes=coalesce((SELECT sum(size) FROM entries),0)+coalesce((SELECT sum(size) FROM shared),0) "
+        "AND NOT EXISTS (SELECT 1 FROM part_bytes p WHERE bytes<>coalesce("
+        "    (SELECT sum(size) FROM shared s WHERE s.part=p.part),0)) "
+        "AND NOT EXISTS (SELECT part FROM shared EXCEPT SELECT part FROM part_bytes) "
+        "AND NOT EXISTS (SELECT 1 FROM pending) FROM totals WHERE id=0";
+    sqlite3_stmt *stmt = NULL;
+    XCTAssertEqual(sqlite3_prepare_v2(db, check, -1, &stmt, NULL), SQLITE_OK);
+    XCTAssertEqual(sqlite3_step(stmt), SQLITE_ROW);
+    XCTAssertEqual(sqlite3_column_int(stmt, 0), 1);
+    sqlite3_finalize(stmt);
+    sqlite3_close(db);
+}
+
+- (void)testCountsAndPartBudgetsFollowReplacementsMovesAndSweeps {
+    NSData *large = VibeTestData(200 * 1024, 1);
+    NSData *small = VibeTestData(11, 2);
+    [self.store setData:small forKey:@"a" format:1 sharedName:@"art"];
+    [self.store setSharedData:large forName:@"art" part:@"large" format:1];
+    [self.store setSharedData:small forName:@"art" part:@"small" format:1];
+    [self checkWriterState];
+    [self.store setSharedData:small forName:@"art" part:@"large" format:1];
+    [self.store setData:large forKey:@"b" format:1 sharedName:nil];
+    [self checkWriterState];
+    XCTAssertTrue([self.store moveEntryFromKey:@"b" toKey:@"a"]);
+    XCTAssertEqual(self.store.usage.sharedItems, 0u);
+    [self checkWriterState];
+    [self.store removeEntryForKey:@"a"];
+    [self.store setSharedData:small forName:@"unknown" part:@"small" format:1];
+    [self maintain];
+    [self reopen];
+    [self checkWriterState];
+    XCTAssertEqual(self.store.usage.bytes, 0u);
+    XCTAssertEqual(self.fileNames.count, 0u);
+}
+
+- (void)testInflatedTotalsCannotKeepAnEmptyCacheTrimming {
+    for (int i = 0; i < 40; i++) {
+        [self.store setData:VibeTestData(1024, 1) forKey:@(i).stringValue format:1 sharedName:nil];
+    }
+    [self waitForQueue];
+    sqlite3 *db = NULL;
+    NSString *path = [self.directory stringByAppendingPathComponent:@"Cache.sqlite"];
+    XCTAssertEqual(sqlite3_open(path.fileSystemRepresentation, &db), SQLITE_OK);
+    XCTAssertEqual(sqlite3_exec(db, "UPDATE totals SET bytes = bytes + 1000000000", NULL, NULL, NULL), SQLITE_OK);
+    sqlite3_close(db);
+    self.store.byteLimit = 1024 * 1024;
+    XCTAssertTrue([self waitForQueueUntil:^BOOL { return self.store.usage.bytes == 0; }]);
+    [self checkWriterState];
+    [self.store setData:VibeTestData(42, 1) forKey:@"after" format:1 sharedName:nil];
+    XCTAssertEqual(self.store.usage.bytes, 42u);
+}
+
+- (void)testMissingPartAccountingRebuildsInsteadOfRepeatingTheTrim {
+    NSData *large = VibeTestData(200 * 1024, 1);
+    [self.store setData:large forKey:@"a" format:1 sharedName:@"art"];
+    [self.store setSharedData:large forName:@"art" part:@"preview" format:1];
+    sqlite3 *db = NULL;
+    NSString *path = [self.directory stringByAppendingPathComponent:@"Cache.sqlite"];
+    XCTAssertEqual(sqlite3_open(path.fileSystemRepresentation, &db), SQLITE_OK);
+    XCTAssertEqual(sqlite3_exec(db, "DELETE FROM part_bytes", NULL, NULL, NULL), SQLITE_OK);
+    sqlite3_close(db);
+    self.store.byteLimit = 1024;
+    XCTAssertTrue([self waitForQueueUntil:^BOOL { return self.store.usage.bytes == 0; }]);
+    [self checkWriterState];
+    XCTAssertEqual(self.fileNames.count, 0u);
+    [self.store setData:VibeTestData(12, 1) forKey:@"new" format:1 sharedName:nil];
+    XCTAssertEqual(self.store.usage.bytes, 12u);
+}
+
+- (void)testFreshSchemaDiscardsFilesLeftByInterruptedRebuild {
+    [self.store setData:VibeTestData(200 * 1024, 1) forKey:@"a" format:1 sharedName:nil];
+    [self.store close];
+    XCTAssertEqual(self.fileNames.count, 1u);
+    NSString *database = [self.directory stringByAppendingPathComponent:@"Cache.sqlite"];
+    for (NSString *suffix in @[@"", @"-wal", @"-shm"]) {
+        [NSFileManager.defaultManager removeItemAtPath:[database stringByAppendingString:suffix] error:NULL];
+    }
+    self.store = [self openStore];
+    XCTAssertNotNil(self.store);
+    XCTAssertEqual(self.fileNames.count, 0u);
+    [self checkWriterState];
+}
+
+- (void)testReplacingBothFilesWithInlineValuesKeepsOnlyTheNewBytes {
+    NSData *large = VibeTestData(200 * 1024, 1);
+    NSData *small = VibeTestData(21, 2);
+    [self.store setData:large forKey:@"entry" format:1 sharedName:@"image"];
+    [self.store setSharedData:large forName:@"image" part:@"a" format:1];
+    [self waitForQueue];
+    XCTAssertEqual(self.fileNames.count, 2u);
+    [self.store setData:small forKey:@"entry" format:1 sharedName:@"image"];
+    [self.store setSharedData:small forName:@"image" part:@"a" format:1];
+    [self reopen];
+    XCTAssertEqual(self.store.usage.bytes, 42u);
+    XCTAssertEqual(self.fileNames.count, 0u);
+    XCTAssertEqualObjects([self.store hitForKey:@"entry" format:1].data, small);
+    XCTAssertEqualObjects([self.store sharedHitForName:@"image" part:@"a" format:1].data, small);
+    [self checkWriterState];
+}
+
+- (void)testFailedUnlinkRetriesAfterReopen {
+    [self.store setData:VibeTestData(200 * 1024, 1) forKey:@"a" format:1 sharedName:nil];
+    NSString *name = self.fileNames.firstObject;
+    XCTAssertNotNil(name);
+    if (!name) return;
+    NSString *path = [self.filesPath stringByAppendingPathComponent:name];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    XCTAssertTrue([fm removeItemAtPath:path error:NULL]);
+    XCTAssertTrue([fm createDirectoryAtPath:path withIntermediateDirectories:NO attributes:nil error:NULL]);
+    [self.store removeEntryForKey:@"a"];
+    NSData *large = VibeTestData(200 * 1024, 2);
+    for (int i = 0; i < 100; i++) {
+        [self.store setData:large forKey:@"b" format:1 sharedName:nil];
+        [self.store removeEntryForKey:@"b"];
+    }
+    [self waitForQueue];
+    sqlite3 *db = NULL;
+    NSString *database = [self.directory stringByAppendingPathComponent:@"Cache.sqlite"];
+    XCTAssertEqual(sqlite3_open_v2(database.fileSystemRepresentation, &db, SQLITE_OPEN_READONLY, NULL), SQLITE_OK);
+    sqlite3_stmt *list = NULL;
+    XCTAssertEqual(sqlite3_prepare_v2(db, "SELECT count(*), sum(doomed) FROM pending", -1, &list, NULL), SQLITE_OK);
+    XCTAssertEqual(sqlite3_step(list), SQLITE_ROW);
+    XCTAssertEqual(sqlite3_column_int(list, 0), 1);
+    XCTAssertEqual(sqlite3_column_int(list, 1), 0);
+    sqlite3_finalize(list);
+    sqlite3_close(db);
+    XCTAssertTrue([fm removeItemAtPath:path error:NULL]);
+    XCTAssertTrue([fm createFileAtPath:path contents:nil attributes:nil]);
+    [self reopen];
+    XCTAssertFalse([fm fileExistsAtPath:path]);
+    [self checkWriterState];
+}
+
+- (void)testRemovalBurstBoundsTheJournalWithoutAnotherPut {
+    NSData *small = VibeTestData(128, 1);
+    NSMutableArray<NSString *> *keys = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 5000; i++) {
+        NSString *key = @(i).stringValue;
+        [keys addObject:key];
+        [self.store setData:small forKey:key format:1 sharedName:nil];
+    }
+    [self waitForQueue];
+    XCTAssertEqual(self.store.usage.entries, keys.count);
+    NSString *wal = [self.directory stringByAppendingPathComponent:@"Cache.sqlite-wal"];
+    unsigned long long largest = 0;
+    for (NSString *key in keys) {
+        [self.store removeEntryForKey:key];
+        NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:wal error:NULL];
+        largest = MAX(largest, attributes.fileSize);
+    }
+    XCTAssertGreaterThan(largest, 0u);
+    XCTAssertLessThan(largest, 8ull * 1024 * 1024);
+    XCTAssertEqual(self.store.usage.entries, 0u);
+    [self checkWriterState];
+}
+
+- (void)testPreviousSchemaRebuildsOnce {
+    NSData *large = VibeTestData(200 * 1024, 1);
+    [self.store setData:large forKey:@"a" format:1 sharedName:nil];
+    [self.store close];
+    sqlite3 *db = NULL;
+    NSString *path = [self.directory stringByAppendingPathComponent:@"Cache.sqlite"];
+    XCTAssertEqual(sqlite3_open(path.fileSystemRepresentation, &db), SQLITE_OK);
+    XCTAssertEqual(sqlite3_exec(db, "PRAGMA user_version = 2", NULL, NULL, NULL), SQLITE_OK);
+    sqlite3_close(db);
+    self.store = [self openStore];
+    XCTAssertEqual(self.store.usage.entries, 0u);
+    [self checkWriterState];
+    [self.store setData:large forKey:@"b" format:1 sharedName:nil];
+    [self reopen];
+    XCTAssertEqualObjects([self.store hitForKey:@"b" format:1].data, large);
+    [self checkWriterState];
+}
+
 // MARK: Writes and reads
 
 - (void)testWritesReadBackInARowAndInAFile {
@@ -523,6 +704,39 @@ static NSString *VibeTestKey(NSUInteger i) {
     [self.store setData:VibeTestData(10, 1) forKey:@"k" format:1 sharedName:@"old"];
     [self.store setData:VibeTestData(10, 1) forKey:@"k" format:1 sharedName:@"new"];
     XCTAssertFalse([self.store hasSharedItemForName:@"old" part:@"thumb"]);
+}
+
+- (void)testARewriteMatchesSharedNamesByTheirStoredBytes {
+    NSString *first = @"\u00E9";
+    NSString *second = @"e\u0301";
+    NSData *data = VibeTestData(10, 1);
+    [self.store setSharedData:data forName:first part:@"thumb" format:1];
+    [self.store setSharedData:data forName:second part:@"thumb" format:1];
+    [self.store setData:data forKey:@"a" format:1 sharedName:first];
+    [self.store setData:data forKey:@"b" format:1 sharedName:first];
+    [self.store setData:data forKey:@"a" format:1 sharedName:second];
+    XCTAssertTrue([self.store hasSharedItemForName:first part:@"thumb"]);
+    [self.store setData:data forKey:@"b" format:1 sharedName:second];
+    XCTAssertFalse([self.store hasSharedItemForName:first part:@"thumb"]);
+    XCTAssertTrue([self.store hasSharedItemForName:second part:@"thumb"]);
+    XCTAssertEqual(self.store.usage.sharedItems, 1u);
+}
+
+- (void)testAnImportKeepsExistingEntriesAndParts {
+    NSData *existing = VibeTestData(10, 1);
+    NSData *incoming = VibeTestData(20, 2);
+    [self.store setSharedData:existing forName:@"p" part:@"thumb" format:1];
+    [self.store setData:existing forKey:@"a" format:1 sharedName:@"p"
+     missingSharedParts:@{@"thumb": incoming, @"display": incoming} partFormat:1];
+    XCTAssertEqualObjects([self.store sharedHitForName:@"p" part:@"thumb" format:1].data, existing);
+    XCTAssertEqualObjects([self.store sharedHitForName:@"p" part:@"display" format:1].data, incoming);
+    NSString *path = [self.directory stringByAppendingPathComponent:@"incoming"];
+    XCTAssertTrue([incoming writeToFile:path atomically:YES]);
+    XCTAssertFalse([self.store adoptFileAtPath:path forKey:@"a" format:1 lastUse:nil]);
+    XCTAssertEqualObjects([self.store hitForKey:@"a" format:1].data, existing);
+    XCTAssertTrue([self.store adoptFileAtPath:path forKey:@"b" format:1 lastUse:nil]);
+    XCTAssertEqualObjects([self.store hitForKey:@"b" format:1].data, incoming);
+    [self checkWriterState];
 }
 
 - (void)testAMoveKeepsTheItem {
