@@ -10,6 +10,7 @@
 #import "NSView+DarkMode.h"
 #import "WaveformAccessibility.h"
 #import "VibeMacros.h"
+#import "VibeWeakProxy.h"
 
 // A press that travels further than this is a drag, not a click.
 static const CGFloat kWaveformDragHysteresis = 4;
@@ -28,7 +29,8 @@ API_AVAILABLE(macos(14.0))
 
 @implementation WaveformDisplayLinkClock {
     __weak WaveformView *_view;
-    // It holds the clock until stop invalidates it.
+    // It holds the clock weakly, through a proxy, so a clock dropped without
+    // stop still goes, and invalidates it.
     CADisplayLink *_link;
     void (^_tick)(void);
 }
@@ -38,6 +40,10 @@ API_AVAILABLE(macos(14.0))
         _view = view;
     }
     return self;
+}
+
+- (void)dealloc {
+    [_link invalidate];
 }
 
 - (BOOL)canTick {
@@ -51,7 +57,7 @@ API_AVAILABLE(macos(14.0))
         return;
     }
     _tick = [tick copy];
-    _link = [view displayLinkWithTarget:self selector:@selector(step:)];
+    _link = [view displayLinkWithTarget:[VibeWeakProxy proxyWithTarget:self] selector:@selector(step:)];
     float fastest = (float)MAX(view.window.screen.maximumFramesPerSecond, (NSInteger)60);
     _link.preferredFrameRateRange = CAFrameRateRangeMake(60, fastest, fastest);
     [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
@@ -145,7 +151,7 @@ API_AVAILABLE(macos(14.0))
         if (@available(macOS 14.0, *)) {
             _currentWaveformRenderer.morphClock = [[WaveformDisplayLinkClock alloc] initWithView:self];
         }
-        _currentWaveformRenderer.rastersOffMain = self.showsFrames;
+        [self visibilityDidChange];
         [self applyPictureColorSpace];
         [self applyResolvedTheme];
     }
@@ -475,7 +481,7 @@ API_AVAILABLE(macos(14.0))
 - (void)showWaveform:(CodableAudioWaveform *)waveform {
     _waveform = waveform;
     [self drawWaveform];
-    if (!(self.window.occlusionState & NSWindowOcclusionStateVisible)) {
+    if (!self.showsFrames) {
         [_currentWaveformRenderer settleMorphImmediately];
     }
 }

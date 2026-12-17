@@ -641,8 +641,11 @@ static const double kLevelPixels = 4;
             look.kind = opacity > 0 ? VibeDetailedLook::Wiggle : VibeDetailedLook::None;
         } else if ([self columnsPerPoint] > 0) {
             look.kind = VibeDetailedLook::Columns;
+            look.window = _window;
+            look.framesPerPixel = [self framesPerPixel];
         } else {
             look.kind = VibeDetailedLook::Bars;
+            look.barWidth = [self barWidthForWidth:look.size.width barCount:count] * look.pixels.scale;
         }
     }
     look.centered = self.centered;
@@ -650,12 +653,6 @@ static const double kLevelPixels = 4;
     look.minimumHeight = _morph.barMinHeight * look.pixels.scale;
     look.widthScale = self.barWidthScale;
     look.space = (__bridge id)self.pictureColorSpace;
-    if (look.kind == VibeDetailedLook::Columns) {
-        look.window = _window;
-        look.framesPerPixel = [self framesPerPixel];
-    } else if (look.kind == VibeDetailedLook::Bars) {
-        look.barWidth = [self barWidthForWidth:look.size.width barCount:count] * look.pixels.scale;
-    }
     std::shared_ptr<VibeDetailedRaster> raster = _raster;
     CGRect frame = look.pixels.frameForHeight(look.size.height);
     CGFloat scale = look.pixels.scale;
