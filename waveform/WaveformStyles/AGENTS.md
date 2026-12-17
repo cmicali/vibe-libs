@@ -10,7 +10,7 @@ Each waveform style's look: its columns, its levels, its colors, the zoom math, 
 | `SonicCirrusWaveformRenderer` | Sonic Cirrus |
 | `ThreeBandWaveformRenderer` | 3-Band, and Spectrum, its subclass |
 | `WaveformRendererRegistry.h`, `.mm` | identifier to renderer, the fallback chain, what each style supports, and the bakes |
-| `WaveformMorphEngine.h`, `.mm` | the displayed and target samples, the 60 Hz ease, and the retarget decisions |
+| `WaveformMorphEngine.h`, `.mm` | the displayed and target samples, the ease and its clock, and the retarget decisions |
 | `WaveformLevelMath.h`, `WaveformBarMath.h` | the level mapping, and the bar geometry. Header-only and tested |
 | `WaveformTheme.h`, `.m` | the rules from a theme identifier to colors |
 | `WaveformZoomMath.h` | the scrubber's zoom floor, which three renderers read. Header-only and tested |
@@ -85,6 +85,13 @@ Two families and one flat style, split by how progress and hover quantize:
 - **TRAP: a picture is 32-bit premultiplied ARGB, never an alpha-only image.** An alpha-only mask draws nothing under `renderInContext:`, which the registry's bake uses.
 - **TRAP: in a `geometryFlipped` tree a layer shows its contents upside down.** `waveform/WaveformView`'s iOS scrubber is one. A picture for a layer whose `contentsAreFlipped` is written bottom-up, which `VibeNewLayerImage` does from the flag.
 
+**A picture may draw off main, when its host asks** (`rastersOffMain`, NO by default). The Detailed family, Wiggle, the bar styles, 3-Band, and Spectrum then draw on a serial queue of the renderer's own, and main only installs the result. A Wiggle stroke cost up to 22 ms on main, and a Detailed or Spectrum picture about 4 ms, at every frame of an ease and every step of a resize. By default each picture draws on main before the call returns, as a bake, the tests, a DJ deck an app draws itself, and the iOS scrubber expect. The rules off main:
+
+- **The rebuild resolves everything the raster reads on main**, as values: the samples, copied, the window and its pixels, the scale, the space, `centered`, the fills, and the morph's state (`VibeDetailedLook`, `VibeThreeBandLook`). The raster reads nothing else. A step picture (below) is incremental, so it and every buffer a raster fills live in state only rasters touch (`VibeDetailedRaster`, 3-Band's `_drawn`). Main never touches that state while the queue may, and turning `rastersOffMain` off first waits for the queue.
+- **Only the latest picture lands.** Each rebuild takes a generation. A job that is no longer the latest skips its raster, so a burst draws only its last. A picture that is no longer the latest when it reaches main is dropped. So a swap of the renderer, a clear, and the empty view's release (The morph engine, below) can never be painted over. The queue's blocks hold the jobs, not the renderer, so a renderer swapped out mid-raster goes at once. The final settle is a picture like any other, so it lands the exact target.
+- **A picture's frame, scale, and contents change together**, in one transaction with actions off, when it lands. Until then the picture before it keeps its frame, anchored at its leading edge, so a resize never stretches it. It lags the live size by at most a frame. The played clip, the hover column, and the playhead keep following the live size.
+- `hasPendingPicture` says a picture has yet to land. `finishPendingPicture` waits for it and lands it.
+
 **The picture covers `renderRect`, by default the whole bounds** (`renderPixelsForSize:`). The layer's frame is that window, so a view far wider than the screen can draw only the stretch it shows. The window is part of the geometry the morph engine compares, so a window that moves with nothing else changed redraws.
 
 **A step style keeps its last picture and redraws only what changed** (`VibeStepPicture`). A rebuild compares the samples with those it last drew. It redraws the pixel columns whose samples changed, those a moved window newly shows, and those by either window's edges, where 3-Band's reads between column centers are cut off. It copies the rest, but only the rows the last picture inked. A streaming load changes only its front, and every frame of its ease drew the whole picture again. While the samples ease, the pixels are recycled once the layer lets an image go. At rest a picture is a fresh `calloc` that faults in only the rows it inks, so a spare would only double the memory.
@@ -135,7 +142,7 @@ At steps finer than 16 frames, Detailed widens each span toward the midpoints of
 
 ## The morph engine
 
-`WaveformMorphEngine` owns the displayed and target vectors, the 60 Hz ease, and the retarget decision tree. Each family installs a geometry callback and a fill. **Do not duplicate it per family.** Its header states the decision tree. The rules a caller is checked against:
+`WaveformMorphEngine` owns the displayed and target vectors, the ease, and the retarget decision tree. Each family installs a geometry callback and a fill. **Do not duplicate it per family.** Its header states the decision tree. The rules a caller is checked against:
 
 - **`identity` is compare-only and never dereferenced.** It cannot false-match, because the view retains the old waveform while the new one is allocated.
 - **A geometry change rebuilds at once. A content change eases.** The geometry is the size and the render window. A settled waveform's count or layout change installs the new samples in one rebuild. A resize mid-morph carries the displayed samples over and keeps easing, so loading, gain, and the convert sweep survive a resize. A step style carries them by the track's frames (Zoom steps, above). The others carry them by nearest bar.
@@ -143,6 +150,7 @@ At steps finer than 16 frames, Detailed widens each span toward the midpoints of
 - **The Detailed family pixel-rounds only when settled.** Rounding mid-morph quantizes the motion into visible steps.
 - **A sample within the ease's threshold of its target lands on it.** Each frame then changes only the samples still moving, so a picture redraws only them. Eased forever toward their targets, every sample a load had reached kept changing by a hair.
 - **`settleImmediately` exists because every morph frame is a full repaint.** Settling an unseen renderer avoids that work. The base forwards it as `settleMorphImmediately`.
+- **The ease ticks on a clock its owner injects** (`WaveformMorphClock`, the base's `morphClock`). The mac view's is its display link, so the bars ease at the screen's rate, up to 120 Hz, and stop with the view. With no clock the engine runs a 60 Hz `NSTimer` in common modes, as the iOS scrubber, a renderer an app hosts itself, a bake, and the tests need. Each tick still rebuilds only once the fastest bar has moved a quarter pixel. **A clock that cannot tick lands every change at once**, in one rebuild, and the convert sweep's dip does nothing: no one would see the frames. **TRAP: a clock that pauses mid-ease must have its owner call `settleImmediately`.** Otherwise the ease waits for ticks that never come, and `isSettled` stays NO.
 - **An empty view keeps no buffers sized for the waveform it last drew.** A cleared picture eases flat, and once it settles the engine drops its samples and keeps an empty target until a waveform arrives. The families then drop their own fill and span buffers, and the picture's contents go. Kept, they held about 7 MB at rest with no track loaded.
 
 ## The convert sweep
@@ -191,7 +199,7 @@ Spectrum reads `spectrumColors`. Each renderer declares its palette through `pal
 
 ## Tests
 
-`Tests/waveform/WaveformStyles/` holds the tests of the styles, the theme, and the math. `AudioWaveformTests` keeps its name from Vibe. It draws every style into a layer with no window and checks its pixels: the bakes, the played side and the hover, Centered, the bar count and width, Normalize, the morph across a resize, 3-Band's rings and ceilings, Spectrum's colors and sections, the convert sweep, and every step style drawn in part and whole. `WaveformThemeTests` holds the palettes and the clamps. It sits in the tests' `Mac/` half, since it imports AppKit. `WaveformLevelMathTests` and `WaveformZoomMathTests` hold the math. The waveforms they draw are built bin by bin through `Tests/Support/WaveformTestSupport.h`. The minimal consumer draws a tone in every style and reads back that each drew.
+`Tests/waveform/WaveformStyles/` holds the tests of the styles, the theme, and the math. `AudioWaveformTests` keeps its name from Vibe. It draws every style into a layer with no window and checks its pixels: the bakes, the played side and the hover, Centered, the bar count and width, Normalize, the morph across a resize, 3-Band's rings and ceilings, Spectrum's colors and sections, the convert sweep, and every step style drawn in part and whole. `WaveformThemeTests` holds the palettes and the clamps. It sits in the tests' `Mac/` half, since it imports AppKit. `WaveformOffMainTests` hold the morph's injected clock and the pictures drawn off main: each matches the one main draws, byte for byte, a burst lands only its last, a swapped-out renderer's picture lands nowhere, and a resize keeps the picture before it until the new one lands. `WaveformLevelMathTests` and `WaveformZoomMathTests` hold the math. The waveforms they draw are built bin by bin through `Tests/Support/WaveformTestSupport.h`. The minimal consumer draws a tone in every style and reads back that each drew.
 
 Vibe keeps the tests of its own mapping onto the theme, `WaveformThemeSettingsTests`. The views' tests are `waveform/WaveformView`'s.
 

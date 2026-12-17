@@ -78,7 +78,17 @@ The views are `.mm` for the C++ sample vectors. **Keep C++ types out of any head
 
 Loading and empty are mutually exclusive, and `prepareForWaveformLoad` clears both.
 
-**TRAP: feed every delivery directly into the running morph, completion included.** Holding the first leaves an empty strip after a skip as the outgoing bars collapse. Settling partials breaks the continuous ease. A window no one can see settles each delivery at once, since every eased frame is a full raster on main. With no window, that is every delivery. The morph eases from the displayed bars at 60 Hz, so a newer snapshot bends the motion rather than snapping it. A loader that limits its partial snapshots to about 10 Hz needs no pacing here. Normalize's completing raise uses the same morph.
+**TRAP: feed every delivery directly into the running morph, completion included.** Holding the first leaves an empty strip after a skip as the outgoing bars collapse. Settling partials breaks the continuous ease. A view no one can see settles each delivery at once (Frames and pictures, below). With no window, that is every delivery. The morph eases from the displayed bars at the screen's rate, so a newer snapshot bends the motion rather than snapping it. A loader that limits its partial snapshots to about 10 Hz needs no pacing here. Normalize's completing raise uses the same morph.
+
+### Frames and pictures
+
+**The morph ticks on the view's display link** (`WaveformDisplayLinkClock`, `-[NSView displayLinkWithTarget:selector:]`), up to the screen's maximum rate. It runs only while the bars ease. On macOS 13, which has no view display link, the morph keeps its 60 Hz timer.
+
+**The view draws its pictures off main while it shows frames** (`showsFrames`: in a window, not occluded, not hidden). So an ease, a song change, and each step of a live resize cost main only the target's fill and the install (`waveform/WaveformStyles/AGENTS.md`, Pictures). A resize keeps the last picture unstretched until the new one lands, a frame later at most.
+
+**When it stops showing frames, it settles at once** (`visibilityDidChange`, on occlusion, a window change, or a hide). The pictures then draw on main again, so the settle lands before the call returns. The display link would otherwise stop with an ease half done. While hidden, every change lands at once, since the clock answers that it cannot tick. **A view with no window, or in one never shown, draws every picture on main**, as the tests and a bake into a bitmap need.
+
+`debugWaveformEasing` stays YES until the last picture drawn off main has landed.
 
 ### Progress
 
@@ -121,7 +131,7 @@ With no waveform, or outside the renderer's seek hit band, `mouseDown:` hands th
 
 ### The seam
 
-`WaveformView+Debug.h` declares `debugWaveformEasing`: whether the renderer still eases. A cleared picture keeps its buffers until it settles flat, so a resting sample waits for it. The header carries no `#if DEBUG`. The method compiles only under `DEBUG`, in the view's own file.
+`WaveformView+Debug.h` declares `debugWaveformEasing`: whether the renderer still eases, or its last picture has yet to land. A cleared picture keeps its buffers until it settles flat, so a resting sample waits for it. The header carries no `#if DEBUG`. The method compiles only under `DEBUG`, in the view's own file.
 
 ## iOS/: the scrubber
 

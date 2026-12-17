@@ -263,6 +263,7 @@ static inline void VibePlaceHoverColumn(CALayer *lit, CALayer *played, CGRect co
 }
 
 @class WaveformMorphEngine;
+@protocol WaveformMorphClock;
 
 @interface WaveformRenderer : NSObject {
 @protected
@@ -387,8 +388,28 @@ static inline void VibePlaceHoverColumn(CALayer *lit, CALayer *played, CGRect co
 
 // See WaveformMorphEngine.settleImmediately. No-op without a morph engine.
 - (void)settleMorphImmediately;
+// The morph's frame clock (WaveformMorphEngine.clock); nil ticks at 60 Hz.
+@property (nonatomic, strong, nullable) id<WaveformMorphClock> morphClock;
+
+// NO, the default, draws each picture on main before the call returns, as a
+// bake, a test, and a renderer an app hosts itself expect. YES draws it on a
+// serial queue of the renderer's own, and installs it on main once drawn:
+// its frame, scale, and contents together, so the picture before it stays
+// put, never stretched, until then. Only a picture still the latest lands.
+// The Detailed family and 3-Band draw so; the others ignore it. Turning it
+// off lands the picture in flight.
+@property (nonatomic) BOOL rastersOffMain;
+// Whether a picture drawn off main has yet to land.
+@property (nonatomic, readonly) BOOL hasPendingPicture;
+// Waits for the picture in flight and lands it.
+- (void)finishPendingPicture;
 // Whether the samples rest on their target; always without a morph engine.
 @property (readonly, getter=isSettled) BOOL settled;
+
+// For the families: raster on the renderer's queue, then install on main if
+// the picture is still the latest. Call VibeDrawPicture instead.
+- (void)drawPictureOffMain:(CGImageRef _Nullable (^)(void))raster
+                   install:(void (^)(CGImageRef _Nullable image))install;
 
 // Lights the waveform's own column at view x; negative clears. Kept so a
 // resize or morph rebuild can reposition it; the base only stores it.
@@ -396,5 +417,26 @@ static inline void VibePlaceHoverColumn(CALayer *lit, CALayer *played, CGRect co
 @property (readonly) CGFloat hoverHighlightX; // < 0 when not hovering
 
 @end
+
+// A family's picture, from its morph's rebuild on main. raster(samples)
+// returns a retained image, and install puts it in the layers. On main, or
+// with rastersOffMain, on the renderer's queue over a copy of the samples.
+// TRAP: then raster runs beside main, so it reads only what it captured by
+// value and the state only rasters touch. Resolve the theme, the scale, the
+// space, and every switch on main first.
+template <typename Raster>
+static inline void VibeDrawPicture(WaveformRenderer *renderer, const std::vector<float> &samples, Raster raster,
+                                   void (^install)(CGImageRef _Nullable image)) {
+    if (!renderer.rastersOffMain) {
+        CGImageRef image = raster(samples);
+        install(image);
+        CGImageRelease(image);
+        return;
+    }
+    auto copy = std::make_shared<const std::vector<float>>(samples);
+    [renderer drawPictureOffMain:^CGImageRef {
+        return raster(*copy);
+    } install:install];
+}
 
 NS_ASSUME_NONNULL_END

@@ -10,7 +10,19 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// The morph engine both renderer families share: the sample vectors, the 60 Hz
+// The ease's frame clock: a mac view's display link, so the bars ease at the
+// screen's rate and stop with the view. Without one the engine ticks a 60 Hz
+// NSTimer, as the iOS scrubber, a renderer with no view, and the tests need.
+@protocol WaveformMorphClock <NSObject>
+// NO while no one can see the frames, as for a view off screen or occluded.
+// The engine then lands every change at once, in one rebuild.
+@property (nonatomic, readonly) BOOL canTick;
+// Calls tick on main once a frame until stop.
+- (void)startWithTick:(void (^)(void))tick;
+- (void)stop;
+@end
+
+// The morph engine both renderer families share: the sample vectors, the
 // ease and the retarget decision tree. Renderers keep only the fill and the
 // geometry. Do not duplicate it per family. C++: .mm importers only.
 //
@@ -55,6 +67,11 @@ NS_ASSUME_NONNULL_BEGIN
                    identity:(const void * _Nullable)identity
                       count:(NSUInteger)count
                        fill:(void (^)(std::vector<float> &target))fill;
+
+// The frame clock; nil ticks at 60 Hz. TRAP: a clock that pauses must have
+// its owner call settleImmediately, or the ease waits for frames that never
+// come.
+@property (nonatomic, strong, nullable) id<WaveformMorphClock> clock;
 
 // For a target input outside the identity (normalize, gain): the next update
 // refills rather than taking the fast path.
