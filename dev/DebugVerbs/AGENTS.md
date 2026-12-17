@@ -80,6 +80,8 @@ An app's own verbs may call the posting functions, the key-code map, and the mod
 
 ## The screenshot
 
+**A successful render reports `skippedLayers` when it omits a backdrop or glass content with unusable geometry.** The count excludes layers already hidden. An invalid window or a drawing exception returns an error. Restore the layer tree and finish the transaction even when drawing fails.
+
 **The mac render runs in-process, with no window-server capture.** It needs no permission, and it works with the display asleep or the window occluded. It is for layout and text only, and every reply says so with `VibeDebugRenderNote`. It renders the frame view, so the title bar and the toolbar show. **TRAP: a glass view's layer and a `CABackdropLayer` render as opaque white in `renderInContext:`.** So each backdrop gives way, uncommitted, to an opaque, appearance-matched fill in its place, in its z-order, and each glass view is hidden over the same fill, with its content view rendered on top, in its place, so a sidebar's rows show. Only the class's name tells a backdrop apart. So no material, tint, or blending shows, and a selection or a header can read black where the window shows gray. **X5: what scrolls up under a toolbar or a table's header is covered on screen by the scroll view's pocket, whose material is a backdrop.** The fill in its place covers it in the render too, so no clip of the clip view is needed. The fills and hides force a render of the model tree, so such a window's animations land at their target values. **The presentation-tree road still runs for a window with no glass and no backdrop**, and captures animations mid-flight. The render runs the window's pending layout and display first. Metal content does not render.
 
 ## The real capture

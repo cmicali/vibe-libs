@@ -277,6 +277,19 @@ static void InstallChannelOnce(void) {
     XCTAssertEqualObjects(ran, (@[@"open", @"/a path/with spaces.wav"]), @"args arrive as sent, never re-tokenized");
 }
 
+- (void)testAThrowingVerbRepliesAndTheNextCommandRuns {
+    gRunning = ^NSString *(NSArray<NSString *> *args, NSString *commandId) {
+        if ([args.firstObject isEqual:@"fail"]) {
+            [NSException raise:@"TestFailure" format:@"private detail"];
+        }
+        return VibeJSONString(@{@"ok": @YES});
+    };
+    XCTAssertEqualObjects(JSONObject(SendArgs(@[@"fail"])), @{@"error": @"fail raised TestFailure"});
+    XCTAssertEqual(VibeDebugCommandsInFlight(), 0u);
+    XCTAssertEqualObjects(JSONObject(SendArgs(@[@"next"])), @{@"ok": @YES});
+    XCTAssertEqual(VibeDebugCommandsInFlight(), 0u);
+}
+
 - (void)testAnAsynchronousCommandWritesItsOwnReply {
     gRunning = ^NSString *(NSArray<NSString *> *args, NSString *commandId) {
         dispatch_async(dispatch_get_main_queue(), ^{

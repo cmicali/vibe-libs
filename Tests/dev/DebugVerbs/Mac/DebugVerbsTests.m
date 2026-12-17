@@ -17,6 +17,23 @@
 #import "DebugWireFormat.h"
 #import "VibeMacros.h"
 
+// Keep invalid values out of the test window's real geometry. Only the
+// renderer reading the backdrop sees the unusable frame.
+@interface VibeTestBackdrop : CALayer
+@property (nonatomic) CGRect reportedFrame;
+@property (nonatomic) BOOL throwOnRead;
+@end
+
+@implementation VibeTestBackdrop
+- (Class)class {
+    return NSClassFromString(@"CABackdropLayer");
+}
+- (CGRect)frame {
+    if (self.throwOnRead) [NSException raise:@"TestGeometry" format:@"frame unavailable"];
+    return self.reportedFrame;
+}
+@end
+
 @interface DebugVerbsTests : XCTestCase
 @end
 
@@ -459,6 +476,71 @@ static NSArray<NSEvent *> *QueuedEvents(NSEventMask mask) {
     CGFloat scale = window.backingScaleFactor;
     XCTAssertEqual(image.pixelsWide, (NSInteger)llround(NSWidth(window.frame) * scale), @"the frame, title bar and all");
     XCTAssertEqual(image.pixelsHigh, (NSInteger)llround(NSHeight(window.frame) * scale));
+}
+
+- (void)testScreenshotSkipsInvalidBackdrops {
+    NSWindow *window = [self windowOfSize:NSMakeSize(90, 60)];
+    NSView *view = window.contentView.superview;
+    view.wantsLayer = YES;
+    // AppKit can supply empty backdrops of its own, even in a plain window.
+    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    NSUInteger baseline = 0;
+    XCTAssertTrue(VibeDebugRenderWindowWithReport(window, path, &baseline));
+    [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+    for (NSValue *value in @[[NSValue valueWithRect:CGRectMake(NAN, 0, 20, 10)],
+                             [NSValue valueWithRect:CGRectMake(0, 0, INFINITY, 10)],
+                             [NSValue valueWithRect:CGRectZero],
+                             [NSValue valueWithRect:CGRectMake(0, 0, 20, 10)]]) {
+        VibeTestBackdrop *backdrop = [VibeTestBackdrop layer];
+        backdrop.bounds = CGRectMake(0, 0, 20, 10);
+        backdrop.reportedFrame = value.rectValue;
+        [view.layer addSublayer:backdrop];
+    }
+    VibeTestBackdrop *hidden = [VibeTestBackdrop layer];
+    hidden.hidden = YES;
+    [view.layer addSublayer:hidden];
+    [window displayIfNeeded];
+    NSArray *before = view.layer.sublayers;
+    VibeDebugStandardOptions *options = TestOptions();
+    options.targetWindow = ^NSWindow *(id controller) { return window; };
+    NSArray *table = VibeDebugStandardVerbs(options);
+    NSString *response = nil;
+    XCTAssertNoThrow(response = Run(table, @[@"dump_screenshot", @"-"], NSNull.null));
+    if (!response) return;
+    NSDictionary *reply = JSONObject(response);
+    XCTAssertEqualObjects(reply[@"ok"], @YES);
+    XCTAssertEqualObjects(reply[@"skippedLayers"], @(baseline + 3));
+    XCTAssertEqualObjects(view.layer.sublayers, before);
+    XCTAssertTrue(hidden.hidden);
+    for (CALayer *layer in before) {
+        if ([layer isKindOfClass:VibeTestBackdrop.class] && layer != hidden) XCTAssertFalse(layer.hidden);
+    }
+    if (reply[@"path"]) {
+        XCTAssertNotNil([NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfFile:reply[@"path"]]]);
+        [NSFileManager.defaultManager removeItemAtPath:reply[@"path"] error:nil];
+    }
+}
+
+- (void)testAnExceptionRestoresTheLayerTreeAndTheNextRenderWorks {
+    NSWindow *window = [self windowOfSize:NSMakeSize(90, 60)];
+    NSView *view = window.contentView.superview;
+    view.wantsLayer = YES;
+    VibeTestBackdrop *first = [VibeTestBackdrop layer];
+    first.bounds = first.reportedFrame = CGRectMake(0, 0, 20, 10);
+    [view.layer addSublayer:first];
+    VibeTestBackdrop *second = [VibeTestBackdrop layer];
+    second.bounds = second.reportedFrame = first.bounds;
+    [view.layer addSublayer:second];
+    [window displayIfNeeded];
+    NSArray *before = view.layer.sublayers;
+    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    second.throwOnRead = YES;
+    XCTAssertFalse(VibeDebugRenderWindow(window, path));
+    second.throwOnRead = NO;
+    XCTAssertFalse(first.hidden);
+    XCTAssertEqualObjects(view.layer.sublayers, before);
+    XCTAssertTrue(VibeDebugRenderWindow(window, path));
+    [NSFileManager.defaultManager removeItemAtPath:path error:nil];
 }
 
 - (void)testTheScreenshotVerbRendersTheTargetWindowOrItsSheet {
