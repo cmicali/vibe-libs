@@ -13,6 +13,7 @@
 static const CFTimeInterval kMorphTau = 0.07;
 // The convergence threshold, in the caller's normalized sample units.
 static const float kMorphEpsilon = 0.002f;
+// The timer's interval, for an engine with no clock.
 static const NSTimeInterval kMorphFrameInterval = 1.0 / 60.0;
 
 @implementation WaveformMorphEngine {
@@ -27,6 +28,8 @@ static const NSTimeInterval kMorphFrameInterval = 1.0 / 60.0;
     const void *_lastTargetIdentity;
     NSUInteger _lastTargetCount;
     BOOL _targetInvalidated;
+    // While easing: the clock's ticks, or the fallback timer.
+    BOOL _ticking;
     NSTimer *_morphTimer;
     CFTimeInterval _lastMorphTick;
     float _pendingRebuildPx;  // screen-space bar movement accumulated since the last rebuild
@@ -47,7 +50,24 @@ static const NSTimeInterval kMorphFrameInterval = 1.0 / 60.0;
 
 - (void)dealloc {
     // The block holds the engine weakly; the timer would fire forever.
-    [_morphTimer invalidate];
+    [self stopTicking];
+}
+
+- (void)setClock:(id<WaveformMorphClock>)clock {
+    if (clock == _clock) {
+        return;
+    }
+    BOOL ticking = _ticking;
+    [self stopTicking];
+    _clock = clock;
+    if (ticking) {
+        [self startMorphTimer];
+    }
+}
+
+// Whether a change may ease: no one sees a clock's paused frames.
+- (BOOL)canEase {
+    return !_clock || _clock.canTick;
 }
 
 - (void)updateTargetForSize:(CGSize)size
@@ -67,12 +87,12 @@ static const NSTimeInterval kMorphFrameInterval = 1.0 / 60.0;
                       remap:(void (^)(std::vector<float> &displayed,
                                       const std::vector<float> &target))remap {
     // An empty view that has settled draws nothing, so it keeps no samples.
-    if (!identity && !_hasWaveform && !_morphTimer) {
+    if (!identity && !_hasWaveform && !_ticking) {
         count = 0;
     }
     // A settled picture resampled for a new width is layout, not new audio:
     // easing it doubles a resize's rebuilds and repaints after it stops.
-    BOOL animate = _targetInvalidated || identity != _lastTargetIdentity || _morphTimer != nil;
+    BOOL animate = (_targetInvalidated || identity != _lastTargetIdentity || _ticking) && [self canEase];
     if (!_targetInvalidated && identity == _lastTargetIdentity && !relaid && count == _lastTargetCount) {
         // Leave the scratch alone: it holds the stale target, and comparing
         // against it would morph back to it.
@@ -130,7 +150,8 @@ static const NSTimeInterval kMorphFrameInterval = 1.0 / 60.0;
 }
 
 - (void)dipDisplayedSampleRanges:(const std::vector<std::pair<size_t, size_t>> &)ranges {
-    if (!_hasWaveform || _displayedSamples.empty()) {
+    // Unseen, the notch would only settle at once.
+    if (!_hasWaveform || _displayedSamples.empty() || ![self canEase]) {
         return;
     }
     BOOL dipped = NO;
@@ -159,7 +180,7 @@ static const NSTimeInterval kMorphFrameInterval = 1.0 / 60.0;
 }
 
 - (BOOL)isSettled {
-    return _morphTimer == nil;
+    return !_ticking;
 }
 
 // updateTargetForSize:'s slow path; the scratch must be freshly filled.
@@ -175,6 +196,8 @@ static const NSTimeInterval kMorphFrameInterval = 1.0 / 60.0;
         std::swap(_targetSamples, _scratchSamples);
     }
     if (!animate) {
+        // An ease under a clock that stopped ticking lands too.
+        [self stopTicking];
         _displayedSamples = _targetSamples;
         [self releaseSamplesIfEmpty];
         [self runRebuild];
@@ -224,11 +247,10 @@ static const NSTimeInterval kMorphFrameInterval = 1.0 / 60.0;
 }
 
 - (void)settleImmediately {
-    if (!_morphTimer && _displayedSamples == _targetSamples) {
+    if (!_ticking && _displayedSamples == _targetSamples) {
         return;
     }
-    [_morphTimer invalidate];
-    _morphTimer = nil; // settled BEFORE the rebuild — see isSettled
+    [self stopTicking]; // settled BEFORE the rebuild — see isSettled
     _displayedSamples = _targetSamples;
     [self releaseSamplesIfEmpty];
     [self runRebuild];
@@ -237,7 +259,7 @@ static const NSTimeInterval kMorphFrameInterval = 1.0 / 60.0;
 // A cleared picture, eased flat, draws nothing: its samples go, so an empty
 // view holds no buffers sized for the waveform it last drew.
 - (void)releaseSamplesIfEmpty {
-    if (_hasWaveform || _morphTimer) {
+    if (_hasWaveform || _ticking) {
         return;
     }
     std::vector<float>().swap(_displayedSamples);
@@ -253,22 +275,43 @@ static const NSTimeInterval kMorphFrameInterval = 1.0 / 60.0;
     }
 }
 
-// Common modes, so morphs do not freeze during menu tracking or live resize.
+// The timer runs in common modes, so morphs do not freeze during menu
+// tracking or live resize.
 - (void)startMorphTimer {
-    if (_morphTimer) {
+    if (_ticking) {
         return; // already easing — the updated target just bends the motion
     }
     // The renderer's rebuild count cannot tell eases from one-shot settles.
     VibeSignpostCount(morph_started);
+    _ticking = YES;
     _lastMorphTick = CACurrentMediaTime();
     __weak __typeof__(self) weakSelf = self;
+    if (_clock) {
+        [_clock startWithTick:^{
+            [weakSelf morphTick];
+        }];
+        return;
+    }
     _morphTimer = [NSTimer timerWithTimeInterval:kMorphFrameInterval repeats:YES block:^(NSTimer *timer) {
         [weakSelf morphTick];
     }];
     [NSRunLoop.mainRunLoop addTimer:_morphTimer forMode:NSRunLoopCommonModes];
 }
 
+- (void)stopTicking {
+    if (!_ticking) {
+        return;
+    }
+    _ticking = NO;
+    [_clock stop];
+    [_morphTimer invalidate];
+    _morphTimer = nil;
+}
+
 - (void)morphTick {
+    if (!_ticking) {
+        return;
+    }
     CFTimeInterval now = CACurrentMediaTime();
     // After a stall one huge step would snap rather than ease.
     CFTimeInterval dt = clampRange(now - _lastMorphTick, 0, 0.1);
@@ -284,8 +327,7 @@ static const NSTimeInterval kMorphFrameInterval = 1.0 / 60.0;
     }
     if (maxDistance < kMorphEpsilon) {
         _displayedSamples = _targetSamples;
-        [_morphTimer invalidate];
-        _morphTimer = nil; // settled BEFORE the rebuild — see isSettled
+        [self stopTicking]; // settled BEFORE the rebuild — see isSettled
         [self releaseSamplesIfEmpty];
         [self runRebuild]; // final settle always draws the exact target
         return;

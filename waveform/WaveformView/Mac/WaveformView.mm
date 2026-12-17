@@ -6,12 +6,76 @@
 #import "WaveformViewInternal.h"
 #import "WaveformView+Loading.h"
 #import "WaveformRendererRegistry.h"
+#import "WaveformMorphEngine.h"
 #import "NSView+DarkMode.h"
 #import "WaveformAccessibility.h"
 #import "VibeMacros.h"
+#import "VibeWeakProxy.h"
 
 // A press that travels further than this is a drag, not a click.
 static const CGFloat kWaveformDragHysteresis = 4;
+
+@interface WaveformView ()
+// In a window, on screen, and not occluded or hidden.
+@property (nonatomic, readonly) BOOL showsFrames;
+@end
+
+// The morph's clock: the view's display link, at the screen's rate. It stops
+// with the view, which then settles the morph (visibilityDidChange).
+API_AVAILABLE(macos(14.0))
+@interface WaveformDisplayLinkClock : NSObject <WaveformMorphClock>
+- (instancetype)initWithView:(WaveformView *)view;
+@end
+
+@implementation WaveformDisplayLinkClock {
+    __weak WaveformView *_view;
+    // It holds the clock weakly, through a proxy, so a clock dropped without
+    // stop still goes, and invalidates it.
+    CADisplayLink *_link;
+    void (^_tick)(void);
+}
+
+- (instancetype)initWithView:(WaveformView *)view {
+    if ((self = [super init])) {
+        _view = view;
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [_link invalidate];
+}
+
+- (BOOL)canTick {
+    return _view.showsFrames;
+}
+
+- (void)startWithTick:(void (^)(void))tick {
+    [self stop];
+    WaveformView *view = _view;
+    if (!view) {
+        return;
+    }
+    _tick = [tick copy];
+    _link = [view displayLinkWithTarget:[VibeWeakProxy proxyWithTarget:self] selector:@selector(step:)];
+    float fastest = (float)MAX(view.window.screen.maximumFramesPerSecond, (NSInteger)60);
+    _link.preferredFrameRateRange = CAFrameRateRangeMake(60, fastest, fastest);
+    [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+
+- (void)step:(CADisplayLink *)link {
+    if (_tick) {
+        _tick();
+    }
+}
+
+- (void)stop {
+    [_link invalidate];
+    _link = nil;
+    _tick = nil;
+}
+
+@end
 
 @implementation WaveformView {
     NSString                    *_styleIdentifier;
@@ -84,6 +148,10 @@ static const CGFloat kWaveformDragHysteresis = 4;
         _styleIdentifier = style;
         _currentWaveformRenderer = [WaveformRendererRegistry rendererForResolvedIdentifier:style
                 layer:_rendererHost bounds:self.bounds isDark:self.isDark];
+        if (@available(macOS 14.0, *)) {
+            _currentWaveformRenderer.morphClock = [[WaveformDisplayLinkClock alloc] initWithView:self];
+        }
+        [self visibilityDidChange];
         [self applyPictureColorSpace];
         [self applyResolvedTheme];
     }
@@ -413,7 +481,7 @@ static const CGFloat kWaveformDragHysteresis = 4;
 - (void)showWaveform:(CodableAudioWaveform *)waveform {
     _waveform = waveform;
     [self drawWaveform];
-    if (!(self.window.occlusionState & NSWindowOcclusionStateVisible)) {
+    if (!self.showsFrames) {
         [_currentWaveformRenderer settleMorphImmediately];
     }
 }
@@ -439,6 +507,55 @@ static const CGFloat kWaveformDragHysteresis = 4;
     }
     if (_placeholderLayer) {
         [self layoutPlaceholderLayer];
+    }
+}
+
+#pragma mark - Visibility
+
+- (BOOL)showsFrames {
+    NSWindow *window = self.window;
+    return window && (window.occlusionState & NSWindowOcclusionStateVisible) && !self.isHiddenOrHasHiddenAncestor;
+}
+
+- (void)viewWillMoveToWindow:(NSWindow *)newWindow {
+    [super viewWillMoveToWindow:newWindow];
+    if (self.window) {
+        [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidChangeOcclusionStateNotification
+                                                    object:self.window];
+    }
+}
+
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    if (self.window) {
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowOcclusionDidChange:)
+                                                   name:NSWindowDidChangeOcclusionStateNotification
+                                                 object:self.window];
+    }
+    [self visibilityDidChange];
+}
+
+- (void)windowOcclusionDidChange:(NSNotification *)notification {
+    [self visibilityDidChange];
+}
+
+- (void)viewDidHide {
+    [super viewDidHide];
+    [self visibilityDidChange];
+}
+
+- (void)viewDidUnhide {
+    [super viewDidUnhide];
+    [self visibilityDidChange];
+}
+
+// Pictures draw off main only while someone sees them. Unseen, the display
+// link stops, so the ease lands at once, in one picture drawn on main.
+- (void)visibilityDidChange {
+    BOOL shows = self.showsFrames;
+    _currentWaveformRenderer.rastersOffMain = shows;
+    if (!shows) {
+        [_currentWaveformRenderer settleMorphImmediately];
     }
 }
 
@@ -557,7 +674,8 @@ static const CGFloat kWaveformDragHysteresis = 4;
 
 #if DEBUG
 - (BOOL)debugWaveformEasing {
-    return _currentWaveformRenderer && !_currentWaveformRenderer.isSettled;
+    return _currentWaveformRenderer &&
+           (!_currentWaveformRenderer.isSettled || _currentWaveformRenderer.hasPendingPicture);
 }
 #endif
 

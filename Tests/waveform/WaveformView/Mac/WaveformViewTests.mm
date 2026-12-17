@@ -13,16 +13,23 @@
 #import "DrawnViewTestSupport.h"
 #import "WaveformViewInternal.h"
 #import "WaveformView+Loading.h"
+#import "WaveformView+Debug.h"
+#import "WaveformMorphEngine.h"
 #import "WaveformTestSupport.h"
 
-// The morph eases on a 60 Hz timer. The tests draw its settled state.
+// The morph eases on the display link while the view shows frames, and lands
+// at once while it does not. The tests draw its settled state.
 @interface WaveformView (TestSettle)
 - (void)settleForTest;
+- (WaveformRenderer *)rendererForTest;
 @end
 
 @implementation WaveformView (TestSettle)
 - (void)settleForTest {
     [_currentWaveformRenderer settleMorphImmediately];
+}
+- (WaveformRenderer *)rendererForTest {
+    return _currentWaveformRenderer;
 }
 @end
 
@@ -134,6 +141,31 @@ static NSColor *Opaque(NSColor *color) {
 
 - (NSColor *)pixel:(NSBitmapImageRep *)rep x:(CGFloat)x {
     return VibePixel(rep, NO, x, kHeight / 2);
+}
+
+#pragma mark - Frames and pictures
+
+// A view in a window never shown sees no frames. Its display link would not
+// tick, so every change lands at once, drawn on main, and a resize redraws
+// before it returns.
+- (void)testAViewNoOneSeesLandsEveryChangeAtOnce {
+    NSWindow *window = VibeOffscreenWindow(NSMakeSize(kWidth, kHeight));
+    [window.contentView addSubview:_view];
+    [_view setWaveformStyle:@"detailed"];
+    [_view prepareForWaveformLoad];
+    [_view showWaveform:LoudWaveform()];
+    WaveformRenderer *renderer = [_view rendererForTest];
+    XCTAssertFalse(renderer.rastersOffMain);
+    XCTAssertFalse(_view.debugWaveformEasing);
+    if (@available(macOS 14.0, *)) {
+        XCTAssertNotNil(renderer.morphClock, @"the display link drives the ease");
+        XCTAssertFalse(renderer.morphClock.canTick);
+    }
+    [_view setFrameSize:NSMakeSize(kWidth * 1.5, kHeight)];
+    XCTAssertFalse(_view.debugWaveformEasing);
+    CALayer *mask = renderer.parentLayer.sublayers.firstObject.mask;
+    XCTAssertEqualWithAccuracy(mask.frame.size.width, kWidth * 1.5, 0.5);
+    XCTAssertFalse(VibeBitmapIsBlank([self render]));
 }
 
 #pragma mark - States

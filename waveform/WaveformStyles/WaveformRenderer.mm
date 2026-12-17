@@ -7,10 +7,12 @@
 #import "WaveformMorphEngine.h"
 #import "WaveformZoomMath.h"
 #import "HelperMacros.h"
+#import "VibeMacros.h"
 
 #include <algorithm>
 #include <climits>
 #include <cstring>
+#include <mutex>
 
 CGColorSpaceRef VibePictureColorSpace(CGColorSpaceRef space) {
     static CGColorSpaceRef sRGB = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -191,8 +193,29 @@ CGImageRef VibeStepPicture::end(Frame &frame, const Look &look, const VibeRender
 static const CGFloat kBlockBarPitch = 4;
 static const NSUInteger kMaxBlockBars = 1024;
 
+// The pictures a renderer draws off main. Its queue's blocks hold it, not the
+// renderer, so a renderer swapped out mid-raster goes at once.
+struct VibePictureJobs {
+    dispatch_queue_t queue = dispatch_queue_create("waveform.picture", DISPATCH_QUEUE_SERIAL);
+    // The latest picture main asked for. A job that is no longer it skips
+    // its raster, so a burst coalesces to its last.
+    std::atomic<uint64_t> requested{0};
+    std::mutex lock;
+    // Under the lock: the last picture drawn, waiting to land.
+    uint64_t drawn = 0;
+    CGImageRef image = NULL;
+    void (^install)(CGImageRef image) = nil;
+
+    ~VibePictureJobs() {
+        CGImageRelease(image);
+    }
+};
+
 @implementation WaveformRenderer {
     CGFloat _hoverHighlightX;
+    std::shared_ptr<VibePictureJobs> _jobs;
+    // On main: the last picture that landed.
+    uint64_t _landed;
     // The detail's inserts the target was last filled after.
     uint64_t _detailInserts;
     // Where a remap builds the carried samples, kept so it allocates none.
@@ -394,6 +417,85 @@ static const NSUInteger kMaxBlockBars = 1024;
 
 - (void)settleMorphImmediately {
     [_morph settleImmediately];
+}
+
+- (void)setMorphClock:(id<WaveformMorphClock>)clock {
+    _morph.clock = clock;
+}
+
+- (id<WaveformMorphClock>)morphClock {
+    return _morph.clock;
+}
+
+- (void)setRastersOffMain:(BOOL)offMain {
+    if (offMain == _rastersOffMain) {
+        return;
+    }
+    if (!offMain) {
+        // Main draws the next picture into the same state, so the queue
+        // must be done with it.
+        [self finishPendingPicture];
+    } else if (!_jobs) {
+        _jobs = std::make_shared<VibePictureJobs>();
+    }
+    _rastersOffMain = offMain;
+}
+
+- (BOOL)hasPendingPicture {
+    return _jobs && _landed != _jobs->requested.load();
+}
+
+- (void)drawPictureOffMain:(CGImageRef (^)(void))raster install:(void (^)(CGImageRef))install {
+    std::shared_ptr<VibePictureJobs> jobs = _jobs;
+    uint64_t generation = ++jobs->requested;
+    __weak __typeof__(self) weakSelf = self;
+    dispatch_async(jobs->queue, ^{
+        if (jobs->requested.load() != generation) {
+            return;
+        }
+        CGImageRef image = raster();
+        {
+            std::lock_guard<std::mutex> guard(jobs->lock);
+            CGImageRelease(jobs->image);
+            jobs->image = image;
+            jobs->drawn = generation;
+            jobs->install = install;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakSelf landPicture];
+        });
+    });
+}
+
+// The last picture drawn, if main still wants it.
+- (void)landPicture {
+    if (!_jobs) {
+        return;
+    }
+    CGImageRef image = NULL;
+    void (^install)(CGImageRef) = nil;
+    uint64_t drawn = 0;
+    {
+        std::lock_guard<std::mutex> guard(_jobs->lock);
+        std::swap(image, _jobs->image);
+        std::swap(install, _jobs->install);
+        drawn = _jobs->drawn;
+    }
+    if (install && drawn == _jobs->requested.load()) {
+        _landed = drawn;
+        VibeSignpostBegin(waveform_picture_land);
+        install(image);
+        VibeSignpostEnd(waveform_picture_land);
+    }
+    CGImageRelease(image);
+}
+
+- (void)finishPendingPicture {
+    if (!_jobs) {
+        return;
+    }
+    dispatch_sync(_jobs->queue, ^{});
+    [self landPicture];
 }
 
 - (void)backingScaleDidChange {
