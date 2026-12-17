@@ -131,25 +131,52 @@ static NSString *VibeTestKey(NSUInteger i) {
     XCTAssertEqual(self.fileNames.count, 0u);
 }
 
-- (void)testFailedAccountingRollsBackEntryAndSharedRemoval {
+- (void)testMissingPartAccountingRebuildsInsteadOfRepeatingTheTrim {
     NSData *large = VibeTestData(200 * 1024, 1);
     [self.store setData:large forKey:@"a" format:1 sharedName:@"art"];
     [self.store setSharedData:large forName:@"art" part:@"preview" format:1];
     sqlite3 *db = NULL;
     NSString *path = [self.directory stringByAppendingPathComponent:@"Cache.sqlite"];
     XCTAssertEqual(sqlite3_open(path.fileSystemRepresentation, &db), SQLITE_OK);
-    // Force the nested shared removal to fail after the entry was deleted.
     XCTAssertEqual(sqlite3_exec(db, "DELETE FROM part_bytes", NULL, NULL, NULL), SQLITE_OK);
-    [self.store removeEntryForKey:@"a"];
-    XCTAssertEqualObjects([self.store hitForKey:@"a" format:1].data, large);
-    XCTAssertEqualObjects([self.store sharedHitForName:@"art" part:@"preview" format:1].data, large);
-    XCTAssertEqual(self.fileNames.count, 2u);
-    XCTAssertEqual(sqlite3_exec(db, "INSERT INTO part_bytes SELECT part, size FROM shared", NULL, NULL, NULL), SQLITE_OK);
     sqlite3_close(db);
-    [self checkWriterState];
-    [self.store removeEntryForKey:@"a"];
+    self.store.byteLimit = 1024;
+    XCTAssertTrue([self waitForQueueUntil:^BOOL { return self.store.usage.bytes == 0; }]);
     [self checkWriterState];
     XCTAssertEqual(self.fileNames.count, 0u);
+    [self.store setData:VibeTestData(12, 1) forKey:@"new" format:1 sharedName:nil];
+    XCTAssertEqual(self.store.usage.bytes, 12u);
+}
+
+- (void)testFreshSchemaDiscardsFilesLeftByInterruptedRebuild {
+    [self.store setData:VibeTestData(200 * 1024, 1) forKey:@"a" format:1 sharedName:nil];
+    [self.store close];
+    XCTAssertEqual(self.fileNames.count, 1u);
+    NSString *database = [self.directory stringByAppendingPathComponent:@"Cache.sqlite"];
+    for (NSString *suffix in @[@"", @"-wal", @"-shm"]) {
+        [NSFileManager.defaultManager removeItemAtPath:[database stringByAppendingString:suffix] error:NULL];
+    }
+    self.store = [self openStore];
+    XCTAssertNotNil(self.store);
+    XCTAssertEqual(self.fileNames.count, 0u);
+    [self checkWriterState];
+}
+
+- (void)testReplacingBothFilesWithInlineValuesKeepsOnlyTheNewBytes {
+    NSData *large = VibeTestData(200 * 1024, 1);
+    NSData *small = VibeTestData(21, 2);
+    [self.store setData:large forKey:@"entry" format:1 sharedName:@"image"];
+    [self.store setSharedData:large forName:@"image" part:@"a" format:1];
+    [self waitForQueue];
+    XCTAssertEqual(self.fileNames.count, 2u);
+    [self.store setData:small forKey:@"entry" format:1 sharedName:@"image"];
+    [self.store setSharedData:small forName:@"image" part:@"a" format:1];
+    [self reopen];
+    XCTAssertEqual(self.store.usage.bytes, 42u);
+    XCTAssertEqual(self.fileNames.count, 0u);
+    XCTAssertEqualObjects([self.store hitForKey:@"entry" format:1].data, small);
+    XCTAssertEqualObjects([self.store sharedHitForName:@"image" part:@"a" format:1].data, small);
+    [self checkWriterState];
 }
 
 - (void)testFailedUnlinkRetriesAfterReopen {
@@ -162,6 +189,21 @@ static NSString *VibeTestKey(NSUInteger i) {
     XCTAssertTrue([fm removeItemAtPath:path error:NULL]);
     XCTAssertTrue([fm createDirectoryAtPath:path withIntermediateDirectories:NO attributes:nil error:NULL]);
     [self.store removeEntryForKey:@"a"];
+    NSData *large = VibeTestData(200 * 1024, 2);
+    for (int i = 0; i < 100; i++) {
+        [self.store setData:large forKey:@"b" format:1 sharedName:nil];
+        [self.store removeEntryForKey:@"b"];
+    }
+    [self waitForQueue];
+    sqlite3 *db = NULL;
+    NSString *database = [self.directory stringByAppendingPathComponent:@"Cache.sqlite"];
+    XCTAssertEqual(sqlite3_open_v2(database.fileSystemRepresentation, &db, SQLITE_OPEN_READONLY, NULL), SQLITE_OK);
+    sqlite3_stmt *list = NULL;
+    XCTAssertEqual(sqlite3_prepare_v2(db, "SELECT count(*) FROM pending", -1, &list, NULL), SQLITE_OK);
+    XCTAssertEqual(sqlite3_step(list), SQLITE_ROW);
+    XCTAssertEqual(sqlite3_column_int(list, 0), 1);
+    sqlite3_finalize(list);
+    sqlite3_close(db);
     XCTAssertTrue([fm removeItemAtPath:path error:NULL]);
     XCTAssertTrue([fm createFileAtPath:path contents:nil attributes:nil]);
     [self reopen];
