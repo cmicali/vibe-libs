@@ -211,6 +211,29 @@ static NSString *VibeTestKey(NSUInteger i) {
     [self checkWriterState];
 }
 
+- (void)testRemovalBurstBoundsTheJournalWithoutAnotherPut {
+    NSData *small = VibeTestData(128, 1);
+    NSMutableArray<NSString *> *keys = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 5000; i++) {
+        NSString *key = @(i).stringValue;
+        [keys addObject:key];
+        [self.store setData:small forKey:key format:1 sharedName:nil];
+    }
+    [self waitForQueue];
+    XCTAssertEqual(self.store.usage.entries, keys.count);
+    NSString *wal = [self.directory stringByAppendingPathComponent:@"Cache.sqlite-wal"];
+    unsigned long long largest = 0;
+    for (NSString *key in keys) {
+        [self.store removeEntryForKey:key];
+        NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:wal error:NULL];
+        largest = MAX(largest, attributes.fileSize);
+    }
+    XCTAssertGreaterThan(largest, 0u);
+    XCTAssertLessThan(largest, 8ull * 1024 * 1024);
+    XCTAssertEqual(self.store.usage.entries, 0u);
+    [self checkWriterState];
+}
+
 - (void)testPreviousSchemaRebuildsOnce {
     NSData *large = VibeTestData(200 * 1024, 1);
     [self.store setData:large forKey:@"a" format:1 sharedName:nil];

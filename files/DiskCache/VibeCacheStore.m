@@ -731,6 +731,9 @@ static int VibeCacheNoteJournal(void *context, sqlite3 *db, const char *name, in
         return NO;
     }
     [self removePendingFiles:YES];
+    // Removals, trims, and sweeps can run for many batches without a put.
+    // Check after commit so the pending file cleanup counts too.
+    [self checkpointIfLarge];
     return YES;
 }
 
