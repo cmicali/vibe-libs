@@ -27,6 +27,7 @@ The transport of a debug command channel: a script drives and inspects a running
 
 - **Every reply is exactly one JSON object.** An error is `{"error": "…"}`. `VibeJSONString` sorts the keys. `VibeErrorJSON` formats the message.
 - **Arguments arrive as an array, one token per client argv entry, never re-tokenized.** So a path with spaces is safe. `VibeRestArgument` rejoins the rest with single spaces, so an unquoted title still works.
+- **A synchronous exception from the executor** becomes an error reply with the verb and exception name. The usual reply path settles the command. Code that runs later in a callback must handle its own errors.
 - **A malformed payload still gets an error reply** whenever its id is recoverable. A silent drop would leave the client polling out its window.
 - **Each command has its own files**, named by its id. One fixed path loses a command when two clients write back to back.
 - **One wake-up drains every pending file**, oldest first. `notify_post` coalesces back-to-back posts. The order is by modification date, and the name breaks a tie. So in a backlog the client that has waited longest runs first. A command's id is a UUID. Name order alone is no order.

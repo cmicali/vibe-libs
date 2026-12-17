@@ -70,12 +70,14 @@ NSArray<NSDictionary *> *VibeDebugStandardPlatformVerbs(VibeDebugStandardOptions
                 return VibeErrorJSON(@"no window to render");
             }
             NSString *path = VibeDebugScreenshotPathForCommand(VibeDebugChannelName(), commandId);
-            if (!VibeDebugRenderWindow(window, path)) {
-                return VibeErrorJSON(@"screenshot failed to render or write; see app log");
+            NSUInteger skipped = 0;
+            if (!VibeDebugRenderWindowWithReport(window, path, &skipped)) {
+                return VibeErrorJSON(@"screenshot failed to render or write");
             }
             // The size and scale come back from the file, so they are the
             // file's.
             NSMutableDictionary *reply = [@{@"ok": @YES, @"path": path, @"render": VibeDebugRenderNote} mutableCopy];
+            if (skipped) reply[@"skippedLayers"] = @(skipped);
             CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
             NSDictionary *properties = source
                     ? CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL)) : nil;

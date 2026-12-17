@@ -33,6 +33,9 @@ extern NSString *const VibeDebugRenderNote;
 // backing scale.
 BOOL VibeDebugRenderWindow(NSWindow *window, NSString *path);
 
+// Also count backdrops and glass content omitted for invalid geometry.
+BOOL VibeDebugRenderWindowWithReport(NSWindow *window, NSString *path, NSUInteger *_Nullable skippedLayers);
+
 // VibeDebugRenderWindow of the key window, else the main window, else the
 // frontmost visible one.
 BOOL VibeDumpWindowSnapshot(NSString *path);

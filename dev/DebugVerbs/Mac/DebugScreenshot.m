@@ -72,120 +72,143 @@ BOOL VibeDumpWindowSnapshot(NSString *path) {
     return window && VibeDebugRenderWindow(window, path);
 }
 
-BOOL VibeDebugRenderWindow(NSWindow *window, NSString *path) {
-    // The frame view, so the title bar and the toolbar render.
-    NSView *view = window.contentView.superview ?: window.contentView;
-    if (!view || NSIsEmptyRect(view.bounds)) {
-        LogError(@"Debug screenshot: no window content to render");
-        return NO;
+static BOOL VibeUsableRect(CGRect rect) {
+    return rect.size.width > 0 && rect.size.height > 0 &&
+            isfinite(rect.origin.x) && isfinite(rect.origin.y) &&
+            isfinite(rect.size.width) && isfinite(rect.size.height) &&
+            isfinite(CGRectGetMaxX(rect)) && isfinite(CGRectGetMaxY(rect));
+}
+
+static void VibeRenderLayers(NSView *view, CALayer *layer, CGContextRef ctx, CGFloat gray, NSUInteger *skipped) {
+    NSMutableArray<NSView *> *glassViews = [NSMutableArray array];
+    VibeCollectGlassViews(view, glassViews);
+    NSMutableArray<CALayer *> *backdrops = [NSMutableArray array];
+    VibeCollectBackdropLayers(layer, backdrops);
+    if (!glassViews.count && !backdrops.count) {
+        // The presentation tree captures animations mid-flight.
+        CALayer *presentation = layer.presentationLayer ?: layer;
+        [presentation renderInContext:ctx];
+        return;
     }
-    CGFloat scale = window.backingScaleFactor > 0 ? window.backingScaleFactor : 2.0;
-    size_t pixelsWide = (size_t)llround(view.bounds.size.width * scale);
-    size_t pixelsHigh = (size_t)llround(view.bounds.size.height * scale);
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef ctx = CGBitmapContextCreate(NULL, pixelsWide, pixelsHigh, 8, 0, space,
-            (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
-    CGColorSpaceRelease(space);
-    if (!ctx) {
-        LogError(@"Debug screenshot: bitmap context creation failed");
-        return NO;
-    }
-    CGContextScaleCTM(ctx, scale, scale);
-    // With the glass and backdrop layers hidden below, their region renders
-    // transparent, so paint an appearance-matched proxy background first.
-    // Dark-mode content — white text and drawing at low alpha — then keeps the
-    // window's real contrast polarity rather than flattening onto white.
-    CGFloat gray = window.effectiveAppearance.isDark ? 0.1 : 0.95;
-    CGContextSetGrayFillColor(ctx, gray, 1.0);
-    CGContextFillRect(ctx, view.bounds);
-    CALayer *layer = view.layer;
-    if (layer) {
-        // A layout or a scroll still pending lands first, as the window's next
-        // frame would show it.
-        [window displayIfNeeded];
-        NSMutableArray<NSView *> *glassViews = [NSMutableArray array];
-        VibeCollectGlassViews(view, glassViews);
-        NSMutableArray<CALayer *> *backdrops = [NSMutableArray array];
-        VibeCollectBackdropLayers(layer, backdrops);
-        if (glassViews.count > 0 || backdrops.count > 0) {
-            // The changes stay uncommitted, so that the on-screen window never
-            // flickers. That forces a render of the model tree, since an
-            // uncommitted change is invisible to a presentation copy. It costs
-            // the mid-flight animation capture, but only a window with glass
-            // or a backdrop pays for it.
-            [CATransaction begin];
-            [CATransaction setDisableActions:YES];
-            // X5: each backdrop gives way to an opaque fill in its place, in
-            // its z-order, so what a material covers on screen stays covered,
-            // such as the rows that scroll up under a toolbar or a header.
-            CGColorRef fillColor = CGColorCreateGenericGray(gray, 1.0);
-            NSMutableArray<CALayer *> *fills = [NSMutableArray array];
-            for (CALayer *backdrop in backdrops) {
-                CALayer *fill = [CALayer layer];
-                fill.frame = backdrop.frame;
-                fill.zPosition = backdrop.zPosition;
-                fill.backgroundColor = fillColor;
-                [backdrop.superlayer insertSublayer:fill above:backdrop];
-                [fills addObject:fill];
-                backdrop.hidden = YES;
+
+    // Keep all changes in one transaction so the on-screen window never flickers.
+    NSMutableArray<CALayer *> *fills = [NSMutableArray array];
+    CGColorRef fillColor = CGColorCreateGenericGray(gray, 1.0);
+    [CATransaction begin];
+    @try {
+        [CATransaction setDisableActions:YES];
+        for (CALayer *backdrop in backdrops) {
+            CGRect frame = backdrop.frame;
+            CGFloat z = backdrop.zPosition;
+            backdrop.hidden = YES;
+            // Core Animation derives the fill's position from its frame.
+            // Even a single NaN there makes setFrame: raise an exception.
+            CGPoint position = backdrop.position;
+            if (!VibeUsableRect(frame) || !VibeUsableRect(backdrop.bounds) ||
+                    !isfinite(position.x) || !isfinite(position.y) || !isfinite(z)) {
+                (*skipped)++;
+                continue;
             }
-            CGColorRelease(fillColor);
-            for (NSView *glass in glassViews) {
-                glass.layer.hidden = YES;
-            }
-            [layer renderInContext:ctx];
-            // Each glass view's content, such as a sidebar's rows, then
-            // renders on top, in its place.
-            for (NSView *glass in glassViews) {
-                glass.layer.hidden = NO;
-                if (@available(macOS 26.0, *)) {
-                    NSView *content = ((NSGlassEffectView *)glass).contentView;
-                    if (content.layer && !content.isHidden) {
-                        NSRect frame = [content convertRect:content.bounds toView:view];
-                        if (view.isFlipped) {
-                            frame.origin.y = NSHeight(view.bounds) - NSMaxY(frame);
-                        }
-                        CGContextSaveGState(ctx);
-                        CGContextTranslateCTM(ctx, NSMinX(frame), NSMinY(frame));
-                        [content.layer renderInContext:ctx];
-                        CGContextRestoreGState(ctx);
+            // Keep rows under toolbars and headers covered in the model tree.
+            CALayer *fill = [CALayer layer];
+            fill.frame = frame;
+            fill.zPosition = z;
+            fill.backgroundColor = fillColor;
+            [fills addObject:fill];
+            [backdrop.superlayer insertSublayer:fill above:backdrop];
+        }
+        for (NSView *glass in glassViews) {
+            glass.layer.hidden = YES;
+        }
+        [layer renderInContext:ctx];
+        // Draw the content of each glass view on top of the flat background.
+        for (NSView *glass in glassViews) {
+            glass.layer.hidden = NO;
+            if (@available(macOS 26.0, *)) {
+                NSView *content = ((NSGlassEffectView *)glass).contentView;
+                if (content.layer && !content.isHidden) {
+                    NSRect frame = [content convertRect:content.bounds toView:view];
+                    if (view.isFlipped) {
+                        frame.origin.y = NSHeight(view.bounds) - NSMaxY(frame);
                     }
+                    if (!VibeUsableRect(frame)) {
+                        (*skipped)++;
+                        continue;
+                    }
+                    CGContextSaveGState(ctx);
+                    CGContextTranslateCTM(ctx, NSMinX(frame), NSMinY(frame));
+                    [content.layer renderInContext:ctx];
+                    CGContextRestoreGState(ctx);
                 }
             }
-            [fills makeObjectsPerformSelector:@selector(removeFromSuperlayer)];
-            for (CALayer *backdrop in backdrops) {
-                backdrop.hidden = NO;
-            }
-            [CATransaction commit];
+        }
+    }
+    @finally {
+        CGColorRelease(fillColor);
+        [fills makeObjectsPerformSelector:@selector(removeFromSuperlayer)];
+        // Both collectors only record visible layers.
+        for (CALayer *backdrop in backdrops) backdrop.hidden = NO;
+        for (NSView *glass in glassViews) glass.layer.hidden = NO;
+        [CATransaction commit];
+    }
+}
+
+BOOL VibeDebugRenderWindow(NSWindow *window, NSString *path) {
+    return VibeDebugRenderWindowWithReport(window, path, NULL);
+}
+
+BOOL VibeDebugRenderWindowWithReport(NSWindow *window, NSString *path, NSUInteger *skippedLayers) {
+    NSUInteger skipped = 0;
+    CGContextRef ctx = NULL;
+    CGImageRef image = NULL;
+    @try {
+        NSView *view = window.contentView.superview ?: window.contentView;
+        CGFloat scale = window.backingScaleFactor;
+        if (!view || !VibeUsableRect(view.bounds) || !isfinite(scale) || scale <= 0) {
+            return NO;
+        }
+        CGFloat width = round(view.bounds.size.width * scale);
+        CGFloat height = round(view.bounds.size.height * scale);
+        // Reject empty and overflowing bitmaps before converting to size_t.
+        if (width < 1 || height < 1 || width * height >= (CGFloat)(SIZE_MAX / 4)) {
+            return NO;
+        }
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        ctx = CGBitmapContextCreate(NULL, (size_t)width, (size_t)height, 8, 0, space,
+                (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+        CGColorSpaceRelease(space);
+        if (!ctx) return NO;
+        CGContextScaleCTM(ctx, scale, scale);
+        CGFloat gray = window.effectiveAppearance.isDark ? 0.1 : 0.95;
+        CGContextSetGrayFillColor(ctx, gray, 1.0);
+        CGContextFillRect(ctx, view.bounds);
+        if (view.layer) {
+            [window displayIfNeeded];
+            VibeRenderLayers(view, view.layer, ctx, gray, &skipped);
         }
         else {
-            // The presentation tree captures animations mid-flight.
-            CALayer *presentation = layer.presentationLayer ?: layer;
-            [presentation renderInContext:ctx];
+            NSGraphicsContext *gc = [NSGraphicsContext graphicsContextWithCGContext:ctx flipped:NO];
+            [NSGraphicsContext saveGraphicsState];
+            @try {
+                [NSGraphicsContext setCurrentContext:gc];
+                [view displayRectIgnoringOpacity:view.bounds inContext:gc];
+            }
+            @finally {
+                [NSGraphicsContext restoreGraphicsState];
+            }
         }
+        image = CGBitmapContextCreateImage(ctx);
+        return image && VibeDebugWritePNG(image, scale, path);
     }
-    else {
-        NSGraphicsContext *gc = [NSGraphicsContext graphicsContextWithCGContext:ctx flipped:NO];
-        [NSGraphicsContext saveGraphicsState];
-        [NSGraphicsContext setCurrentContext:gc];
-        [view displayRectIgnoringOpacity:view.bounds inContext:gc];
-        [NSGraphicsContext restoreGraphicsState];
-    }
-    CGImageRef image = CGBitmapContextCreateImage(ctx);
-    CGContextRelease(ctx);
-    if (!image) {
-        LogError(@"Debug screenshot: image creation failed");
+    @catch (NSException *exception) {
+        LogError(@"Debug screenshot failed: %@", exception.name);
         return NO;
     }
-    BOOL written = VibeDebugWritePNG(image, scale, path);
-    CGImageRelease(image);
-    if (written) {
-        LogInfo(@"Debug screenshot written to %@", path);
+    @finally {
+        if (skippedLayers) *skippedLayers = skipped;
+        if (image) CGImageRelease(image);
+        if (ctx) CGContextRelease(ctx);
     }
-    else {
-        LogError(@"Debug screenshot: PNG write to %@ failed", path);
-    }
-    return written;
 }
 
 BOOL VibeDebugWritePNG(CGImageRef image, CGFloat scale, NSString *path) {

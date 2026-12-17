@@ -150,7 +150,14 @@ static void VibeHandleOneDebugCommandFile(NSString *path) {
     // Before the verb runs, so one that hangs or crashes has still logged it.
     LogInfo(@"Debug command %@: %@", VibeDebugLogTag(commandId), [args componentsJoinedByString:@" "]);
     VibeDebugCommandPickedUp(commandId);
-    NSString *response = gExecutor(args, commandId);
+    NSString *response;
+    @try {
+        response = gExecutor(args, commandId);
+    }
+    @catch (NSException *exception) {
+        // A reason can include private arguments. Return only the exception name.
+        response = VibeErrorJSON(@"%@ raised %@", args.firstObject, exception.name);
+    }
     if (response) {
         VibeWriteDebugResponse(commandId, response);
     }
@@ -218,15 +225,19 @@ static void VibeHandleDebugCommandFiles(void) {
         return;
     }
     gDraining = YES;
-    VibeRemoveDebugChannelFiles(@[@"response", @"screenshot"],
-                                [NSDate dateWithTimeIntervalSinceNow:-kVibeDebugAbandonedFileAge]);
-    do {
-        gDrainAgain = NO;
-        for (NSURL *url in VibeDebugChannelFiles(@[@"command"])) {
-            VibeHandleOneDebugCommandFile(url.path);
-        }
-    } while (gDrainAgain);
-    gDraining = NO;
+    @try {
+        VibeRemoveDebugChannelFiles(@[@"response", @"screenshot"],
+                                    [NSDate dateWithTimeIntervalSinceNow:-kVibeDebugAbandonedFileAge]);
+        do {
+            gDrainAgain = NO;
+            for (NSURL *url in VibeDebugChannelFiles(@[@"command"])) {
+                VibeHandleOneDebugCommandFile(url.path);
+            }
+        } while (gDrainAgain);
+    }
+    @finally {
+        gDraining = NO;
+    }
 }
 
 // TRAP: a main-queue block that runs a modal loop, as an alert's runModal
