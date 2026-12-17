@@ -116,7 +116,7 @@ At steps finer than 16 frames, Detailed widens each span toward the midpoints of
 
 **The base renderer owns the window.** It hands the window to the morph engine with the size, so a scroll alone redraws. It dips a step style's columns for the convert sweep. It refills the columns when deep zoom's blocks land in the waveform's detail, and they ease to the finer picture.
 
-**Each style says how deep a zoom may show it** (`minimumFramesPerPointForWaveform:`). The bar styles stop where their 1,024 bars stop growing in number, since past that they only widen. 3-Band, Spectrum, and Wiggle stop at a bin a point. The Detailed types reach the stream's own frames once the waveform is complete.
+**Each style says how deep a zoom may show it** (`minimumFramesPerPointForWaveform:`). The bar styles stop where their 1,024 bars stop growing in number, since past that they only widen. 3-Band, Spectrum, and Wiggle normally stop at a bin a point. A centered view that loads detail blocks can call `enableSampleTrace` on a band renderer before the first waveform. It reads samples on a complete waveform once a bin spans more than a point. At four points per bin, Spectrum draws the signed samples in its band colors, and 3-Band overlays them on dimmed rings. The Detailed types reach the stream's own frames once the waveform is complete.
 
 `WaveformZoomMath.h` is the zoom floor of the iOS scrubber, `waveform/WaveformView`'s. It sits here because three renderers read it.
 

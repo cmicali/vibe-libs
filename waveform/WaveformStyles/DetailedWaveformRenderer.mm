@@ -289,9 +289,6 @@ CGImageRef VibeDetailedRaster::drawWiggle(const VibeDetailedLook &look, const st
     // lit slice is the waveform, not a line over it.
     CALayer *_hoverColumn;
 
-    // Kept across fills, so none allocates.
-    std::vector<wavecore::Column> _columns;
-    std::vector<float> _levels;
     std::shared_ptr<VibeDetailedRaster> _raster;
 }
 
@@ -506,15 +503,11 @@ CGImageRef VibeDetailedRaster::drawWiggle(const VibeDetailedLook &look, const st
     }
 }
 
-// Short files can have single-frame bins. Their sample trace needs a column
-// a pixel just as the trace read from a longer file's detail does.
-static constexpr double kTraceFrames = 16;
-
 - (double)columnsPerPixelForWaveform:(AudioWaveform *)waveform width:(CGFloat)width {
     double density = [self columnsPerPoint] / _pixels.scale;
     if (!waveform || waveform->totalFrames() <= 0 || width <= 0) return density;
     double framesPerPixel = (double)waveform->totalFrames() / (width * _pixels.scale);
-    double framesPerColumn = fmin(fmax(waveform->binFrames(), kTraceFrames), framesPerPixel);
+    double framesPerColumn = fmin(fmax(waveform->binFrames(), kVibeTraceFrames), framesPerPixel);
     return fmin(density, framesPerPixel / framesPerColumn);
 }
 
@@ -538,80 +531,8 @@ static constexpr double kTraceFrames = 16;
         for (NSUInteger i = 0; i < count; i++) out[i * 2] = 0;
         return;
     }
-    // Each column keeps its own min and max, scaled so the peaks draw the
-    // level around them: DC-offset asymmetry and fine texture survive. The
-    // level is the loudest window of each column on a coarser grid, read
-    // linearly between that grid's centers, so no edge of it shows when
-    // zoomed in.
-    double total = (double)waveform->totalFrames();
-    // Read past the visible window so the same trace draws through a scroll.
-    float reach = [self columnsPerPoint] > 0 ? (float)std::clamp(kTraceFrames / frames - 1, 0.0, 1.0) : 0;
-    size_t before = reach > 0 && first > 0 ? 1 : 0;
-    size_t after = reach > 0 && (first + (int64_t)count) * frames < total ? 1 : 0;
-    _columns.resize(before + count + after);
-    waveform->columns(frames, first - (int64_t)before, _columns.size(), _columns.data());
-    double levelFrames = fmax(frames * [self levelColumnsPerColumn], total / kVibeWaveformLevelColumns);
-    double firstLevel = fmax(0, floor(((double)first + 0.5) * frames / levelFrames - 0.5));
-    double endLevel = fmin(ceil(total / levelFrames),
-                           floor(((double)first + count - 0.5) * frames / levelFrames - 0.5) + 2);
-    size_t levelCount = endLevel > firstLevel ? (size_t)(endLevel - firstLevel) : 0;
-    if (levelCount == 0) {
-        std::fill(out, out + count * 2, 0.0f);
-        return;
-    }
-    _levels.resize(levelCount);
-    [self fillLevels:_levels.data() stride:1 framesPerColumn:levelFrames first:(int64_t)firstLevel count:levelCount
-            waveform:waveform];
-    const float *levels = _levels.data();
-    const wavecore::Column *levelColumns = _fillColumns.data();
-    for (NSUInteger i = 0; i < count; i++) {
-        wavecore::ColumnPair pair = wavecore::ColumnPairAroundFrame(((double)first + i + 0.5) * frames, levelFrames,
-                                                                    (int64_t)firstLevel, levelCount);
-        size_t left = pair.left, right = pair.right;
-        float toRight = pair.toRight;
-        float leftPeak = levelColumns[left].extent(), rightPeak = levelColumns[right].extent();
-        float leftGain = leftPeak > 0 ? levels[left] / leftPeak : 0;
-        float rightGain = rightPeak > 0 ? levels[right] / rightPeak : 0;
-        // Silence has no shape to scale: the music beside it reaches across.
-        if (leftPeak == 0) {
-            leftGain = rightGain;
-        } else if (rightPeak == 0) {
-            rightGain = leftGain;
-        }
-        // TRAP: the gain is the level over its peak, and a column scales its
-        // own peaks by it, capped at the louder level beside it. A column
-        // holding a transient then draws the transient's level, and the quiet
-        // columns beside it stay quiet. Scaled to the level directly, they
-        // would be drawn up to the transient's.
-        size_t index = before + i;
-        float lo = _columns[index].lo, hi = _columns[index].hi;
-        if (reach > 0) {
-            // Widen toward the trace on each side. A centered transient's
-            // neighbours keep their heights because its midpoint is zero.
-            const auto &previous = _columns[index > 0 ? index - 1 : 0];
-            const auto &next = _columns[std::min(index + 1, _columns.size() - 1)];
-            float a = (previous.lo + previous.hi) * 0.5f;
-            float b = (next.lo + next.hi) * 0.5f;
-            lo += reach * (std::min({lo, a, b}) - lo);
-            hi += reach * (std::max({hi, a, b}) - hi);
-        }
-        float extent = fmaxf(fabsf(lo), fabsf(hi));
-        float gain = leftGain + (rightGain - leftGain) * toRight;
-        float scale = extent > 0 ? fminf(gain, fmaxf(levels[left], levels[right]) / extent) : 0;
-        out[i * 2] = lo * scale;
-        out[i * 2 + 1] = hi * scale;
-    }
-}
-
-// TRAP: the level grid is never finer than kLevelPixels. Its levels change
-// from column to column, and finer than a pixel they alias into a comb that
-// slides as a resize moves it. A multiple of the step's own columns, so a
-// step keeps one grid at every width.
-static const double kLevelPixels = 4;
-
-- (double)levelColumnsPerColumn {
-    double columnsPerPixel = [self columnsPerPoint] / _pixels.scale;
-    return columnsPerPixel > 0 ? kLevelPixels * columnsPerPixel : 1;
+    [self fillTrace:out stride:2 framesPerColumn:frames first:first count:count
+     columnsPerPixel:[self columnsPerPoint] / _pixels.scale waveform:waveform];
 }
 
 - (void)backingScaleDidChange {
@@ -632,9 +553,7 @@ static const double kLevelPixels = 4;
     float opacity = count > 0 ? 1 : 0;
     if (count == 0) {
         // Nothing to draw: nothing kept at the size of the waveform last drawn.
-        std::vector<wavecore::Column>().swap(_columns);
-        std::vector<wavecore::Column>().swap(_fillColumns);
-        std::vector<float>().swap(_levels);
+        [self clearTrace];
     } else if (look.pixels.width() > 0 && look.pixels.height > 0) {
         if (_wiggle) {
             opacity = [self wiggleOpacityForSamples:samples];

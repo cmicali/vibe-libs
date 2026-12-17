@@ -1396,6 +1396,49 @@ static CGFloat VibeInkAt(const VibeTestPicture &picture, size_t x) {
     return ink;
 }
 
+- (void)testBandZoomKeepsTheRingsOrColorsTheSignedTrace {
+    for (NSString *style in @[@"spectrum", @"three_band"]) {
+        AudioWaveform wave(64, true, 44100);
+        double bands[] = {8, 1, .25};
+        for (int i = 0; i < 128; i++) wave.appendBin(-.5, .5, 16, bands, 64);
+        wave.markComplete();
+        ThreeBandWaveformRenderer *renderer = (ThreeBandWaveformRenderer *)[self rendererForStyle:style];
+        [renderer enableSampleTrace];
+        renderer.parentLayer.contentsScale = 2;
+        auto draw = [&](CGFloat width) {
+            renderer.parentLayer.bounds = CGRectMake(0, 0, width, 80);
+            [renderer updateWaveform:renderer.parentLayer.bounds progress:1 waveform:&wave];
+            [renderer settleMorphImmediately];
+            return VibeThreeBandPicture(renderer);
+        };
+        draw(128);
+        XCTAssertFalse(renderer.readsSampleTrace);
+        XCTAssertTrue(wave.detail().takeLackedBlocks().empty());
+        auto waiting = draw(512);
+        XCTAssertTrue(renderer.readsSampleTrace);
+        XCTAssertFalse(wave.detail().takeLackedBlocks().empty());
+        wave.detail().insertBlock(0, std::vector<float>(8192, .35f));
+        auto loaded = draw(512);
+        XCTAssertFalse(loaded.pixels == waiting.pixels);
+        XCTAssertEqual(loaded.width, 1024u);
+        if (loaded.width != 1024) continue;
+        if ([style isEqual:@"spectrum"]) {
+            XCTAssertLessThan(CGRectGetHeight(VibeLitBounds(loaded)), 3);
+            XCTAssertGreaterThan(CGRectGetMinY(VibeLitBounds(loaded)), 40);
+            bool keptColor = false;
+            for (size_t row = 0; row < loaded.height; row++) {
+                if (loaded.alpha(512, row) == 255 && loaded.rgb(512, row) == waiting.rgb(512, 80)) keptColor = true;
+            }
+            XCTAssertTrue(keptColor);
+        } else {
+            XCTAssertGreaterThan(VibeInkAt(loaded, 512), 30);
+            XCTAssertGreaterThan(loaded.alpha(512, 80), 0u);
+        }
+        draw(128);
+        XCTAssertTrue(draw(512).pixels == loaded.pixels);
+    }
+}
+
 // A kick whose peaks jump at once while its low band builds over 12 bins,
 // 70 ms. At deep zoom both styles take the peaks' shape, so the kick stands at
 // nearly full height from the attack. The bins before it stay quiet.

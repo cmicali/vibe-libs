@@ -50,6 +50,17 @@ static std::unique_ptr<Summary> VibeLevelSummary(const std::vector<float> &meanS
 
 #pragma mark - Bins
 
+- (void)testBandsKeepFinerBinsWithinTheSameBudget {
+    constexpr int song = 300 * 44100;
+    SummaryBuilder bands(true, song, 44100);
+    SummaryBuilder mix(false, song, 44100);
+    XCTAssertEqual(bands.finish(true)->binFrames(), 64u);
+    XCTAssertEqual(mix.finish(true)->binFrames(), 256u);
+    XCTAssertEqual(wavecore::BinFramesForLength(600 * 44100, true), 128u);
+    XCTAssertEqual(wavecore::BinFramesForLength(3600 * 44100, true), 1024u);
+    XCTAssertEqual(wavecore::BinFramesForLength(4410, true), 1u);
+}
+
 // Short files take finer bins, so even a one-shot draws at sample detail.
 - (void)testShortFilesTakeFinerBins {
     XCTAssertEqual(wavecore::BinFramesForLength(60 * 44100), 256u);

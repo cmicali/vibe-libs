@@ -40,8 +40,8 @@ const float *MixToMono(const float *samples, float *scratch, size_t frames, uint
 // Each pyramid level's bins hold this many of the level below.
 static constexpr size_t kFanout = 4;
 
-uint32_t BinFramesForLength(int64_t frames) {
-    uint32_t bin = kBaseBinFrames;
+uint32_t BinFramesForLength(int64_t frames, bool bands) {
+    uint32_t bin = bands ? kBandBinFrames : kBaseBinFrames;
     while (bin > 1 && frames > 0 && frames / bin < kMinimumBins) {
         bin >>= 1;
     }
@@ -814,7 +814,7 @@ std::unique_ptr<Summary> Summary::decode(const void *bytes, size_t length) {
 #pragma mark - Builder
 
 SummaryBuilder::SummaryBuilder(bool bands, int64_t expectedFrames, double sampleRate)
-        : summary_(std::make_unique<Summary>(BinFramesForLength(expectedFrames), bands, sampleRate)) {
+        : summary_(std::make_unique<Summary>(BinFramesForLength(expectedFrames, bands), bands, sampleRate)) {
     summary_->setTotalFrames(expectedFrames);
     // At most kMaximumBins, however long a length claims to be.
     summary_->reserve(summary_->base_, size_t(std::max<int64_t>(expectedFrames, 0) / summary_->binFrames() + 1));
