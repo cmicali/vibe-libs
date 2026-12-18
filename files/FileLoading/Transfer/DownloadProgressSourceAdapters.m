@@ -11,6 +11,7 @@
 #import "VibeMacros.h"
 
 #include <errno.h>
+#include <stdatomic.h>
 #include <sys/stat.h>
 
 static const NSTimeInterval kPollIntervalSeconds = 0.25;
@@ -53,13 +54,16 @@ static NSString *VibeDownloadingStatus(NSURL *url) {
     NSString *path = _path;
     NSURL *url = _url;
     __weak DownloadAllocatedSizeSource *weakSelf = self;
-    __block BOOL firstTick = YES;
+    // TRAP: a timer's ticks never overlap, but on a global queue each may run
+    // on another thread, in an order Thread Sanitizer can't see. The flag
+    // shared between them is atomic.
+    __block atomic_bool logged = false;
     dispatch_source_set_event_handler(_timer, ^{
+        BOOL firstTick = !atomic_exchange_explicit(&logged, true, memory_order_relaxed);
         struct stat st;
         if (stat(path.fileSystemRepresentation, &st) != 0) {
             int statErrno = errno;
             if (firstTick) {
-                firstTick = NO;
                 LogInfo(@"Download progress: cannot stat %@ (errno=%d)",
                         path.lastPathComponent, statErrno);
             }
@@ -67,7 +71,6 @@ static NSString *VibeDownloadingStatus(NSURL *url) {
         }
         if (st.st_size <= 0) {
             if (firstTick) {
-                firstTick = NO;
                 LogInfo(@"Download progress: %@ reports no size yet (flags=0x%x)",
                         path.lastPathComponent, st.st_flags);
             }
@@ -88,7 +91,6 @@ static NSString *VibeDownloadingStatus(NSURL *url) {
             allocated = (long long)stream.diskBytes;
         }
         if (firstTick) {
-            firstTick = NO;
             LogInfo(@"Download progress: first poll %@ — size=%lld allocated=%lld dataless=%d flags=0x%x status=%@",
                     path.lastPathComponent, logical, allocated, dataless,
                     st.st_flags, VibeDownloadingStatus(url));
