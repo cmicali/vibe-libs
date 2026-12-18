@@ -251,6 +251,24 @@
     [self waitForExpectations:@[silent] timeout:0.4];
 }
 
+// Each tick reads what the first wrote. Under make test-tsan, ticks on
+// different threads with no order between them report a race.
+- (void)testTicksOnManySourcesShareNoUnorderedState {
+    NSURL *url = [self URLNamed:@"missing.bin"];
+    for (NSUInteger i = 0; i < 16; i++) {
+        DownloadAllocatedSizeSource *source = [[DownloadAllocatedSizeSource alloc]
+                initWithURL:url handler:^(float fraction, BOOL materialized, BOOL dataless,
+                                          long long allocatedBytes, long long logicalBytes) {
+            XCTFail(@"A missing file reports no sample");
+        }];
+        [_sources addObject:source];
+        [source start];
+    }
+    XCTestExpectation *ticks = [self expectationWithDescription:@"several ticks"];
+    ticks.inverted = YES;
+    [self waitForExpectations:@[ticks] timeout:0.8];
+}
+
 // A remote placeholder is the app's own, so iCloud is never asked about it.
 - (void)testRemotePlaceholderNeverActivatesICloudQuery {
     [PlaceholderFiles setRemotePlaceholderRoots:@[_fixtureDirectory]];
