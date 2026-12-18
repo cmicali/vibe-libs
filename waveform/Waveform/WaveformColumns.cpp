@@ -619,7 +619,9 @@ ColumnPlanes ColumnBuilder::take() {
         }
     }
     planes.bands.resize(bands_.size());
-    for (size_t b = 0; b < bands_.size(); b++) {
+    // TRAP: with no records, `records_.data()` may be null, and offsetting
+    // null is undefined even when nothing is read.
+    for (size_t b = 0; count > 0 && b < bands_.size(); b++) {
         const BandSlot &slot = bands_[b];
         ColumnPlanes::Band &band = planes.bands[b];
         band.peak.resize(count);

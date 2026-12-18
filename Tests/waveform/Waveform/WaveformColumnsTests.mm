@@ -452,6 +452,41 @@ ReferenceColumns Reference(const ColumnSpec &spec, double sampleRate, const std:
     XCTAssertEqual(Build(spec, 44100, {}).count(), 0u, @"none for an empty stream");
 }
 
+// A builder that closed no column finishes with none, its bands named and
+// empty. So does a take after the last. Undefined Behavior Sanitizer once
+// caught `take` offsetting the null pointer of the empty records.
+- (void)testAnEmptyBuilderFinishesWithNoColumns {
+    ColumnSpec spec = At150();
+    spec.lowPassHz = 150;
+    spec.bandSets = {ThreeBands(), {{0, 200, 2}}};
+    ColumnBuilder builder(spec, 44100);
+    ColumnPlanes planes = builder.finish();
+    XCTAssertEqual(planes.count(), 0u);
+    XCTAssertEqual(planes.first, 0);
+    XCTAssertTrue(planes.lowPass.empty());
+    XCTAssertEqual(planes.bands.size(), 4u);
+    for (const ColumnPlanes::Band &band : planes.bands) {
+        XCTAssertTrue(band.peak.empty());
+        XCTAssertTrue(band.lead.empty());
+    }
+
+    ColumnBuilder taken(spec, 44100);
+    std::vector<float> samples = Noise(1000, 5);
+    taken.append(samples.data(), samples.size());
+    XCTAssertEqual(taken.finish().count(), 4u);
+    ColumnPlanes after = taken.take();
+    XCTAssertEqual(after.count(), 0u);
+    XCTAssertEqual(after.first, 4);
+    XCTAssertEqual(after.bands.size(), 4u);
+
+    VibeWaveformColumnBuilder *face = [[VibeWaveformColumnBuilder alloc]
+        initWithSampleRate:44100 columnsPerSecond:150 lowPassHz:150
+                  bandSets:@[@[[VibeWaveformColumnBand bandFrom:0 to:300]]]];
+    VibeWaveformColumns *none = [face finish];
+    XCTAssertEqual(none.count, 0u);
+    XCTAssertEqual([none bandCountInSet:0], 1u);
+}
+
 // An hour at 44.1 kHz, 1,000 columns a second, ends exactly on its last
 // column: the starts are counted from frame 0, never summed.
 - (void)testALongStreamDoesNotDrift {
