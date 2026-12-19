@@ -92,6 +92,14 @@ static const NSTimeInterval kWaveformAdmissionGraceSeconds = 10.0;
 // failing to load, when nothing about it failed.
 static const NSUInteger kMaxRunningWaveformLookups = 2;
 
+// Urgent scans run this many at once. A scan's decode keeps about two cores
+// busy, its reads and its processing, so the width leaves the rest of the
+// machine to playback and the UI.
+static NSUInteger VibeUrgentScanWidth(void) {
+    const NSUInteger cores = NSProcessInfo.processInfo.activeProcessorCount;
+    return MIN((NSUInteger)4, MAX((NSUInteger)1, cores / 3));
+}
+
 // How long a request may sit parked on another request's path claim before the
 // UI is told it is not coming. The claim itself is not bounded — its worker may
 // be blocked in an uncancellable stat or open for the process's lifetime — but
@@ -196,13 +204,15 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
                 maximumRunningCount:1
                 maximumPendingCount:1
                 pendingGrace:kWaveformAdmissionGraceSeconds];
+        _urgentScanWidth = VibeUrgentScanWidth();
         _urgentScanScheduler = [[AudioWorkScheduler alloc]
                 initWithLabel:@"vibe-libs.waveformloading.urgent-scan"
                 qualityOfService:QOS_CLASS_USER_INITIATED
-                maximumRunningCount:1
-                maximumPendingCount:1
+                maximumRunningCount:_urgentScanWidth
+                maximumPendingCount:_urgentScanWidth
                 pendingGrace:kWaveformAdmissionGraceSeconds];
         _urgentScans = [NSMutableArray array];
+        _runningUrgentScans = [NSMutableSet set];
         _waitingScans = [NSMutableArray array];
         _scanPausesAsked = 0;
         _scanPauses = 0;
@@ -894,7 +904,7 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
 // same however long the line is.
 - (void)cancelScan:(VibeWaveformScanToken *)scan {
     dispatch_async(_scanQueue, ^{
-        if (self->_runningScan == scan || self->_runningUrgentScan == scan) {
+        if (self->_runningScan == scan || [self->_runningUrgentScans containsObject:scan]) {
             [scan.loader cancel];
         }
     });
@@ -914,7 +924,7 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
 // up or an urgent scan runs, and reads on once neither is.
 - (void)pauseOrResumeRunningScan {
     AudioWaveformLoader *loader = _runningScan.loader;
-    const BOOL pause = _scanForeground || _runningUrgentScan != nil;
+    const BOOL pause = _scanForeground || _runningUrgentScans.count > 0;
     if (!loader || pause == _runningScanPaused) {
         return;
     }
@@ -935,28 +945,34 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
         if ([self->_runningScan.key isEqualToString:key]) {
             [self->_runningScan.loader cancel];
         }
-        if ([self->_runningUrgentScan.key isEqualToString:key]) {
-            [self->_runningUrgentScan.loader cancel];
+        for (VibeWaveformScanToken *urgent in self->_runningUrgentScans) {
+            if ([urgent.key isEqualToString:key]) {
+                [urgent.loader cancel];
+            }
         }
     });
 }
 
-// On the scan queue. The urgent line's head starts first. Then one scan of
-// the line runs at a time, and none starts while an open the user waits on is
-// active or an urgent scan runs.
+// On the scan queue. The urgent line's oldest waiting scans start first, up
+// to its width. Then one scan of the line runs at a time, and none starts
+// while an open the user waits on is active or an urgent scan runs.
 - (void)admitScan {
-    if (!_runningUrgentScan) {
-        while (_urgentScans.firstObject.cancelled) {
-            [_urgentScans removeObjectAtIndex:0];
+    for (NSUInteger i = 0; i < _urgentScans.count && _runningUrgentScans.count < _urgentScanWidth;) {
+        VibeWaveformScanToken *urgent = _urgentScans[i];
+        if ([_runningUrgentScans containsObject:urgent]) {
+            i++;
         }
-        VibeWaveformScanToken *urgent = _urgentScans.firstObject;
-        if (urgent) {
-            _runningUrgentScan = urgent;
+        else if (urgent.cancelled) {
+            [_urgentScans removeObjectAtIndex:i];
+        }
+        else {
+            [_runningUrgentScans addObject:urgent];
             [self startScan:urgent];
+            i++;
         }
     }
     [self pauseOrResumeRunningScan];
-    if (_runningScan || _scanForeground || _runningUrgentScan) {
+    if (_runningScan || _scanForeground || _runningUrgentScans.count) {
         return;
     }
     while (_waitingScans.firstObject.cancelled) {
@@ -1055,20 +1071,20 @@ static BOOL VibeWaveformLoadDelivers(VibeWaveformAnalysis running, VibeWaveformS
              filed:(BOOL)filed {
     dispatch_async(_scanQueue, ^{
         const BOOL urgent = scan.urgent;
-        if ((urgent ? self->_runningUrgentScan : self->_runningScan) != scan) {
+        if (urgent ? ![self->_runningUrgentScans containsObject:scan] : self->_runningScan != scan) {
             return;
         }
-        NSMutableArray<VibeWaveformScanToken *> *line = urgent ? self->_urgentScans : self->_waitingScans;
         if (urgent) {
-            self->_runningUrgentScan = nil;
+            [self->_runningUrgentScans removeObject:scan];
         }
         else {
             self->_runningScan = nil;
         }
         scan.loader = nil;
         if (scan.cancelled || !yielded) {
-            NSCAssert(line.firstObject == scan, @"the running scan is the head");
-            [line removeObjectAtIndex:0];
+            NSMutableArray<VibeWaveformScanToken *> *line = urgent ? self->_urgentScans : self->_waitingScans;
+            NSCAssert(urgent ? [line containsObject:scan] : line.firstObject == scan, @"the running scan is in its line");
+            [line removeObjectIdenticalTo:scan];
         }
         if (!scan.cancelled && !yielded) {
             run_on_main_thread({

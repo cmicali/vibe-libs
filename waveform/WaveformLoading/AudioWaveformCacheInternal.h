@@ -66,12 +66,15 @@ static inline NSString *_Nullable VibeWaveformEntryKey(id<VibePlayableItem> trac
     // back is skipped when it reaches the head.
     NSMutableArray<VibeWaveformScanToken *> *_waitingScans;
     VibeWaveformScanToken           *_runningScan;
-    // The urgent scans: a line of their own, run one at a time on a lane at
-    // user-initiated priority, ahead of the line above and through the
-    // foreground. The line's running scan pauses while one runs.
+    // The urgent scans: a line of their own, run a few at once, oldest first,
+    // on a lane at user-initiated priority, ahead of the line above and
+    // through the foreground. The line's running scan pauses while any runs.
+    // A running urgent scan stays in its line until it completes or is
+    // cancelled.
     AudioWorkScheduler              *_urgentScanScheduler;
     NSMutableArray<VibeWaveformScanToken *> *_urgentScans;
-    VibeWaveformScanToken           *_runningUrgentScan;
+    NSMutableSet<VibeWaveformScanToken *> *_runningUrgentScans;
+    NSUInteger                      _urgentScanWidth;
     // Whether the line's running scan was last told to pause.
     BOOL                            _runningScanPaused;
     // The coordinator's foreground, as its last edge said.

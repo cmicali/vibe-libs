@@ -41,6 +41,10 @@ static std::atomic<double> sDebugDecodeSeconds{0};
     return _scanPauses.load(std::memory_order_relaxed);
 }
 
+- (NSUInteger)debugUrgentScanWidth {
+    return _urgentScanWidth;
+}
+
 - (NSUInteger)debugWaitingScans {
     __block NSUInteger waiting = 0;
     dispatch_sync(_scanQueue, ^{
