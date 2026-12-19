@@ -39,6 +39,9 @@ static inline NSString *_Nullable VibeWaveformEntryKey(id<VibePlayableItem> trac
 @property (nonatomic) BOOL resultsOnly;
 // Asked with urgent: it waits in the urgent line, not the scans' line.
 @property (nonatomic) BOOL urgent;
+// Asked ahead of its caller's need, until the caller waits on it: it waits
+// behind every urgent scan someone waits on.
+@property (nonatomic) BOOL ahead;
 // done is filed for a scan, and analyzed for a scan for results alone.
 @property (nonatomic, copy, nullable) void (^completion)(BOOL done);
 @property (atomic) BOOL cancelled;
