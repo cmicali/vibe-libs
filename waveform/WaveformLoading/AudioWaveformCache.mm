@@ -957,18 +957,12 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
 // to its width. Then one scan of the line runs at a time, and none starts
 // while an open the user waits on is active or an urgent scan runs.
 - (void)admitScan {
-    for (NSUInteger i = 0; i < _urgentScans.count && _runningUrgentScans.count < _urgentScanWidth;) {
-        VibeWaveformScanToken *urgent = _urgentScans[i];
-        if ([_runningUrgentScans containsObject:urgent]) {
-            i++;
-        }
-        else if (urgent.cancelled) {
-            [_urgentScans removeObjectAtIndex:i];
-        }
-        else {
+    while (_urgentScans.count && _runningUrgentScans.count < _urgentScanWidth) {
+        VibeWaveformScanToken *urgent = _urgentScans.firstObject;
+        [_urgentScans removeObjectAtIndex:0];
+        if (!urgent.cancelled) {
             [_runningUrgentScans addObject:urgent];
             [self startScan:urgent];
-            i++;
         }
     }
     [self pauseOrResumeRunningScan];
@@ -1063,8 +1057,8 @@ static BOOL VibeWaveformLoadDelivers(VibeWaveformAnalysis running, VibeWaveformS
     });
 }
 
-// Any thread, once the scan's work has returned. A scan turned back stays at
-// the head, to start again from its start.
+// Any thread, once the scan's work has returned. A scan turned back stays at,
+// or goes back to, the head of its line, to start again from its start.
 - (void)finishScan:(VibeWaveformScanToken *)scan
            yielded:(BOOL)yielded
           waveform:(CodableAudioWaveform *)waveform
@@ -1074,17 +1068,19 @@ static BOOL VibeWaveformLoadDelivers(VibeWaveformAnalysis running, VibeWaveformS
         if (urgent ? ![self->_runningUrgentScans containsObject:scan] : self->_runningScan != scan) {
             return;
         }
+        scan.loader = nil;
         if (urgent) {
             [self->_runningUrgentScans removeObject:scan];
+            if (yielded && !scan.cancelled) {
+                [self->_urgentScans insertObject:scan atIndex:0];
+            }
         }
         else {
             self->_runningScan = nil;
-        }
-        scan.loader = nil;
-        if (scan.cancelled || !yielded) {
-            NSMutableArray<VibeWaveformScanToken *> *line = urgent ? self->_urgentScans : self->_waitingScans;
-            NSCAssert(urgent ? [line containsObject:scan] : line.firstObject == scan, @"the running scan is in its line");
-            [line removeObjectIdenticalTo:scan];
+            if (scan.cancelled || !yielded) {
+                NSCAssert(self->_waitingScans.firstObject == scan, @"the running scan is the head");
+                [self->_waitingScans removeObjectAtIndex:0];
+            }
         }
         if (!scan.cancelled && !yielded) {
             run_on_main_thread({

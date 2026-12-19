@@ -69,8 +69,7 @@ static inline NSString *_Nullable VibeWaveformEntryKey(id<VibePlayableItem> trac
     // The urgent scans: a line of their own, run a few at once, oldest first,
     // on a lane at user-initiated priority, ahead of the line above and
     // through the foreground. The line's running scan pauses while any runs.
-    // A running urgent scan stays in its line until it completes or is
-    // cancelled.
+    // A scan leaves the urgent line when it starts.
     AudioWorkScheduler              *_urgentScanScheduler;
     NSMutableArray<VibeWaveformScanToken *> *_urgentScans;
     NSMutableSet<VibeWaveformScanToken *> *_runningUrgentScans;
