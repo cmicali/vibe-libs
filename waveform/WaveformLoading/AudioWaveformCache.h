@@ -169,7 +169,7 @@ typedef VibeWaveformAnalysis (^VibeWaveformAnalysisProvider)(void);
 // Main thread. Drops the completion. A running decode is cancelled outright.
 - (void)cancel;
 
-// Main thread. A scan asked ahead that still waits moves ahead of every scan
+// Any thread. A scan asked ahead that still waits moves ahead of every scan
 // asked ahead, as a scan someone waits on. A running scan is left as it is.
 - (void)waitedOn;
 

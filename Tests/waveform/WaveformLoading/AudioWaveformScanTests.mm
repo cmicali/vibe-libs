@@ -363,8 +363,6 @@ static const double kThrottledSeconds = 8;
     XCTAssertTrue(WaveformSpinUntil(^BOOL { return lineFiled; }));
 }
 
-// Urgent scans run a few at once, the oldest first. Paced decodes overlap, so
-// the width fills.
 // Fills the urgent width with scans asked ahead, queues the width's again
 // behind them, then makes a scan someone waits on with make. With every decode
 // paced, the scans run in waves, so a scan that waited behind all those asked
@@ -417,6 +415,8 @@ static const double kThrottledSeconds = 8;
     }];
 }
 
+// Urgent scans run a few at once, the oldest first. Paced decodes overlap, so
+// the width fills.
 - (void)testUrgentScansRunAFewAtOnceOldestFirst {
     const NSUInteger width = _cache.debugUrgentScanWidth;
     XCTAssertGreaterThanOrEqual(width, 1u);

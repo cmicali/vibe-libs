@@ -61,7 +61,7 @@ static NSString *VibeWaveformClaimKey(id<VibePlayableItem> track) {
 - (void)settleClaim:(VibeWaveformLoadClaim *)claim;
 - (void)deliverResults:(CodableAudioWaveform *)waveform forTrack:(id<VibePlayableItem>)track;
 - (void)cancelScan:(VibeWaveformScanToken *)scan;
-- (void)hurryScan:(VibeWaveformScanToken *)scan;
+- (void)waitedOnScan:(VibeWaveformScanToken *)scan;
 @end
 
 @implementation VibeWaveformScanToken
@@ -76,7 +76,7 @@ static NSString *VibeWaveformClaimKey(id<VibePlayableItem> track) {
 }
 
 - (void)waitedOn {
-    [self.cache hurryScan:self];
+    [self.cache waitedOnScan:self];
 }
 
 @end
@@ -217,6 +217,7 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
                 maximumPendingCount:_urgentScanWidth
                 pendingGrace:kWaveformAdmissionGraceSeconds];
         _urgentScans = [NSMutableArray array];
+        _aheadScans = [NSMutableArray array];
         _runningUrgentScans = [NSMutableSet set];
         _waitingScans = [NSMutableArray array];
         _scanPausesAsked = 0;
@@ -906,46 +907,23 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
             [coordinator addObserver:self];
             self->_scanForeground = coordinator.isForegroundTransferActive;
         }
-        if (!urgent) {
-            [self->_waitingScans addObject:scan];
-        }
-        else if (ahead) {
-            [self->_urgentScans addObject:scan];
-        }
-        else {
-            [self queueWaitedOnScan:scan];
-        }
+        [!urgent ? self->_waitingScans : ahead ? self->_aheadScans : self->_urgentScans addObject:scan];
         [self admitScan];
     });
     return scan;
 }
 
-// On the scan queue. Where the urgent line's scans asked ahead start, behind
-// every scan someone waits on.
-- (NSUInteger)firstScanAhead {
-    NSUInteger index = [_urgentScans indexOfObjectPassingTest:^BOOL(VibeWaveformScanToken *waiting, NSUInteger i, BOOL *stop) {
-        return waiting.ahead;
-    }];
-    return index == NSNotFound ? _urgentScans.count : index;
-}
-
-// On the scan queue. A scan someone waits on goes behind the others someone
-// waits on, and ahead of every scan asked ahead.
-- (void)queueWaitedOnScan:(VibeWaveformScanToken *)scan {
-    [_urgentScans insertObject:scan atIndex:[self firstScanAhead]];
-}
-
 // Any thread, through the token.
-- (void)hurryScan:(VibeWaveformScanToken *)scan {
+- (void)waitedOnScan:(VibeWaveformScanToken *)scan {
     dispatch_async(_scanQueue, ^{
         if (!scan.ahead) {
             return;
         }
         scan.ahead = NO;
-        NSUInteger index = [self->_urgentScans indexOfObjectIdenticalTo:scan];
+        NSUInteger index = [self->_aheadScans indexOfObjectIdenticalTo:scan];
         if (index != NSNotFound) {
-            [self->_urgentScans removeObjectAtIndex:index];
-            [self queueWaitedOnScan:scan];
+            [self->_aheadScans removeObjectAtIndex:index];
+            [self->_urgentScans addObject:scan];
         }
     });
 }
@@ -1007,9 +985,10 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
 // to its width. Then one scan of the line runs at a time, and none starts
 // while an open the user waits on is active or an urgent scan runs.
 - (void)admitScan {
-    while (_urgentScans.count && _runningUrgentScans.count < _urgentScanWidth) {
-        VibeWaveformScanToken *urgent = _urgentScans.firstObject;
-        [_urgentScans removeObjectAtIndex:0];
+    while ((_urgentScans.count || _aheadScans.count) && _runningUrgentScans.count < _urgentScanWidth) {
+        NSMutableArray<VibeWaveformScanToken *> *line = _urgentScans.count ? _urgentScans : _aheadScans;
+        VibeWaveformScanToken *urgent = line.firstObject;
+        [line removeObjectAtIndex:0];
         if (!urgent.cancelled) {
             [_runningUrgentScans addObject:urgent];
             [self startScan:urgent];
@@ -1122,7 +1101,7 @@ static BOOL VibeWaveformLoadDelivers(VibeWaveformAnalysis running, VibeWaveformS
         if (urgent) {
             [self->_runningUrgentScans removeObject:scan];
             if (yielded && !scan.cancelled) {
-                [self->_urgentScans insertObject:scan atIndex:scan.ahead ? [self firstScanAhead] : 0];
+                [scan.ahead ? self->_aheadScans : self->_urgentScans insertObject:scan atIndex:0];
             }
         }
         else {
