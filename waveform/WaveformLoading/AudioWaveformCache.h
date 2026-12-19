@@ -134,8 +134,8 @@ typedef VibeWaveformAnalysis (^VibeWaveformAnalysisProvider)(void);
 // goes ahead of every scan in the scans' line, runs at user-initiated
 // priority, and doesn't wait for an open the user waits on. The line's
 // running scan pauses while it runs, then reads on from where it stopped, so
-// its results are still the whole file's. Urgent scans run one at a time, in
-// the order asked.
+// its results are still the whole file's. Urgent scans run a few at once, the
+// oldest first (AGENTS.md).
 - (VibeWaveformScanToken *)scanResultsForTrack:(id<VibePlayableItem>)track
                                         urgent:(BOOL)urgent
                                     completion:(void (^)(BOOL analyzed))completion;
