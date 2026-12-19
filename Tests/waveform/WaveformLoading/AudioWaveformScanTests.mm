@@ -363,6 +363,58 @@ static const double kThrottledSeconds = 8;
     XCTAssertTrue(WaveformSpinUntil(^BOOL { return lineFiled; }));
 }
 
+// Fills the urgent width with scans asked ahead, queues the width's again
+// behind them, then makes a scan someone waits on with make. With every decode
+// paced, the scans run in waves, so a scan that waited behind all those asked
+// ahead would finish alone, last.
+- (void)checkAWaitedOnScanGoesAheadOfScansAskedAhead:(VibeWaveformScanToken *(^)(NSArray<VibeWaveformScanToken *> *ahead,
+                                                                                 NSMutableArray<VibeTestTrack *> *tracks,
+                                                                                 NSMutableArray<VibeTestTrack *> *finished))make {
+    const NSUInteger width = _cache.debugUrgentScanWidth;
+    NSTimeInterval pace = AudioWaveformCache.debugDecodeSeconds;
+    AudioWaveformCache.debugDecodeSeconds = 0.5;
+    NSMutableArray<VibeTestTrack *> *tracks = [NSMutableArray array], *finished = [NSMutableArray array];
+    NSMutableArray<VibeWaveformScanToken *> *ahead = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 2 * width; i++) {
+        VibeTestTrack *track = [self trackNamed:[NSString stringWithFormat:@"ahead%lu.wav", (unsigned long)i] seconds:2];
+        [tracks addObject:track];
+        [ahead addObject:[_cache scanResultsAheadForTrack:track completion:^(BOOL analyzed) {
+            [finished addObject:track];
+        }]];
+    }
+    VibeWaveformScanToken *waited = make(ahead, tracks, finished);
+    XCTAssertTrue(WaveformSpinUntil(^BOOL { return finished.count == tracks.count; }));
+    AudioWaveformCache.debugDecodeSeconds = pace;
+    XCTAssertEqual(_observer.mostLive, width, @"the width's decodes at once, and no more");
+    VibeTestTrack *last = finished.lastObject;
+    XCTAssertNotNil(waited);
+    XCTAssertFalse([last.url.lastPathComponent hasPrefix:@"waited"], @"the waited-on scan didn't wait behind those asked ahead");
+}
+
+- (void)testAScanSomeoneWaitsOnGoesAheadOfScansAskedAhead {
+    [self checkAWaitedOnScanGoesAheadOfScansAskedAhead:^VibeWaveformScanToken *(NSArray *ahead, NSMutableArray *tracks,
+                                                                               NSMutableArray *finished) {
+        VibeTestTrack *track = [self trackNamed:@"waited.wav" seconds:2];
+        [tracks addObject:track];
+        return [self->_cache scanResultsForTrack:track urgent:YES completion:^(BOOL analyzed) {
+            [finished addObject:track];
+        }];
+    }];
+}
+
+- (void)testAScanAskedAheadMovesUpWhenItsCallerWaitsOnIt {
+    [self checkAWaitedOnScanGoesAheadOfScansAskedAhead:^VibeWaveformScanToken *(NSArray *ahead, NSMutableArray *tracks,
+                                                                               NSMutableArray *finished) {
+        VibeTestTrack *track = [self trackNamed:@"waited.wav" seconds:2];
+        [tracks addObject:track];
+        VibeWaveformScanToken *scan = [self->_cache scanResultsAheadForTrack:track completion:^(BOOL analyzed) {
+            [finished addObject:track];
+        }];
+        [scan waitedOn];
+        return scan;
+    }];
+}
+
 // Urgent scans run a few at once, the oldest first. Paced decodes overlap, so
 // the width fills.
 - (void)testUrgentScansRunAFewAtOnceOldestFirst {

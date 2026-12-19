@@ -61,6 +61,7 @@ static NSString *VibeWaveformClaimKey(id<VibePlayableItem> track) {
 - (void)settleClaim:(VibeWaveformLoadClaim *)claim;
 - (void)deliverResults:(CodableAudioWaveform *)waveform forTrack:(id<VibePlayableItem>)track;
 - (void)cancelScan:(VibeWaveformScanToken *)scan;
+- (void)waitedOnScan:(VibeWaveformScanToken *)scan;
 @end
 
 @implementation VibeWaveformScanToken
@@ -72,6 +73,10 @@ static NSString *VibeWaveformClaimKey(id<VibePlayableItem> track) {
 - (void)cancel {
     self.cancelled = YES;
     [self.cache cancelScan:self];
+}
+
+- (void)waitedOn {
+    [self.cache waitedOnScan:self];
 }
 
 @end
@@ -212,6 +217,7 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
                 maximumPendingCount:_urgentScanWidth
                 pendingGrace:kWaveformAdmissionGraceSeconds];
         _urgentScans = [NSMutableArray array];
+        _aheadScans = [NSMutableArray array];
         _runningUrgentScans = [NSMutableSet set];
         _waitingScans = [NSMutableArray array];
         _scanPausesAsked = 0;
@@ -853,23 +859,29 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
 
 - (VibeWaveformScanToken *)scanWaveformForTrack:(id<VibePlayableItem>)track
                                      completion:(void (^)(BOOL))completion {
-    return [self scanTrack:track resultsOnly:NO urgent:NO completion:completion];
+    return [self scanTrack:track resultsOnly:NO urgent:NO ahead:NO completion:completion];
 }
 
 - (VibeWaveformScanToken *)scanResultsForTrack:(id<VibePlayableItem>)track
                                     completion:(void (^)(BOOL))completion {
-    return [self scanTrack:track resultsOnly:YES urgent:NO completion:completion];
+    return [self scanTrack:track resultsOnly:YES urgent:NO ahead:NO completion:completion];
 }
 
 - (VibeWaveformScanToken *)scanResultsForTrack:(id<VibePlayableItem>)track
                                         urgent:(BOOL)urgent
                                     completion:(void (^)(BOOL))completion {
-    return [self scanTrack:track resultsOnly:YES urgent:urgent completion:completion];
+    return [self scanTrack:track resultsOnly:YES urgent:urgent ahead:NO completion:completion];
+}
+
+- (VibeWaveformScanToken *)scanResultsAheadForTrack:(id<VibePlayableItem>)track
+                                         completion:(void (^)(BOOL))completion {
+    return [self scanTrack:track resultsOnly:YES urgent:YES ahead:YES completion:completion];
 }
 
 - (VibeWaveformScanToken *)scanTrack:(id<VibePlayableItem>)track
                          resultsOnly:(BOOL)resultsOnly
                               urgent:(BOOL)urgent
+                               ahead:(BOOL)ahead
                           completion:(void (^)(BOOL))completion {
     VibeWaveformScanToken *scan = [[VibeWaveformScanToken alloc] initPrivate];
     scan.cache = self;
@@ -884,6 +896,7 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
     scan.analysis = analysis;
     scan.resultsOnly = resultsOnly;
     scan.urgent = urgent;
+    scan.ahead = ahead;
     scan.completion = completion;
     AudioFileMaterializationCoordinator *coordinator = self.materializationCoordinator;
     dispatch_async(_scanQueue, ^{
@@ -894,10 +907,25 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
             [coordinator addObserver:self];
             self->_scanForeground = coordinator.isForegroundTransferActive;
         }
-        [urgent ? self->_urgentScans : self->_waitingScans addObject:scan];
+        [!urgent ? self->_waitingScans : ahead ? self->_aheadScans : self->_urgentScans addObject:scan];
         [self admitScan];
     });
     return scan;
+}
+
+// Any thread, through the token.
+- (void)waitedOnScan:(VibeWaveformScanToken *)scan {
+    dispatch_async(_scanQueue, ^{
+        if (!scan.ahead) {
+            return;
+        }
+        scan.ahead = NO;
+        NSUInteger index = [self->_aheadScans indexOfObjectIdenticalTo:scan];
+        if (index != NSNotFound) {
+            [self->_aheadScans removeObjectAtIndex:index];
+            [self->_urgentScans addObject:scan];
+        }
+    });
 }
 
 // A waiting scan is skipped when it reaches the head, so a cancel costs the
@@ -957,9 +985,10 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
 // to its width. Then one scan of the line runs at a time, and none starts
 // while an open the user waits on is active or an urgent scan runs.
 - (void)admitScan {
-    while (_urgentScans.count && _runningUrgentScans.count < _urgentScanWidth) {
-        VibeWaveformScanToken *urgent = _urgentScans.firstObject;
-        [_urgentScans removeObjectAtIndex:0];
+    while ((_urgentScans.count || _aheadScans.count) && _runningUrgentScans.count < _urgentScanWidth) {
+        NSMutableArray<VibeWaveformScanToken *> *line = _urgentScans.count ? _urgentScans : _aheadScans;
+        VibeWaveformScanToken *urgent = line.firstObject;
+        [line removeObjectAtIndex:0];
         if (!urgent.cancelled) {
             [_runningUrgentScans addObject:urgent];
             [self startScan:urgent];
@@ -1072,7 +1101,7 @@ static BOOL VibeWaveformLoadDelivers(VibeWaveformAnalysis running, VibeWaveformS
         if (urgent) {
             [self->_runningUrgentScans removeObject:scan];
             if (yielded && !scan.cancelled) {
-                [self->_urgentScans insertObject:scan atIndex:0];
+                [scan.ahead ? self->_aheadScans : self->_urgentScans insertObject:scan atIndex:0];
             }
         }
         else {

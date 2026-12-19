@@ -39,6 +39,9 @@ static inline NSString *_Nullable VibeWaveformEntryKey(id<VibePlayableItem> trac
 @property (nonatomic) BOOL resultsOnly;
 // Asked with urgent: it waits in the urgent line, not the scans' line.
 @property (nonatomic) BOOL urgent;
+// Asked ahead of its caller's need, until the caller waits on it: it waits
+// behind every urgent scan someone waits on.
+@property (nonatomic) BOOL ahead;
 // done is filed for a scan, and analyzed for a scan for results alone.
 @property (nonatomic, copy, nullable) void (^completion)(BOOL done);
 @property (atomic) BOOL cancelled;
@@ -69,9 +72,10 @@ static inline NSString *_Nullable VibeWaveformEntryKey(id<VibePlayableItem> trac
     // The urgent scans: a line of their own, run a few at once, oldest first,
     // on a lane at user-initiated priority, ahead of the line above and
     // through the foreground. The line's running scan pauses while any runs.
-    // A scan leaves the urgent line when it starts.
+    // A scan leaves the urgent line when it starts. Scans asked ahead wait in
+    // a line of their own and start only when no scan someone waits on is left.
     AudioWorkScheduler              *_urgentScanScheduler;
-    NSMutableArray<VibeWaveformScanToken *> *_urgentScans;
+    NSMutableArray<VibeWaveformScanToken *> *_urgentScans, *_aheadScans;
     NSMutableSet<VibeWaveformScanToken *> *_runningUrgentScans;
     NSUInteger                      _urgentScanWidth;
     // Whether the line's running scan was last told to pause.
