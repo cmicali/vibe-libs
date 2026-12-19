@@ -363,10 +363,15 @@ static const double kThrottledSeconds = 8;
     XCTAssertTrue(WaveformSpinUntil(^BOOL { return lineFiled; }));
 }
 
-// Urgent scans run one at a time, in the order asked.
-- (void)testUrgentScansRunOneAtATimeInOrder {
+// Urgent scans run a few at once, the oldest first. Paced decodes overlap, so
+// the width fills.
+- (void)testUrgentScansRunAFewAtOnceOldestFirst {
+    const NSUInteger width = _cache.debugUrgentScanWidth;
+    XCTAssertGreaterThanOrEqual(width, 1u);
+    NSTimeInterval pace = AudioWaveformCache.debugDecodeSeconds;
+    AudioWaveformCache.debugDecodeSeconds = 0.5;
     NSMutableArray<VibeTestTrack *> *tracks = [NSMutableArray array];
-    for (NSUInteger i = 0; i < 3; i++) {
+    for (NSUInteger i = 0; i < width + 2; i++) {
         [tracks addObject:[self trackNamed:[NSString stringWithFormat:@"urgent%lu.wav", (unsigned long)i] seconds:2]];
     }
     NSMutableArray<VibeTestTrack *> *finished = [NSMutableArray array];
@@ -376,8 +381,11 @@ static const double kThrottledSeconds = 8;
         }];
     }
     XCTAssertTrue(WaveformSpinUntil(^BOOL { return finished.count == tracks.count; }));
-    XCTAssertEqualObjects(finished, tracks);
-    XCTAssertEqual(_observer.mostLive, 1u, @"one decode at a time");
+    AudioWaveformCache.debugDecodeSeconds = pace;
+    XCTAssertEqual([NSSet setWithArray:finished].count, tracks.count);
+    XCTAssertEqual(_observer.mostLive, width, @"the width's decodes at once, and no more");
+    NSUInteger first = [tracks indexOfObjectIdenticalTo:finished.firstObject];
+    XCTAssertLessThan(first, width, @"one of the oldest finished first");
 }
 
 #pragma mark - Pausing for the foreground

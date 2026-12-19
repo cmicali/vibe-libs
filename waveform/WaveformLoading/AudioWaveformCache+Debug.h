@@ -42,6 +42,9 @@
 // decodes: clear its entry first. Any thread.
 @property (class, nonatomic) NSTimeInterval debugDecodeSeconds;
 
+// How many urgent scans run at once on this machine.
+@property (nonatomic, readonly) NSUInteger debugUrgentScanWidth;
+
 // How often a rise has reached a running scan's decode, counted once the
 // decode has been told to pause. The rise reaches it through two queues, so
 // it can come late. Any thread.
