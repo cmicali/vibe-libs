@@ -967,6 +967,12 @@ static BOOL VibeWAVContainsLegacyWavPack(AudioFileHandle *handle) {
     if (!layout && description.mChannelsPerFrame > 2) {
         layout = [AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_DiscreteInOrder | description.mChannelsPerFrame];
     }
+    // TRAP: 7.1 takes its tag, whichever way its file states it. CoreAudio
+    // mixes the bits to 5.1 with the rear pair at unity and the side pair at
+    // -3 dB, and the tag the other way around.
+    if (layout.layoutTag == kAudioChannelLayoutTag_UseChannelBitmap && layout.layout->mChannelBitmap == 0x63F) {
+        layout = [AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_WAVE_7_1];
+    }
     _fileFormat = [[AVAudioFormat alloc] initWithStreamDescription:&description channelLayout:layout];
     _processingFormat = layout
             ? [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:description.mSampleRate interleaved:interleaved channelLayout:layout]

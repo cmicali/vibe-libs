@@ -701,8 +701,9 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
     // Restore and release only after the output stopped. Restoring a hogged
     // device's format under a running output can strand its next start in
     // CoreAudio (error 35). A same-device recovery keeps the format and hog
-    // while their settings still want them.
-    if (!_bitPerfectWanted || (_preparedDeviceID != kAudioObjectUnknown && _preparedDeviceID != deviceID)) {
+    // while their settings still want them. Unknown is the bound device.
+    AudioDeviceID target = deviceID != kAudioObjectUnknown ? deviceID : _outputUnit.deviceID;
+    if (!_bitPerfectWanted || (_preparedDeviceID != kAudioObjectUnknown && _preparedDeviceID != target)) {
         [self leaveOutputDeviceOnQueue];
     }
     else if (!_exclusiveOutputWanted) {

@@ -84,14 +84,20 @@
 - (void)testSurroundFilesMixTheSameFromEveryContainer {
     AVAudioFormat *bus = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
             channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
-    for (NSNumber *tag in @[@(kAudioChannelLayoutTag_WAVE_5_1_B), @(kAudioChannelLayoutTag_WAVE_7_1)]) {
+    AudioChannelLayout bits = {.mChannelLayoutTag = kAudioChannelLayoutTag_UseChannelBitmap, .mChannelBitmap = 0x63F};
+    NSDictionary<NSString *, AVAudioChannelLayout *> *layouts = @{
+        @"5.1": [AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_WAVE_5_1_B],
+        @"7.1": [AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_WAVE_7_1],
+        @"7.1-bits": [[AVAudioChannelLayout alloc] initWithLayout:&bits],
+    };
+    for (NSString *name in layouts) {
         AVAudioFormat *format = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatInt16 sampleRate:kCodedRate interleaved:YES
-                channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:tag.unsignedIntValue]];
+                channelLayout:layouts[name]];
         // Apple's FLAC writer leaves no valid file for less than one 4,608-frame block.
         AVAudioPCMBuffer *input = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:8192];
         input.frameLength = input.frameCapacity;
         for (NSString *extension in @[@"wav", @"w64", @"flac", @"aif", @"caf"]) {
-            NSURL *url = [_temporary URLByAppendingPathComponent:[NSString stringWithFormat:@"%@.%@", tag, extension]];
+            NSURL *url = [_temporary URLByAppendingPathComponent:[NSString stringWithFormat:@"%@.%@", name, extension]];
             NSError *error = nil;
             XCTAssertNotNil(VibeWriteFixture(url, input, &error), @"%@", error);
             AudioFileHandle *file = [[AudioFileHandle alloc] initForReading:url error:&error];

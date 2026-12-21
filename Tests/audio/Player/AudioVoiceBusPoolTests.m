@@ -60,6 +60,54 @@
     XCTAssertEqual([_bus occupiedSlotCount], 0u);
 }
 
+// A file of steady levels, one for each channel.
+- (NSURL *)writeLevelsAtRate:(double)rate layout:(AudioChannelLayoutTag)tag {
+    AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate
+            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:tag]];
+    AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:20000];
+    buffer.frameLength = buffer.frameCapacity;
+    for (UInt32 c = 0; c < format.channelCount; c++) {
+        for (UInt32 f = 0; f < buffer.frameLength; f++) buffer.floatChannelData[c][f] = 0.05f * (c + 1);
+    }
+    return [self writeBuffer:buffer name:[NSString stringWithFormat:@"levels-%u-%.0f.caf", tag, rate]];
+}
+
+// The mix is one set of gains, so a file at another rate plays each speaker
+// at the level it has at the bus's rate, before and after a gapless boundary.
+- (void)testSurroundFilesAtAnotherRatePlayEverySpeaker {
+    AVAudioFormat *surround = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kRate
+            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+    AudioChannelLayoutTag tags[] = {kAudioChannelLayoutTag_WAVE_3_0, kAudioChannelLayoutTag_WAVE_4_0_B,
+        kAudioChannelLayoutTag_WAVE_5_0_B, kAudioChannelLayoutTag_MPEG_5_1_B, kAudioChannelLayoutTag_WAVE_6_1,
+        kAudioChannelLayoutTag_WAVE_7_1};
+    enum { kTags = sizeof(tags) / sizeof(*tags) };
+    for (int i = 0; i < kTags; i++) {
+        AudioChannelLayoutTag next = tags[(i + 3) % kTags];
+        NSMutableArray<NSData *> *captures = [NSMutableArray array];
+        for (NSNumber *rate in @[@(kRate), @44100]) {
+            [self makeBusWithFormat:surround inlineDecoding:YES];
+            VibeVoiceID voice = [self startFile:[self open:[self writeLevelsAtRate:rate.doubleValue layout:tags[i]]]
+                                           gain:1 ramp:[self unity] paused:NO];
+            XCTAssertTrue([_bus queueSuccessor:[self open:[self writeLevelsAtRate:rate.doubleValue layout:next]]
+                                    startFrame:0 endFrame:0 fileGain:kVibeFileGainUnity forVoice:voice]);
+            NSMutableData *capture = [NSMutableData data];
+            while (capture.length < 34000 * 6 * sizeof(float)) [self render:512 into:capture];
+            [captures addObject:capture];
+        }
+        const float *direct = captures[0].bytes, *resampled = captures[1].bytes;
+        for (NSNumber *frame in @[@10000, @32000]) {
+            float loudest = 0;
+            for (UInt32 c = 0; c < 6; c++) {
+                NSUInteger sample = frame.unsignedIntegerValue * 6 + c;
+                loudest = MAX(loudest, direct[sample]);
+                XCTAssertEqualWithAccuracy(resampled[sample], direct[sample], 1e-4, @"layout %u then %u, frame %@, speaker %u",
+                                           tags[i], next, frame, c);
+            }
+            XCTAssertGreaterThan(loudest, 0.09f);
+        }
+    }
+}
+
 - (void)testPromptDrainDueIsWhatTheDrainFound {
     NSUInteger frames = (NSUInteger)kRate * 4;
     NSURL *url = [self writePCM:[self noiseFrames:frames channels:2 seed:12] rate:kRate channels:2 name:@"due.wav"];

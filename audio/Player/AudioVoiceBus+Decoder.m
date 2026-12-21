@@ -165,8 +165,11 @@ static void VibeApplyMixMap(const float *map, AVAudioPCMBuffer *source, AVAudioP
         }
         record->mixesAfterResampling = source.channelCount < _format.channelCount;
         AVAudioChannelCount width = MIN(source.channelCount, _format.channelCount);
+        // TRAP: AVAudioFormat's channels: initializer answers nil past two
+        // channels, and a buffer made from nil crashes. A layout has no limit.
         AVAudioFormat *mixed = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32
-                sampleRate:record->mixesAfterResampling ? _format.sampleRate : source.sampleRate channels:width interleaved:NO];
+                sampleRate:record->mixesAfterResampling ? _format.sampleRate : source.sampleRate interleaved:NO
+                channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_DiscreteInOrder | width]];
         record->mixBuffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:mixed frameCapacity:kDecodeChunkFrames];
         if (!record->mixesAfterResampling) {
             fed = mixed;

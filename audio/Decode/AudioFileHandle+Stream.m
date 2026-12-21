@@ -82,15 +82,9 @@
 // A WAVE channel mask as a layout, for more than two channels. CoreAudio's
 // parser names some masks with a tag and others by their bits. Each folds to
 // stereo as its bits do. Nil when the mask does not count the channels.
-// TRAP: 7.1 takes its tag, as the parser gives it. CoreAudio mixes the bits to
-// 5.1 with the rear pair at unity and the side pair at -3 dB, and the tag the
-// other way around.
 AVAudioChannelLayout *VibeMaskLayout(UInt32 mask, UInt32 channels) {
     if (channels <= 2 || (UInt32)__builtin_popcount(mask) != channels) {
         return nil;
-    }
-    if (mask == 0x63F) {
-        return [AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_WAVE_7_1];
     }
     AudioChannelLayout bitmap = {.mChannelLayoutTag = kAudioChannelLayoutTag_UseChannelBitmap, .mChannelBitmap = mask};
     return [[AVAudioChannelLayout alloc] initWithLayout:&bitmap];

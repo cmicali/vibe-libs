@@ -240,12 +240,14 @@ static VibeBitPerfectReport Perfect(void) {
 @interface VibeMapPlayer : AudioPlayer
 @property (nonatomic) NSArray *speakers;
 @property (nonatomic) NSUInteger reads;
+@property (nonatomic) NSUInteger writes;
 @property (nonatomic) AudioDevice *testDevice;
 @end
 
 @implementation VibeMapPlayer
 // Stand in for the hardware write, leaving the player's follow-up work intact.
 - (BOOL)confirmOutputFormatOnQueue:(AudioStreamBasicDescription)format stream:(AudioStreamID)stream device:(AudioDeviceID)deviceID {
+    self.writes++;
     return YES;
 }
 - (void)readDevice { [super followOutputDeviceRateOnQueue]; }
@@ -279,8 +281,20 @@ static VibeBitPerfectReport Perfect(void) {
     [self publishBitPerfectReportOnQueue];
 }
 
+// As a prepare that changed the device's format and an exclusive start leave it.
+- (void)oweTestDevice:(AudioDeviceID)deviceID {
+    _changedFormatDeviceID = _hoggedDeviceID = deviceID;
+    _changedFormatStreamID = _preparedStreamID;
+    _formatBeforeChange = _preparedFormat;
+}
+
+- (NSArray *)testObligations {
+    return @[@(_preparedDeviceID), @(_changedFormatDeviceID), @(_hoggedDeviceID)];
+}
+
 - (void)detachTestOutput {
     _outputUnit = nil;
+    _changedFormatDeviceID = _hoggedDeviceID = kAudioObjectUnknown;
     _outputLevelListener = nil;
     _preparedDeviceID = kAudioObjectUnknown;
     _preparedStreamID = kAudioObjectUnknown;
@@ -426,6 +440,62 @@ static VibeBitPerfectReport Perfect(void) {
     } @finally {
         [unit waitUntilIdle];
         [player runSyncOnQueue:^{ [player detachTestOutput]; }];
+    }
+}
+
+- (void)testASpeakerChangeKeepsThePreparedFormatAndExclusiveAccess {
+    AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
+            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+    VibeMapPlayer *player = [[VibeMapPlayer alloc] initForManualRendering:format enableFX:NO automatic:NO delegate:self];
+    _player = player;
+    [self settleUntil:^BOOL { return [self count:@"init"] == 1; }];
+    [player setBitPerfectOutput:YES exclusiveOutput:YES enableFX:NO allowAnyDevice:YES];
+    [self playTrack:[VibeTestTrack withURL:_files[1]]];
+    VibeDelayedMapUnit *unit = [VibeDelayedMapUnit new];
+    __block NSUInteger releases = 0;
+    Method hog = class_getClassMethod(CoreAudioUtil.class, @selector(setHogOwnedByThisProcess:forDeviceID:));
+    IMP count = imp_implementationWithBlock(^BOOL(id cls, BOOL owned, AudioDeviceID device) {
+        if (!owned) releases++;
+        return YES;
+    });
+    Method support = class_getClassMethod(CoreAudioUtil.class, @selector(supportsHogModeForDeviceID:));
+    IMP supported = imp_implementationWithBlock(^BOOL(id cls, AudioDeviceID device) { return YES; });
+    IMP original = method_setImplementation(hog, count), oldSupport = method_setImplementation(support, supported);
+    @try {
+        [player runSyncOnQueue:^{
+            player.testDevice = [[AudioDevice alloc] initWithName:@"Test" uid:@"Test" deviceId:unit.deviceID
+                    isSystemDefault:NO transportType:kAudioDeviceTransportTypeUSB];
+            [player prepareTestOutput:unit channels:6];
+            [player oweTestDevice:unit.deviceID];
+        }];
+        NSUInteger reads = player.reads;
+        NSArray *held = @[@(unit.deviceID), @(unit.deviceID), @(unit.deviceID)];
+        for (NSNumber *refuse in @[@NO, @YES]) {
+            unit.refuse = refuse.boolValue;
+            NSArray *map = refuse.boolValue ? @[@1,@0,@2,@3,@4,@5] : @[@0,@1,@4,@5,@2,@3];
+            [player runSyncOnQueue:^{ player.speakers = map; }];
+            [player followBoundDevice:unit.deviceID toRate:kCodedRate heldElsewhere:NO speakers:map];
+            [player runSyncOnQueue:^{}];
+            [unit waitUntilIdle];
+            [player runSyncOnQueue:^{}]; // a refusal's rebind to stereo
+            [unit waitUntilIdle];
+            [player runSyncOnQueue:^{
+                XCTAssertEqual(unit.format.channelCount, refuse.boolValue ? 2u : 6u);
+                XCTAssertEqualObjects([player testObligations], held);
+            }];
+        }
+        XCTAssertEqual(player.reads, reads + 3, @"one rebind for each change, and one for the refusal");
+        XCTAssertEqual(player.writes, 0u, @"no format was restored or written again");
+        XCTAssertEqual(releases, 0u);
+        XCTAssertTrue(player.isPlaying);
+        XCTAssertNil(_error);
+    } @finally {
+        [unit waitUntilIdle];
+        [player runSyncOnQueue:^{ [player detachTestOutput]; }];
+        method_setImplementation(hog, original);
+        method_setImplementation(support, oldSupport);
+        imp_removeBlock(count);
+        imp_removeBlock(supported);
     }
 }
 
