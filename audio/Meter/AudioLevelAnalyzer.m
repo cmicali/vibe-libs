@@ -38,7 +38,8 @@ struct VibeAudioLevelAnalyzer {
     float *splitReal;
     float *splitImag;
     float *magnitudes;
-    float scratch[];
+    // Keep every vDSP buffer aligned as the fields above change.
+    _Alignas(16) float scratch[];
 };
 
 VibeAudioLevelAnalyzer *VibeAudioLevelAnalyzerCreate(
