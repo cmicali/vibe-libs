@@ -449,8 +449,8 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
         AVAudioFormat *mixerFormat = [self masterBusFormatOnQueue];
         BOOL surround = mixerFormat.channelCount == 6;
         NSArray<NSNumber *> *speakerMap = surround ? _surroundMap : nil;
-        NSArray *order = surround ? [CoreAudioUtil surroundSourceOrder:file.processingFormat.channelLayout.layout
-                                                              channels:channels] : nil;
+        AVAudioChannelLayout *layout = surround && file ? VibeAssumedLayout(file.processingFormat) : nil;
+        NSArray *order = layout ? [CoreAudioUtil surroundSourceOrder:layout.layout channels:channels] : nil;
         NSIndexSet *outputs = [CoreAudioUtil outputsForMap:channelMap speakerMap:speakerMap sourceOrder:order];
         if (channels && (!surround || outputs)) {
             controlsCached &= _outputControlElements == outputs || [_outputControlElements isEqual:outputs];

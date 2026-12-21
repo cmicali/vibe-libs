@@ -91,6 +91,12 @@
         }
     }
     XCTAssertNil([CoreAudioUtil surroundSourceOrder:NULL channels:6]);
+    for (UInt32 channels = 1; channels <= 2; channels++) {
+        AVAudioFormat *pcm = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate channels:channels];
+        BOOL routes = NO;
+        VibeMixMap(pcm, bus, &routes);
+        XCTAssertTrue(routes, @"Plain PCM defaults to mono or stereo");
+    }
 }
 
 - (void)checkSurroundBoundaries:(BOOL)bitPerfect {

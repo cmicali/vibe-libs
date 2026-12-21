@@ -36,7 +36,7 @@ static void VibeDisposeResampler(AudioVoiceRecord *record) {
 #pragma mark - Preparing
 
 // A mono or stereo format leaves its layout unsaid; the mix map needs one.
-static AVAudioChannelLayout *VibeAssumedLayout(AVAudioFormat *format) {
+AVAudioChannelLayout *VibeAssumedLayout(AVAudioFormat *format) {
     if (format.channelLayout) {
         return format.channelLayout;
     }
@@ -80,7 +80,8 @@ NSData *VibeMixMap(AVAudioFormat *source, AVAudioFormat *target, BOOL *routesOnl
         uint32_t inputs = source.channelCount, outputs = target.channelCount;
         NSMutableData *map = [NSMutableData dataWithLength:inputs * outputs * sizeof(float)];
         float *m = map.mutableBytes;
-        NSArray<NSNumber *> *order = [CoreAudioUtil surroundSourceOrder:source.channelLayout.layout channels:inputs];
+        AVAudioChannelLayout *layout = VibeAssumedLayout(source);
+        NSArray<NSNumber *> *order = [CoreAudioUtil surroundSourceOrder:layout.layout channels:inputs];
         *routesOnly = order != nil;
         if (order) {
             for (NSUInteger i = 0; i < order.count; i++) {
