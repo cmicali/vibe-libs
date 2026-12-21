@@ -177,7 +177,7 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     atomic_store_explicit(&_masterBus->hostTicksPerFrame, 1e9 * timebase.denom / ((double)timebase.numer * format.sampleRate),
                           memory_order_relaxed);
     [self reconcileFXOnQueue];
-    if ((old.channelCount > 2) != (format.channelCount > 2)) {
+    if (VibeSurroundBus(old) != VibeSurroundBus(format)) {
         run_on_main_thread({
             id<AudioPlayerDelegate> delegate = self.delegate;
             if ([delegate respondsToSelector:@selector(audioPlayerDidChangeStereoToolsUnavailable:)]) {
@@ -196,7 +196,7 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
 }
 
 - (BOOL)fxWantedOnQueue {
-    return _fxEnabled && _masterFormat.channelCount == 2 && ![self bitPerfectOnQueue];
+    return _fxEnabled && !VibeSurroundBus(_masterFormat) && ![self bitPerfectOnQueue];
 }
 
 // The chain is in the render only while it is connected: the pointer is
@@ -719,7 +719,7 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     BOOL allowed = format != nil;
 #endif
     uint32_t channels = VibeMasterBusChannels(_masterBus);
-    VibeListeningSettings *settings = channels > 2 ? self.listening.settingsWithoutChannelTools : self.listening;
+    VibeListeningSettings *settings = VibeSurroundBus(format) ? self.listening.settingsWithoutChannelTools : self.listening;
     VibeListeningStage *listening = atomic_load_explicit(&_masterBus->listening, memory_order_relaxed);
     BOOL fits = listening && VibeListeningStageChannels(listening) == channels
             && VibeListeningStageSampleRate(listening) == format.sampleRate;

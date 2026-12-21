@@ -1557,7 +1557,7 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
 
 - (BOOL)stereoToolsUnavailable {
     os_unfair_lock_lock(&_stateLock);
-    BOOL unavailable = _masterFormat.channelCount > 2;
+    BOOL unavailable = VibeSurroundBus(_masterFormat);
     os_unfair_lock_unlock(&_stateLock);
     return unavailable;
 }
@@ -1710,7 +1710,7 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
     VibePlaybackRequest *request = state == VibePlayerStateLoading ? _pendingRequest.currentRequest : nil;
     double fileSampleRate = file.processingFormat.sampleRate;
     // A gapless stereo successor must not inherit the previous track's surround levels.
-    if (file && file != _file && _masterFormat.channelCount > 2) {
+    if (file && file != _file && VibeSurroundBus(_masterFormat)) {
         [_levelMeter restart];
     }
     os_unfair_lock_lock(&_stateLock);

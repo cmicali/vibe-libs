@@ -446,7 +446,7 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
         AudioStreamID stream = _preparedStreamID;
         NSArray<NSNumber *> *channelMap = _outputUnit.channelMap;
         AVAudioFormat *mixerFormat = [self masterBusFormatOnQueue];
-        BOOL surround = mixerFormat.channelCount == 6;
+        BOOL surround = VibeSurroundBus(mixerFormat);
         NSArray<NSNumber *> *speakerMap = surround ? _surroundMap : nil;
         AVAudioChannelLayout *layout = surround && file ? VibeAssumedLayout(file.processingFormat) : nil;
         NSArray *order = layout ? [CoreAudioUtil surroundSourceOrder:layout.layout channels:channels] : nil;
