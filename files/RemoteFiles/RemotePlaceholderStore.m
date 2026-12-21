@@ -46,6 +46,7 @@ static NSError *VibePOSIXError(void) {
 @interface VibeRemoteFetch : NSObject
 @property (nonatomic) NSUInteger readers;
 @property (nonatomic) BOOL readable;
+@property (nonatomic) NSMutableDictionary<NSUUID *, dispatch_block_t> *callbacks;
 @property (nonatomic) BOOL finished;
 @property (nonatomic) NSError *failure;
 @property (nonatomic, copy) dispatch_block_t cancel;
@@ -543,6 +544,7 @@ static NSError *VibePOSIXError(void) {
         return NO;
     }
     NSString *key = VibeComparablePath(url.path);
+    NSUUID *reader = NSUUID.UUID;
     __block VibeRemoteFetch *fetch = nil;
     __block BOOL left = NO;
     onCancel(^{
@@ -550,6 +552,7 @@ static NSError *VibePOSIXError(void) {
         [self->_streamsCondition lock];
         if (!left && !fetch.finished) {
             left = YES;
+            [fetch.callbacks removeObjectForKey:reader];
             if (fetch && --fetch.readers == 0) cancel = fetch.cancel;
             [self->_streamsCondition broadcast];
         }
@@ -567,9 +570,15 @@ static NSError *VibePOSIXError(void) {
     }
     fetch = _fetching[key];
     BOOL start = !fetch;
-    if (start) _fetching[key] = fetch = [VibeRemoteFetch new];
+    if (start) {
+        _fetching[key] = fetch = [VibeRemoteFetch new];
+        fetch.callbacks = [NSMutableDictionary dictionary];
+    }
     fetch.readers++;
+    BOOL ready = fetch.readable;
+    if (onReadable && !ready) fetch.callbacks[reader] = [onReadable copy];
     [_streamsCondition unlock];
+    if (onReadable && ready) onReadable();
     if (start) {
         dispatch_block_t cancel = [self startFetch:fetch target:target url:url key:key];
         [_streamsCondition lock];
@@ -580,16 +589,7 @@ static NSError *VibePOSIXError(void) {
     }
 
     [_streamsCondition lock];
-    while (!fetch.finished && (!left || !fetch.readers)) {
-        if (!left && onReadable && fetch.readable) {
-            [_streamsCondition unlock];
-            onReadable();
-            onReadable = nil;
-            [_streamsCondition lock];
-        } else {
-            [_streamsCondition wait];
-        }
-    }
+    while (!fetch.finished && (!left || !fetch.readers)) [_streamsCondition wait];
     NSError *failure = fetch.failure;
     [_streamsCondition unlock];
     if (left && !failure) failure = [_client errorWithCode:VibeHTTPErrorCancelled description:@"cancelled"];
@@ -674,8 +674,12 @@ static NSError *VibePOSIXError(void) {
                     written, stream.size, CFAbsoluteTimeGetCurrent() - start);
             [self->_streamsCondition lock];
             fetch.readable = YES;
-            [self->_streamsCondition broadcast];
+            NSArray *callbacks = fetch.callbacks.allValues;
+            fetch.callbacks = nil;
             [self->_streamsCondition unlock];
+            // Publish synchronously before the next chunk or the install.
+            // A reader joining later sees the flag and publishes itself.
+            for (dispatch_block_t callback in callbacks) callback();
         }
     } completion:^(NSError *downloadError) {
         if (cancelTail) {
@@ -697,6 +701,7 @@ static NSError *VibePOSIXError(void) {
         fetch.failure = downloadError;
         fetch.finished = YES;
         fetch.cancel = nil;
+        fetch.callbacks = nil;
         [self->_fetching removeObjectForKey:key];
         [self->_streamsCondition broadcast];
         [self->_streamsCondition unlock];
