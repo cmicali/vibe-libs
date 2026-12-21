@@ -57,9 +57,7 @@ static double Expected(int i, double attenuation) {
 #pragma mark - Measuring the stage
 
 // The stage's impulse response at `attenuation`, once its fade from neutral is over.
-static NSData *CurveImpulse(double attenuation, double rate, uint32_t length, double strength, BOOL uncapped) {
-    VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(1, rate);
-    VibeLoudnessCompensationSetCurve(stage, attenuation, strength, uncapped);
+static NSData *RenderedImpulse(VibeLoudnessCompensation *stage, uint32_t length) {
     float silence[512] = {0};
     float *buffer = silence;
     // Silence through the fade leaves the filters at rest.
@@ -74,8 +72,15 @@ static NSData *CurveImpulse(double attenuation, double rate, uint32_t length, do
         float *slice = samples + offset;
         VibeLoudnessCompensationRender(stage, &slice, MIN(512u, length - offset));
     }
-    VibeLoudnessCompensationFree(stage);
     for (uint32_t i = 0; i < length; i++) samples[i] *= 8;
+    return response;
+}
+
+static NSData *CurveImpulse(double attenuation, double rate, uint32_t length, double strength, BOOL uncapped) {
+    VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(1, rate);
+    VibeLoudnessCompensationSetCurve(stage, attenuation, attenuation, strength, uncapped);
+    NSData *response = RenderedImpulse(stage, length);
+    VibeLoudnessCompensationFree(stage);
     return response;
 }
 
@@ -92,6 +97,108 @@ static double ResponseDB(NSData *impulse, double frequency, double rate) {
         im -= h[n] * sin(w * n);
     }
     return 10 * log10(re * re + im * im);
+}
+
+// The independent impulse at the reported level must need the same headroom.
+// Sample the low end densely because the peak moves as the ceiling flattens it.
+static double PeakDB(NSData *response) {
+    double peak = 0;
+    for (int i = 0; i <= 96; i++) {
+        peak = fmax(peak, ResponseDB(response, 20 * pow(800, i / 96.0), 48000));
+    }
+    return peak;
+}
+
+- (void)testHeadroomSettlesAcrossTheCappedLevels {
+    VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(1, 48000);
+    for (int level = 1; level <= 3; level++) {
+        double strength = level / 3.0;
+        for (int cut = 0; cut <= 83; cut++) {
+            VibeLoudnessCompensationSetCurve(stage, cut, 0, strength, NO);
+            double h = VibeLoudnessCompensationHeadroomDB(stage);
+            XCTAssertLessThanOrEqual(h, 12 * strength);
+            XCTAssertEqual(VibeLoudnessCompensationAttenuationDB(stage), cut + h);
+            NSData *check = CurveImpulse(cut + h, 48000, 8192, strength, NO);
+            XCTAssertEqualWithAccuracy(PeakDB(check), h, 0.1, @"level %d, cut %d", level, cut);
+        }
+    }
+    VibeLoudnessCompensationFree(stage);
+}
+
+- (void)testHeadroomUsesTheAudibleLevelAndOnlyTheMissingGain {
+    for (NSNumber *rate in @[@44100, @48000, @96000, @192000]) {
+        VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(1, rate.doubleValue);
+        for (NSNumber *cut in @[@8, @45]) {
+            for (NSNumber *app in @[@0, @6]) {
+                VibeLoudnessCompensationSetCurve(stage, cut.doubleValue, app.doubleValue, 1, NO);
+                double h = VibeLoudnessCompensationHeadroomDB(stage);
+                NSData *impulse = RenderedImpulse(stage, 65536);
+                for (int i = 0; i < kISOCount; i++) {
+                    double gain = ResponseDB(impulse, kHz[i], rate.doubleValue);
+                    XCTAssertEqualWithAccuracy(gain + h, Expected(i, cut.doubleValue + h), 1.5, @"%g Hz", kHz[i]);
+                }
+                if (rate.intValue == 48000 && app.intValue == 6 && cut.intValue == 45) {
+                    double peak = PeakDB(impulse) + h;
+                    XCTAssertGreaterThan(h, 5);
+                    XCTAssertEqualWithAccuracy(h, peak - 6, 0.05);
+                }
+            }
+        }
+        VibeLoudnessCompensationFree(stage);
+    }
+}
+
+// A kick every half second on the left. The right isolates the same 1 kHz tone.
+- (void)testFixedHeadroomKeepsKicksFromDuckingTheTone {
+    enum { rate = 48000, frames = 2 * rate };
+    for (NSNumber *mode in @[@NO, @YES]) {
+        BOOL uncapped = mode.boolValue;
+        VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(2, rate);
+        VibeLoudnessCompensationSetCurve(stage, 45, 0, 1, uncapped);
+        double h = VibeLoudnessCompensationHeadroomDB(stage);
+        XCTAssertEqual(VibeLoudnessCompensationAttenuationDB(stage), 45 + h);
+        if (uncapped) {
+            XCTAssertEqualWithAccuracy(h, ISO(0, 45), 1.5);
+        } else {
+            XCTAssertGreaterThan(h, 10);
+            XCTAssertLessThanOrEqual(h, 12);
+        }
+        NSMutableData *data = [NSMutableData dataWithLength:2 * frames * sizeof(float)];
+        float *mix = data.mutableBytes, *tone = mix + frames, *channels[] = {mix, tone};
+        for (int i = 0; i < frames; i++) {
+            double t = i / (double)rate;
+            tone[i] = (float)(0.1 * sin(2 * M_PI * 1000 * t));
+            mix[i] = tone[i] + (float)(pow(10, -3.0 / 20) * exp(-fmod(t, 0.5) / 0.15) * sin(2 * M_PI * 50 * t));
+        }
+        // Save the input for the same cut made entirely by the app.
+        NSMutableData *appData = data.mutableCopy;
+        VibeLoudnessCompensationRender(stage, channels, frames);
+        NSData *before = data.copy;
+        XCTAssertFalse(VibeLoudnessCompensationProtectOutput(stage, channels, frames));
+        XCTAssertEqualObjects(data, before);
+        double energy = 0, peak = 0;
+        for (int i = 0; i < frames; i++) {
+            peak = fmax(peak, fabs(mix[i]));
+            if (i >= rate) energy += tone[i] * tone[i];
+        }
+        XCTAssertLessThanOrEqual(peak, 1);
+        XCTAssertEqualWithAccuracy(10 * log10(2 * energy / (double)rate), -20 - h, 0.01);
+        VibeLoudnessCompensationFree(stage);
+
+        stage = VibeLoudnessCompensationCreate(2, rate);
+        VibeLoudnessCompensationSetCurve(stage, 45, 45, 1, uncapped);
+        XCTAssertEqual(VibeLoudnessCompensationHeadroomDB(stage), 0);
+        float *app = appData.mutableBytes, *planes[] = {app, app + frames};
+        VibeLoudnessCompensationRender(stage, planes, frames);
+        float gain = (float)pow(10, -45.0 / 20);
+        for (int i = 0; i < frames * 2; i++) app[i] *= gain;
+        XCTAssertFalse(VibeLoudnessCompensationProtectOutput(stage, planes, frames));
+        // Steady peaks of this signal through the original app-only filters.
+        peak = 0;
+        for (int i = rate; i < frames; i++) peak = fmax(peak, fabs(app[i]));
+        XCTAssertEqualWithAccuracy(peak, uncapped ? 0.0339965 : 0.0152423, 1e-7);
+        VibeLoudnessCompensationFree(stage);
+    }
 }
 
 - (void)testStrengthScalesTheCappedCurveAtTheSameListeningLevel {
@@ -113,7 +220,7 @@ static double ResponseDB(NSData *impulse, double frequency, double rate) {
         for (NSNumber *cut in @[@30, @45, @63, @83, @96]) {
             double db = cut.doubleValue;
             for (NSNumber *mode in @[@YES, @NO]) {
-                XCTAssertTrue(VibeLoudnessCompensationSetCurve(stage, db, 1, mode.boolValue));
+                XCTAssertTrue(VibeLoudnessCompensationSetCurve(stage, db, db, 1, mode.boolValue));
                 XCTAssertEqual(VibeLoudnessCompensationAttenuationDB(stage), db);
                 for (int i = 0; i < kISOCount; i++) {
                     double target = mode.boolValue ? ISO(i, db) : Expected(i, db);
@@ -129,7 +236,7 @@ static double ResponseDB(NSData *impulse, double frequency, double rate) {
 static double RenderedSineDB(double hz, double cut) {
     const int rate = 48000;
     VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(1, rate);
-    VibeLoudnessCompensationSetCurve(stage, cut, 1, YES);
+    VibeLoudnessCompensationSetCurve(stage, cut, cut, 1, YES);
     NSMutableData *data = [NSMutableData dataWithLength:2 * rate * sizeof(float)];
     float *samples = data.mutableBytes;
     for (int i = 0; i < 2 * rate; i++) samples[i] = (float)(0.001 * sin(2 * M_PI * hz * i / rate));
@@ -163,11 +270,11 @@ static double RenderedSineDB(double hz, double cut) {
     for (NSNumber *toNoCap in @[@YES, @NO]) {
         VibeLoudnessCompensation *changing = VibeLoudnessCompensationCreate(1, rate);
         VibeLoudnessCompensation *steady = VibeLoudnessCompensationCreate(1, rate);
-        VibeLoudnessCompensationSetCurve(changing, 63, 1, !toNoCap.boolValue);
-        VibeLoudnessCompensationSetCurve(steady, 63, 1, toNoCap.boolValue);
+        VibeLoudnessCompensationSetCurve(changing, 63, 63, 1, !toNoCap.boolValue);
+        VibeLoudnessCompensationSetCurve(steady, 63, 63, 1, toNoCap.boolValue);
         double error = 0, peak = 0, before = 0;
         for (int offset = 0; offset < 2 * rate; offset += slice) {
-            if (offset == rate) VibeLoudnessCompensationSetCurve(changing, 63, 1, toNoCap.boolValue);
+            if (offset == rate) VibeLoudnessCompensationSetCurve(changing, 63, 63, 1, toNoCap.boolValue);
             float left[slice], right[slice];
             for (int i = 0; i < slice; i++) {
                 double t = 2 * M_PI * (offset + i) / (double)rate;
@@ -194,7 +301,7 @@ static double RenderedSineDB(double hz, double cut) {
 
 - (void)testNoCapProtectsFullScaleBass {
     VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(1, 48000);
-    VibeLoudnessCompensationSetCurve(stage, 63, 1, YES);
+    VibeLoudnessCompensationSetCurve(stage, 63, 63, 1, YES);
     float samples[480], *buffer = samples;
     float peak = 0;
     for (int block = 0; block < 100; block++) {
@@ -353,6 +460,11 @@ static void RenderStereo(VibeLoudnessCompensation *stage, NSMutableData *left, N
 // every 5 ms: the tone's sample-to-sample step never passes what the
 // settled tone at the deepest boost has.
 - (void)testAVolumeRampMakesNoClick {
+    [self checkVolumeRampWithDeviceCut:NO];
+    [self checkVolumeRampWithDeviceCut:YES];
+}
+
+- (void)checkVolumeRampWithDeviceCut:(BOOL)device {
     const double rate = 48000, hz = 211;
     const float amplitude = 0.25f;
     VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(1, rate);
@@ -364,12 +476,14 @@ static void RenderStereo(VibeLoudnessCompensation *stage, NSMutableData *left, N
     }
     for (int offset = 0; offset < kFrames; offset += kSlice) {
         double a = fmin(40, 40.0 * offset / 48000);
-        VibeLoudnessCompensationSetAttenuation(stage, a);
+        VibeLoudnessCompensationSetCurve(stage, a, device ? 0 : a, 1, NO);
         float *slice = samples + offset;
         VibeLoudnessCompensationRender(stage, &slice, kSlice);
     }
-    double gain = pow(10, VibeLoudnessCompensationResponseDB(hz, 40, rate) / 20);
-    double settledStep = 2 * amplitude * gain * sin(M_PI * hz / rate);
+    double h = VibeLoudnessCompensationHeadroomDB(stage);
+    if (device) XCTAssertGreaterThan(h, 10);
+    double gain = pow(10, (VibeLoudnessCompensationResponseDB(hz, 40 + h, rate) - h) / 20);
+    double settledStep = 2 * amplitude * fmax(1, gain) * sin(M_PI * hz / rate);
     float step = 0;
     for (int f = 1; f < kFrames; f++) {
         step = fmaxf(step, fabsf(samples[f] - samples[f - 1]));

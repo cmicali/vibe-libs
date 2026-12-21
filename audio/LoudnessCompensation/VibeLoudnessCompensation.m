@@ -217,6 +217,12 @@ static void VibeFitSolve(double m[kVibeLoudnessCompensationBands][kVibeLoudnessC
     }
 }
 
+static double VibeBankPower(const VibeListeningBiquad *bands, int count, VibeFitPoint point) {
+    double power = 1;
+    for (int b = 0; b < count; b++) power *= VibeFitPower(bands[b], point);
+    return power;
+}
+
 // The fitted response at every point, and its highest.
 static double VibeFitResponses(const double gains[kVibeLoudnessCompensationBands], const VibeFitPoint *points,
                                double sampleRate, BOOL uncapped, double *responses) {
@@ -224,9 +230,7 @@ static double VibeFitResponses(const double gains[kVibeLoudnessCompensationBands
     for (int b = 0; b < kVibeLoudnessCompensationBands; b++) at[b] = VibeShapeBiquad(b, gains[b], sampleRate, uncapped);
     double highest = -INFINITY;
     for (int j = 0; j < kFitPoints; j++) {
-        double power = 1;
-        for (int b = 0; b < kVibeLoudnessCompensationBands; b++) power *= VibeFitPower(at[b], points[j]);
-        responses[j] = 10 * log10(power);
+        responses[j] = 10 * log10(VibeBankPower(at, kVibeLoudnessCompensationBands, points[j]));
         highest = fmax(highest, responses[j]);
     }
     return highest;
@@ -301,6 +305,14 @@ static double VibeFitGainsTo(const VibeFitPoint *points, const double *target, d
     return peak;
 }
 
+static double VibeFitFrequency(int j, double sampleRate) {
+    double top = fmin(kFitHighHz, 0.5 * sampleRate);
+    if (j == 0) return 0;
+    if (j == kFitGrid - 1) return sampleRate / 2;
+    if (j >= kFitGrid) return fmin(kISOHz[j - kFitGrid], top);
+    return kFitLowHz * pow(top / kFitLowHz, (double)(j - 1) / (kFitGrid - 3));
+}
+
 // The filters' gains for `attenuationDB`, already held, at `sampleRate`. A
 // fit ripples around a capped target, so where it rises past the cap, the
 // capped part of the target comes down by as much, and it fits again.
@@ -312,14 +324,10 @@ static void VibeFitGains(double attenuationDB, double strength, BOOL uncapped, d
     double boosts[kISOFrequencies];
     VibeISOBoosts(attenuationDB, boosts);
     double cap = strength * (uncapped ? attenuationDB : VibeCapDB(attenuationDB));
-    double top = fmin(kFitHighHz, 0.5 * sampleRate);
     VibeFitPoint points[kFitPoints];
     double boost[kFitPoints], target[kFitPoints];
     for (int j = 0; j < kFitPoints; j++) {
-        double frequency = kFitLowHz * pow(top / kFitLowHz, (double)(j - 1) / (kFitGrid - 3));
-        if (j == 0) frequency = 0;
-        if (j == kFitGrid - 1) frequency = sampleRate / 2;
-        if (j >= kFitGrid) frequency = fmin(kISOHz[j - kFitGrid], top);
+        double frequency = VibeFitFrequency(j, sampleRate);
         points[j] = VibeFitPointAt(frequency, sampleRate);
         boost[j] = strength * VibeInterpolatedBoost(boosts, frequency);
     }
@@ -372,6 +380,7 @@ typedef struct VibeCompensationProgram {
     struct VibeCompensationProgram *next;  // on the retired list
     BOOL neutral;
     BOOL uncapped;
+    double inputGain;
     double complex bassResponse;
     VibeListeningBiquad bands[kMaxSections];
 } VibeCompensationProgram;
@@ -384,7 +393,7 @@ struct VibeLoudnessCompensation {
     _Atomic(VibeCompensationProgram *) retired;
     // The queue's: what it published last.
     _Atomic double attenuationDB;
-    double strength; // publisher only
+    double volumeCutDB, appCutDB, headroomDB, strength; // publisher only
     BOOL uncapped;
     _Atomic double bassBoostDB;
     VibeListeningBiquad publishedBands[kMaxSections];
@@ -477,18 +486,61 @@ void VibeLoudnessCompensationFree(VibeLoudnessCompensation *stage) {
 }
 
 BOOL VibeLoudnessCompensationSetAttenuation(VibeLoudnessCompensation *stage, double attenuationDB) {
-    return VibeLoudnessCompensationSetCurve(stage, attenuationDB, 1, NO);
+    return VibeLoudnessCompensationSetCurve(stage, attenuationDB, attenuationDB, 1, NO);
 }
 
-BOOL VibeLoudnessCompensationSetCurve(VibeLoudnessCompensation *stage, double attenuationDB, double strength, BOOL uncapped) {
+// The fit includes DC and Nyquist for stability. Measure only the listening
+// band here, after the extra No Cap sections have changed the low end.
+static double VibeCompensationPeak(const VibeListeningBiquad *bands, int count, double rate) {
+    double peak = 1;
+    for (int j = 1; j < kFitPoints; j++) {
+        if (j == kFitGrid - 1) continue;
+        VibeFitPoint point = VibeFitPointAt(VibeFitFrequency(j, rate), rate);
+        peak = fmax(peak, VibeBankPower(bands, count, point));
+    }
+    return 10 * log10(peak);
+}
+
+static double VibeFitProgram(VibeListeningBiquad *bands, double rate, double cut, double appCut,
+                             double strength, BOOL uncapped) {
+    double headroom = 0;
+    double ceiling = strength * kVibeLoudnessCompensationMaxBoostDB;
+    for (int pass = 0; pass < 4; pass++) {
+        double gains[kVibeLoudnessCompensationBands];
+        VibeFitGains(VibeHeldAttenuation(cut + headroom), strength, uncapped, rate, gains);
+        for (int b = 0; b < kVibeLoudnessCompensationBands; b++) {
+            bands[b] = VibeShapeBiquad(b, gains[b], rate, uncapped);
+        }
+        if (uncapped) VibeRollOffBass(bands, rate);
+        if (appCut >= cut || (!uncapped && appCut >= ceiling)) return 0;
+        int count = uncapped ? kMaxSections : kVibeLoudnessCompensationBands;
+        double next = fmax(0, VibeCompensationPeak(bands, count, rate) - appCut);
+        // The temporary No Cap comparison would keep asking for more bass
+        // as headroom grew. Reserve the gain once without feeding it back.
+        if (uncapped || cut >= kVibeLoudnessCompensationMaxCurveCutDB || fabs(next - headroom) < 0.1) return next;
+        // A straight iteration can take more than four fits at small cuts.
+        // Use the slope between the first two fits to predict the fixed point.
+        if (pass == 1 && next > headroom && next < 2 * headroom) {
+            double slope = (next - headroom) / headroom;
+            headroom = fmin(ceiling - appCut, headroom / (1 - slope));
+        } else {
+            headroom = next;
+        }
+    }
+    return headroom;
+}
+
+BOOL VibeLoudnessCompensationSetCurve(VibeLoudnessCompensation *stage, double attenuationDB, double appCutDB,
+                                      double strength, BOOL uncapped) {
     strength = isfinite(strength) ? fmin(1, fmax(0, strength)) : 0;
     // The render pushed these after its last read of them.
     VibeCompensationFreeList(atomic_exchange_explicit(&stage->retired, NULL, memory_order_acquire));
     double cut = strength > 0 && isfinite(attenuationDB) && attenuationDB >= kNeutralAttenuationDB ? attenuationDB : 0;
-    double held = VibeHeldAttenuation(cut);
+    double appCut = isfinite(appCutDB) ? fmin(cut, fmax(0, appCutDB)) : 0;
     BOOL sameCurve = strength == stage->strength && uncapped == stage->uncapped;
-    if (held == VibeHeldAttenuation(VibeLoudnessCompensationAttenuationDB(stage)) && (!held || sameCurve)) {
-        atomic_store_explicit(&stage->attenuationDB, cut, memory_order_relaxed);
+    if (VibeHeldAttenuation(cut) == VibeHeldAttenuation(stage->volumeCutDB) &&
+        (!cut || (sameCurve && VibeHeldAttenuation(appCut) == VibeHeldAttenuation(stage->appCutDB)))) {
+        atomic_store_explicit(&stage->attenuationDB, cut + stage->headroomDB, memory_order_relaxed);
         return YES;
     }
     VibeCompensationProgram *program = calloc(1, sizeof(VibeCompensationProgram));
@@ -496,25 +548,24 @@ BOOL VibeLoudnessCompensationSetCurve(VibeLoudnessCompensation *stage, double at
         return NO;
     }
     VibeCompensationTouch(program, sizeof(VibeCompensationProgram));
-    double gains[kVibeLoudnessCompensationBands];
-    VibeFitGains(held, strength, uncapped, stage->sampleRate, gains);
+    double headroom = VibeFitProgram(program->bands, stage->sampleRate, cut, appCut, strength, uncapped);
+    stage->volumeCutDB = cut;
+    stage->appCutDB = appCut;
+    stage->headroomDB = headroom;
     stage->uncapped = uncapped;
     program->uncapped = uncapped;
     stage->strength = strength;
-    program->neutral = held < kNeutralAttenuationDB;
+    program->inputGain = pow(10, -headroom / 20);
+    program->neutral = cut == 0 && headroom == 0;
     VibeFitPoint bass = VibeFitPointAt(kVibeLoudnessCompensationBassHz, stage->sampleRate);
     double complex response = 1;
     double complex z = bass.c1 - I * bass.s1;
-    for (int b = 0; b < kVibeLoudnessCompensationBands; b++) {
-        program->bands[b] = VibeShapeBiquad(b, gains[b], stage->sampleRate, uncapped);
-    }
-    if (uncapped) VibeRollOffBass(program->bands, stage->sampleRate);
     int count = uncapped ? kMaxSections : kVibeLoudnessCompensationBands;
     for (int b = 0; b < count; b++) {
         VibeListeningBiquad f = program->bands[b];
         response *= (f.b0 + z * (f.b1 + z * f.b2)) / (1.0 + z * (f.a1 + z * f.a2));
     }
-    atomic_store_explicit(&stage->attenuationDB, cut, memory_order_relaxed);
+    atomic_store_explicit(&stage->attenuationDB, cut + headroom, memory_order_relaxed);
     program->bassResponse = response;
     memcpy(stage->publishedBands, program->bands, sizeof(program->bands));
     double bassBoost = program->neutral ? 0 : 20 * log10(cabs(response));
@@ -528,6 +579,10 @@ double VibeLoudnessCompensationAttenuationDB(const VibeLoudnessCompensation *sta
     return atomic_load_explicit(&stage->attenuationDB, memory_order_relaxed);
 }
 
+double VibeLoudnessCompensationHeadroomDB(const VibeLoudnessCompensation *stage) {
+    return stage->headroomDB;
+}
+
 double VibeLoudnessCompensationBassBoostDB(const VibeLoudnessCompensation *stage) {
     return atomic_load_explicit(&stage->bassBoostDB, memory_order_relaxed);
 }
@@ -535,12 +590,8 @@ double VibeLoudnessCompensationBassBoostDB(const VibeLoudnessCompensation *stage
 double VibeLoudnessCompensationPublishedResponseDB(const VibeLoudnessCompensation *stage, double frequency) {
     if (VibeLoudnessCompensationAttenuationDB(stage) == 0) return 0;
     VibeFitPoint point = VibeFitPointAt(frequency, stage->sampleRate);
-    double power = 1;
     int count = stage->uncapped ? kMaxSections : kVibeLoudnessCompensationBands;
-    for (int i = 0; i < count; i++) {
-        power *= VibeFitPower(stage->publishedBands[i], point);
-    }
-    return 10 * log10(power);
+    return 10 * log10(VibeBankPower(stage->publishedBands, count, point));
 }
 
 double VibeLoudnessCompensationRenderedBassBoostDB(const VibeLoudnessCompensation *stage) {
@@ -593,6 +644,9 @@ static void VibeCompensationRun(VibeLoudnessCompensation *stage, const VibeCompe
     }
     for (uint32_t c = 0; c < channels; c++) {
         float *samples = buffers[c];
+        if (program->inputGain != 1) {
+            for (uint32_t i = 0; i < frames; i++) samples[i] = (float)(samples[i] * program->inputGain);
+        }
         int count = program->uncapped ? kMaxSections : kVibeLoudnessCompensationBands;
         for (int b = 0; b < count; b++) {
             VibeListeningBiquad f = program->bands[b];
@@ -637,6 +691,16 @@ static uint32_t VibeCompensationChunk(VibeLoudnessCompensation *stage, float *co
                 }
                 else {
                     memcpy(stage->state[fresh], stage->state[stage->bank], sizeof(stage->state[fresh]));
+                    // Delay values carry the old input gain too.
+                    double ratio = next->inputGain / stage->current->inputGain;
+                    if (ratio != 1) {
+                        for (uint32_t c = 0; c < channels; c++) {
+                            for (int b = 0; b < kMaxSections; b++) {
+                                stage->state[fresh][c][b][0] *= ratio;
+                                stage->state[fresh][c][b][1] *= ratio;
+                            }
+                        }
+                    }
                 }
                 stage->bank = fresh;
                 stage->previous = stage->current;
@@ -705,7 +769,10 @@ void VibeLoudnessCompensationRender(VibeLoudnessCompensation *stage, float *cons
     if (stage->fading) {
         double complex previous = VibeCompensationPasses(stage->previous) ? 1 : stage->previous->bassResponse;
         double t = (double)stage->fadePosition / stage->fadeFrames;
-        bass = previous + (bass - previous) * t;
+        // Weight each filter by its share of the blended midrange level.
+        double from = stage->previous ? stage->previous->inputGain : 1;
+        double to = stage->current->inputGain;
+        bass = previous + (bass - previous) * (to * t / (from + (to - from) * t));
     }
     double power = creal(bass) * creal(bass) + cimag(bass) * cimag(bass);
     atomic_store_explicit(&stage->renderedBassPower, power, memory_order_relaxed);

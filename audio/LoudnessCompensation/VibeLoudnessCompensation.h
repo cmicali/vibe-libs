@@ -6,7 +6,8 @@
 //  matched at 1 kHz. The curve stops at 20 phon (63 dB down). Strength
 //  scales the correction in dB. The volume cut limits the boost, and the
 //  usual ceiling is +12 dB. No Cap lifts only that ceiling and rolls the
-//  boost back to unity below 20 Hz. Output peak protection stays on.
+//  boost back to unity below 20 Hz. Each program cuts its input by the
+//  headroom the fader leaves uncovered. Peak protection catches overshoots.
 //
 //  At full volume the settled stage passes samples through unchanged.
 //  Volume changes fade over 10 ms. Switching between active filter shapes
@@ -51,17 +52,19 @@ VibeLoudnessCompensation *_Nullable VibeLoudnessCompensationCreate(uint32_t chan
 // With no render inside it.
 void VibeLoudnessCompensationFree(VibeLoudnessCompensation *_Nullable stage);
 
-// How far under full volume the listener hears, in dB, 0 or more: the
-// app's volume cut plus the device's. 0, a negative value, or one that
-// isn't finite is none. Fits the boost and publishes it. The render
-// crossfades to it at its next slice, or once a fade under way ends. One
-// thread at a time. It frees what the render has left. NO when it can't
-// allocate: the last boost plays on.
+// SetAttenuation is for a cut made entirely by the app, at full strength
+// with the ceiling. Both setters publish on one thread and reclaim retired
+// programs. On allocation failure they return NO and keep the last program.
 BOOL VibeLoudnessCompensationSetAttenuation(VibeLoudnessCompensation *stage, double attenuationDB);
-// Scale the correction in dB by strength (0 to 1). SetAttenuation uses 1.
-// Uncapped skips the 12 dB ceiling but keeps the attenuation limit and peak protection.
-BOOL VibeLoudnessCompensationSetCurve(VibeLoudnessCompensation *stage, double attenuationDB, double strength, BOOL uncapped);
-// The published cut in dB, including any cut beyond the 20-phon floor.
+// attenuationDB is the combined app and device cut before headroom. appCutDB
+// is the part supplied by the app fader. Nonpositive or nonfinite cuts count
+// as zero. Strength scales correction in dB from 0 to 1. No Cap fits once
+// at the combined cut. Capped levels include headroom in the fit.
+BOOL VibeLoudnessCompensationSetCurve(VibeLoudnessCompensation *stage, double attenuationDB, double appCutDB,
+                                      double strength, BOOL uncapped);
+// Read the fixed input cut on the publishing queue.
+double VibeLoudnessCompensationHeadroomDB(const VibeLoudnessCompensation *stage);
+// The published listening cut including headroom, even past the 20-phon floor.
 double VibeLoudnessCompensationAttenuationDB(const VibeLoudnessCompensation *stage);
 // The last published boost at 50 Hz, as its filters play it, in dB. 0 at no attenuation.
 double VibeLoudnessCompensationBassBoostDB(const VibeLoudnessCompensation *stage);

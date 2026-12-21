@@ -503,7 +503,10 @@
     @try {
         [_player runSyncOnQueue:^{ [self->_player watchOutputFactsOnQueue:1]; }];
         [self settleUntil:^BOOL { return [self->_player.debugRenderCounts[@"ditherOutputBits"] intValue] == 24; }];
-        XCTAssertEqualObjects(_player.debugRenderCounts[@"loudnessCompensationAttenuation"], @20);
+        NSDictionary *counts = _player.debugRenderCounts;
+        double headroom = [counts[@"loudnessCompensationHeadroom"] doubleValue];
+        XCTAssertGreaterThan(headroom, 10);
+        XCTAssertEqualWithAccuracy([counts[@"loudnessCompensationAttenuation"] doubleValue], 20 + headroom, 1e-8);
         [_player runSyncOnQueue:^{
             [self->_player stopWatchingOutputFactsOnQueue];
             [self->_player watchOutputFactsOnQueue:2];

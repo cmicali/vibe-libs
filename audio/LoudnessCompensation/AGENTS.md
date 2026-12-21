@@ -4,11 +4,15 @@ Loudness compensation: at a lower listening level, ears hear less bass and trebl
 
 ## The boost
 
-**Full volume is taken as 83 phon**, and the level heard is 83 phon less the attenuation the host reports, in dB. The host takes the negative of `60 × log10(volume) + deviceVolumeDB`. The cube-law fader supplies the first term. The second is the device’s level relative to its reported maximum. A device without a dB control contributes zero.
+**Full volume is taken as 83 phon.** The host passes the combined cut and the part supplied by its cube-law fader, S = −60 × log10(volume). The device contributes its cut from the reported maximum, or zero when unavailable.
+
+**Reserve fixed headroom before the filters.** P is the fitted peak in dB from 20 Hz to the lower of 16 kHz and Nyquist, after strength, ceiling, and any bass roll-off. The program applies H = max(0, P − S) dB of input attenuation. An app-only cut needs none. With the Mac volume down, Reference can sound up to 12 dB quieter. Turning the volume up moves the curve with it. The fixed cut keeps bass peaks from repeatedly lowering the whole mix.
+
+**The listening cut includes H.** Start at zero headroom and fit at the combined cut plus H. Stop when H moves less than 0.1 dB or after four fits. At shallow cuts the first two fits estimate the slope to predict the third. The 20-phon floor needs no further fit once the controls reach it. The temporary No Cap comparison fits once at the controls’ cut. Feeding H back would demand ever more bass. It still reserves and reports H.
 
 **The boost is ISO 226:2023's difference, matched at 1 kHz.** At each of the standard's 29 frequencies, from 20 Hz to 12.5 kHz, it is the contour at the level heard less the contour at 83 phon, each taken relative to its level at 1 kHz. The contours come from the standard's equation 1 and its Table 1. Between the frequencies it is interpolated on a log scale. The raw target holds the endpoints outside the table. No Cap rolls off the bass after the fit. `VibeLoudnessCompensationISOBoostDB` gives it.
 
-**The target gain is capped** at +12 dB or the attenuation, whichever is smaller. The uncapped option removes only the +12 dB limit for listening comparisons. Strength scales the correction and its cap in dB. Cuts follow the contour. At a 63 dB cut the curve stops at 20 phon because the formula below that level is only informative. The reported cut continues to follow the controls. At 5 kHz and above we extend the formula past its 80-phon upper limit to keep the 83-phon reference.
+**The target gain is capped** at +12 dB or the attenuation, whichever is smaller. The uncapped option removes only the +12 dB limit for listening comparisons. Strength scales the correction and its cap in dB. Cuts follow the contour. At a 63 dB cut the curve stops at 20 phon because the formula below that level is only informative. The reported cut includes both controls and headroom beyond that point. At 5 kHz and above we extend the formula past its 80-phon upper limit to keep the 83-phon reference.
 
 ## The fit
 
@@ -18,7 +22,7 @@ Loudness compensation: at a lower listening level, ears hear less bass and trebl
 
 **Gauss-Newton fits** the gains at the ISO frequencies and on a logarithmic grid up to 16 kHz or Nyquist. The grid includes DC and Nyquist. Each round gives more weight to the largest errors. Regularization keeps neighbouring bands from trading large, opposing gains. When the response approaches the cap, the fitter lowers the target ceiling and continues from the last gains. It multiplies the individual bands’ powers and takes the logarithm once per point and solves only one triangle of the symmetric normal matrix.
 
-**Accuracy and cost.** The rendered impulse stays within 1.5 dB of the independent ISO calculation between 20 Hz and 16 kHz or Nyquist. The sweep covers 8, 11.025, 16, 22.05, 24, 32, 44.1, 48, 96, 192, and 384 kHz. At 44.1, 96, and 192 kHz a full 0.25–83 dB sweep took about 1–2 ms at the median and 2–3 ms at p95 on Apple silicon with `-O3`. This repo's pull request #246 records the wall-time maxima and machine load. The tests measure a low-level impulse so that peak protection stays idle. `VibeLoudnessCompensationResponseDB` gives the settled small-signal response.
+**Accuracy and cost.** The rendered impulse stays within 1.5 dB of the independent ISO calculation between 20 Hz and 16 kHz or Nyquist. The sweep covers 8, 11.025, 16, 22.05, 24, 32, 44.1, 48, 96, 192, and 384 kHz. At 44.1, 96, and 192 kHz a single-fit 0.25–83 dB sweep took about 1–2 ms at the median and 2–3 ms at p95 on Apple silicon with `-O3`. This repo's pull request #246 records the wall-time maxima and machine load. The tests measure a low-level impulse so that peak protection stays idle. `VibeLoudnessCompensationResponseDB` gives the settled small-signal response.
 
 ## The stage
 
@@ -26,15 +30,15 @@ Loudness compensation: at a lower listening level, ears hear less bass and trebl
 
 **At no attenuation** the stage passes through exactly once both the fade and any peak reduction have ended. Attenuation below 0.001 dB builds a neutral program.
 
-**An attenuation becomes a filter bank** on the publisher's thread. The render takes the newest published pointer. The publisher frees a superseded bank that the render never took.
+**An attenuation becomes a fixed gain and a filter bank** on the publisher's thread. The render takes the newest published pointer. The publisher frees a superseded bank that the render never took.
 
-**The render crossfades volume changes over 10 ms**, linearly, frame by frame, with `audio/DSP`'s `VibeFadeGainAtFrame`. It runs both programs over the fade, the old one on a copy of the input with its own filter state. Only compatible shapes carry filter state across the fade. Switching between active capped and uncapped curves starts the new bank at rest and fades over 600 ms so the low bands can settle. A dry bank has no state to pass on. A program that arrives during a fade waits until it ends, so a volume drag plays the newest one each time. When a fade ends, the render pushes the old program onto a lock-free retired list, and the next publish frees it.
+**The render crossfades volume changes over 10 ms**, linearly, frame by frame, with `audio/DSP`'s `VibeFadeGainAtFrame`. It runs both programs over the fade, the old one on a copy of the input with its own filter state. Only compatible shapes carry filter state across the fade. Scale those delay values by the change in input gain. Switching between active capped and uncapped curves starts the new bank at rest and fades over 600 ms so the low bands can settle. A dry bank has no state to pass on. A program that arrives during a fade waits until it ends, so a volume drag plays the newest one each time. When a fade ends, the render pushes the old program onto a lock-free retired list, and the next publish frees it.
 
 **The biquads are transposed direct form II**, with the state in double, per channel and band. A state under 1e-25 is flushed to zero after each chunk. The render works in chunks of at most 512 frames, its scratch's length.
 
-**Peak protection follows the host’s fader.** The master bus calls `VibeLoudnessCompensationProtectOutput` between the volume ramp and dither. It links the channels. It takes gain off immediately, holds for 50 ms, and returns to unity over at most 100 ms. This protects the software output for device attenuation, a shared cut, or a rapid return to unity. Loud bass that fits after the fader leaves the midrange alone. The meter reads the filters before the fader. Nonfinite input is silenced on the affected channel before the filters see it.
+**Peak protection follows the host’s fader.** The master bus calls `VibeLoudnessCompensationProtectOutput` between the volume ramp and dither. It links the channels. It takes gain off immediately, holds for 50 ms, and returns to unity over at most 100 ms. It catches residual overshoots and a rapid return to unity. Loud bass that fits after the fader leaves the midrange alone. The meter reads the filters before the fader. Nonfinite input is silenced on the affected channel before the filters see it.
 
-**The stage reports the published attenuation** and the settled 50 Hz boost separately from the last rendered boost. During a fade the rendered report blends the filters' complex responses at 50 Hz. The player shows the published curve when paused. The bass figure describes the filter relative to 1 kHz. The linked protector changes both frequencies by the same gain. It reports processing to dither even while the filters are dry.
+**The stage reports the published attenuation** and the settled 50 Hz boost separately from the last rendered boost. During a fade the rendered report blends the filters' complex responses at 50 Hz in proportion to their midrange levels. The player shows the published curve when paused. The bass figure describes the filter relative to 1 kHz. The linked protector changes both frequencies by the same gain. It reports processing to dither even while the filters are dry.
 
 **TRAP: Clang drops a memset(0) after calloc, and turns malloc and memset into calloc.** Every allocation the render writes takes a volatile write per page on the publisher's thread, so the audio thread takes no page fault.
 

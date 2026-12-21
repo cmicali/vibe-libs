@@ -599,15 +599,6 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     VibeLoudnessEqualizerSetEnabled(loudness, enabled);
 }
 
-// How far below the reference level the music plays: the fader's cube law in
-// dB, plus the cut reported by the device.
-- (double)loudnessCompensationAttenuationOnQueue {
-    float volume = self.volume;
-    double attenuation = (volume > 0 ? -60.0 * log10(volume) : kVibeLoudnessCompensationMaxAttenuationDB)
-            - _deviceVolumeDecibels;
-    return MAX(attenuation, 0);
-}
-
 - (void)applyLoudnessCompensationOnQueue {
     AVAudioFormat *format = _masterFormat;
 #if TARGET_OS_OSX
@@ -631,7 +622,9 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     double strength = _loudnessCompensationStrength;
     BOOL uncapped = _loudnessCompensationUncapped;
     os_unfair_lock_unlock(&_stateLock);
-    double attenuation = strength > 0 ? [self loudnessCompensationAttenuationOnQueue] : 0;
+    float volume = self.volume;
+    double appCut = volume > 0 ? -60.0 * log10(volume) : kVibeLoudnessCompensationMaxAttenuationDB;
+    double attenuation = strength > 0 ? MAX(appCut - _deviceVolumeDecibels, 0) : 0;
     // Built at the first attenuation, and kept at full volume or off, so the
     // change fades out.
     if (!compensation) {
@@ -645,7 +638,7 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
         }
         atomic_store_explicit(&_masterBus->compensation, compensation, memory_order_release);
     }
-    if (!VibeLoudnessCompensationSetCurve(compensation, attenuation, strength, uncapped)) {
+    if (!VibeLoudnessCompensationSetCurve(compensation, attenuation, appCut, strength, uncapped)) {
         LogError(@"AudioPlayer: no loudness compensation filters; the last ones play on");
     }
 }
@@ -929,6 +922,7 @@ static NSArray<NSNumber *> *VibePathResponse(double rate, double (^gainDB)(doubl
         @"enabled": @(self.loudnessCompensation),
         @"engaged": @(compensation && VibeLoudnessCompensationEngaged(compensation)),
         @"attenuationDB": @(compensation ? VibeLoudnessCompensationAttenuationDB(compensation) : 0),
+        @"headroomDB": @(compensation ? VibeLoudnessCompensationHeadroomDB(compensation) : 0),
         @"bassBoostDB": @(bass),
         @"deviceVolumeDB": @(_deviceVolumeDecibels),
         @"sampleRate": @(compensation ? VibeLoudnessCompensationSampleRate(compensation) : 0),
