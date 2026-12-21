@@ -115,10 +115,8 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
     BOOL confirmed = [self performDiagnosticPhase:@"format write/confirmation" device:deviceID operation:^BOOL{
         return [self confirmOutputFormatOnQueue:format stream:stream device:deviceID];
     }];
-    // A write or restore at the same rate can still reset AUHAL's speaker map.
-    // A stereo output has no map to lose, so it does no extra device work. A
-    // device the write moves onto 5.1 is caught by the speakers listener.
-    if (!_terminating && _outputUnit.deviceID == deviceID && _outputUnit.requestedChannelMap) {
+    // A same-rate write can reset even the default stereo map or expose new speakers.
+    if (!_terminating && _outputUnit.deviceID == deviceID) {
         [_outputUnit refreshChannelMap];
         [self followOutputDeviceRateOnQueue];
     }

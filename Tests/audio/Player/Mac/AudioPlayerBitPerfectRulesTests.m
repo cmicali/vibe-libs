@@ -231,6 +231,7 @@ static VibeBitPerfectReport Perfect(void) {
 @end
 
 @interface AudioPlayer (MapTestEdges)
+- (BOOL)setOutputFormatOnQueue:(AudioStreamBasicDescription)format stream:(AudioStreamID)stream device:(AudioDeviceID)deviceID;
 - (void)followOutputDeviceRateOnQueue;
 - (void)adoptSpeakerMapOnQueue:(nullable NSArray *)map rate:(double)rate;
 - (void)followBoundDevice:(AudioDeviceID)deviceID toRate:(Float64)rate heldElsewhere:(BOOL)held speakers:(NSArray *)map;
@@ -243,6 +244,10 @@ static VibeBitPerfectReport Perfect(void) {
 @end
 
 @implementation VibeMapPlayer
+// Stand in for the hardware write, leaving the player's follow-up work intact.
+- (BOOL)confirmOutputFormatOnQueue:(AudioStreamBasicDescription)format stream:(AudioStreamID)stream device:(AudioDeviceID)deviceID {
+    return YES;
+}
 - (void)readDevice { [super followOutputDeviceRateOnQueue]; }
 - (void)followOutputDeviceRateOnQueue {
     self.reads++;
@@ -288,13 +293,41 @@ static VibeBitPerfectReport Perfect(void) {
 @implementation VibeChannelMapStartupTests
 
 - (void)testSameRateWriteReadsTheResetMap {
+    AVAudioFormat *pair = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate channels:2];
+    VibeMapPlayer *player = [[VibeMapPlayer alloc] initForManualRendering:pair enableFX:NO automatic:NO delegate:self];
+    _player = player;
+    [self settleUntil:^BOOL { return [self count:@"init"] == 1; }];
     VibeDelayedMapUnit *unit = [VibeDelayedMapUnit new];
-    unit.confirmedMap = @[@0,@1];
-    unit.resetMap = @[@1,@0];
-    [unit refreshChannelMap];
+    [player runSyncOnQueue:^{
+        [player attachOutputUnitOnQueue:unit];
+        [player configureTestMap:nil onUnit:unit];
+    }];
     [unit waitUntilIdle];
-    XCTAssertEqualObjects(unit.channelMap, unit.resetMap);
-    XCTAssertFalse(unit.channelMapPending);
+    @try {
+        unit.confirmedMap = @[@0,@1];
+        unit.resetMap = @[@1,@0];
+        [player runSyncOnQueue:^{
+            XCTAssertNil(unit.requestedChannelMap);
+            XCTAssertTrue([player setOutputFormatOnQueue:*pair.streamDescription stream:124 device:unit.deviceID]);
+        }];
+        [unit waitUntilIdle];
+        XCTAssertEqualObjects(unit.channelMap, unit.resetMap);
+        XCTAssertFalse(unit.channelMapPending);
+        XCTAssertEqual(unit.configurations, 1u);
+
+        // A same-rate write can also reveal speakers without a listener event.
+        [player runSyncOnQueue:^{
+            player.speakers = @[@0,@1,@4,@5,@2,@3];
+            AVAudioFormat *wide = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
+                    channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+            XCTAssertTrue([player setOutputFormatOnQueue:*wide.streamDescription stream:124 device:unit.deviceID]);
+        }];
+        [unit waitUntilIdle];
+        XCTAssertEqualObjects(unit.channelMap, player.speakers);
+        XCTAssertEqual(unit.format.channelCount, 6u);
+    } @finally {
+        [player runSyncOnQueue:^{ [player detachTestOutput]; }];
+    }
 }
 
 - (void)testPlayingSpeakerChangeRebindsAndARefusalRestoresStereo {
