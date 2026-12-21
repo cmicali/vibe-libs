@@ -621,12 +621,13 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     os_unfair_lock_lock(&_stateLock);
     double strength = _loudnessCompensationStrength;
     os_unfair_lock_unlock(&_stateLock);
-    float volume = self.volume;
+    // The bus's own gain, so the paired ramp matches the fader exactly.
+    float gain = atomic_load_explicit(&_masterBus->volume, memory_order_relaxed);
     double deviceCut = MAX(0, -_deviceVolumeDecibels);
     // Built at the first attenuation, and kept at full volume or off, so the
     // change fades out.
     if (!compensation) {
-        if (strength == 0 || (volume == 1 && deviceCut == 0)) {
+        if (strength == 0 || (gain == 1 && deviceCut == 0)) {
             return;
         }
         compensation = VibeLoudnessCompensationCreate(channels, format.sampleRate);
@@ -636,7 +637,7 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
         }
         atomic_store_explicit(&_masterBus->compensation, compensation, memory_order_release);
     }
-    if (!VibeLoudnessCompensationSetPlayerVolume(compensation, volume, deviceCut, strength)) {
+    if (!VibeLoudnessCompensationSetPlayerVolume(compensation, gain, deviceCut, strength)) {
         LogError(@"AudioPlayer: no loudness compensation filters; the last ones play on");
     }
 }

@@ -38,7 +38,7 @@ static const double kVibeLoudnessCompensationReferencePhon = 83;
 static const double kVibeLoudnessCompensationMaxCurveCutDB = 63;
 // Finite stand-in for a muted volume control.
 static const double kVibeLoudnessCompensationMaxAttenuationDB = 83;
-// Default boost ceiling before scaling by strength, in dB.
+// Boost ceiling at full strength, in dB. Strength scales it.
 static const double kVibeLoudnessCompensationMaxBoostDB = 12;
 // The frequency the bass boost is reported at.
 static const double kVibeLoudnessCompensationBassHz = 50;
@@ -51,19 +51,19 @@ VibeLoudnessCompensation *_Nullable VibeLoudnessCompensationCreate(uint32_t chan
 // With no render inside it.
 void VibeLoudnessCompensationFree(VibeLoudnessCompensation *_Nullable stage);
 
-// SetAttenuation is for a cut made entirely by the app, at full strength
-// with the ceiling. The setters publish on one thread and reclaim retired
+// SetAttenuation is for a cut made entirely by the app, at full strength.
+// The setters publish on one thread and reclaim retired
 // programs. On allocation failure they return NO and keep the last program.
 BOOL VibeLoudnessCompensationSetAttenuation(VibeLoudnessCompensation *stage, double attenuationDB);
 // attenuationDB is the combined app and device cut before headroom. appCutDB
 // is the part supplied by the app fader. Nonpositive or nonfinite cuts count
-// as zero. Strength scales correction in dB from 0 to 1. All levels fit at the
-// listening cut, including headroom calculated with the ceiling in place.
+// as zero. Strength scales the correction in dB from 0 to 1. The curve is
+// fitted at the listening cut, which includes the headroom.
 BOOL VibeLoudnessCompensationSetCurve(VibeLoudnessCompensation *stage, double attenuationDB, double appCutDB,
                                       double strength);
-// The player supplies its cube-law volume control (0 to 1) and the device
-// cut in dB. With a device cut the fader target travels with the filters.
-BOOL VibeLoudnessCompensationSetPlayerVolume(VibeLoudnessCompensation *stage, float volume, double deviceCutDB,
+// The player supplies its fader's linear gain (0 to 1) and the device cut in
+// dB. With a device cut the fader target travels with the filters.
+BOOL VibeLoudnessCompensationSetPlayerVolume(VibeLoudnessCompensation *stage, float faderGain, double deviceCutDB,
                                              double strength);
 // Read the fixed input cut on the publishing queue.
 double VibeLoudnessCompensationHeadroomDB(const VibeLoudnessCompensation *stage);

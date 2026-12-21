@@ -554,10 +554,10 @@ BOOL VibeLoudnessCompensationSetCurve(VibeLoudnessCompensation *stage, double at
     return VibePublishCurve(stage, attenuationDB, appCutDB, strength, -1);
 }
 
-BOOL VibeLoudnessCompensationSetPlayerVolume(VibeLoudnessCompensation *stage, float volume, double deviceCutDB,
+BOOL VibeLoudnessCompensationSetPlayerVolume(VibeLoudnessCompensation *stage, float faderGain, double deviceCutDB,
                                              double strength) {
-    double appCut = volume > 0 ? -60.0 * log10(volume) : kVibeLoudnessCompensationMaxAttenuationDB;
-    float paired = deviceCutDB > 0 && strength > 0 ? volume * volume * volume : -1;
+    double appCut = faderGain > 0 ? -20.0 * log10(faderGain) : kVibeLoudnessCompensationMaxAttenuationDB;
+    float paired = deviceCutDB > 0 && strength > 0 ? faderGain : -1;
     return VibePublishCurve(stage, appCut + deviceCutDB, appCut, strength, paired);
 }
 
@@ -714,23 +714,28 @@ static uint32_t VibeCompensationChunk(VibeLoudnessCompensation *stage, float *co
     }
     VibeCompensationRun(stage, stage->previous, 1 - stage->bank, old, channels, count);
     VibeCompensationRun(stage, stage->current, stage->bank, buffers, channels, count);
+    // Either bank can be dry (NULL) outside a paired ramp.
+    float weights[kChunkFrames];
+    float fromFader = stage->pairedRamp ? stage->previous->faderGain : 0;
+    float toFader = stage->pairedRamp ? stage->current->faderGain : 0;
+    for (uint32_t i = 0; i < count; i++) {
+        if (stage->pairedRamp) {
+            // The downstream fader ramps linearly too. Weight the banks
+            // so their product is one ramp between the two audible gains.
+            float t = (float)(stage->fadePosition + i) / (float)stage->fadeFrames;
+            float previous = (1 - t) * fromFader;
+            float next = t * toFader;
+            float sum = previous + next;
+            weights[i] = sum > 0 ? next / sum : t;
+        } else {
+            weights[i] = VibeFadeGainAtFrame(VibeFadeCurveLinear, 0.0f, 1.0f, stage->fadePosition + i, stage->fadeFrames);
+        }
+    }
     for (uint32_t c = 0; c < channels; c++) {
         float *out = buffers[c];
         const float *from = old[c];
         for (uint32_t i = 0; i < count; i++) {
-            float gain;
-            if (stage->pairedRamp) {
-                // The downstream fader ramps linearly too. Weight the banks
-                // so their product is one ramp between the two audible gains.
-                float t = (float)(stage->fadePosition + i) / (float)stage->fadeFrames;
-                float previous = (1 - t) * stage->previous->faderGain;
-                float next = t * stage->current->faderGain;
-                float sum = previous + next;
-                gain = sum > 0 ? next / sum : t;
-            } else {
-                gain = VibeFadeGainAtFrame(VibeFadeCurveLinear, 0.0f, 1.0f, stage->fadePosition + i, stage->fadeFrames);
-            }
-            out[i] = from[i] + (out[i] - from[i]) * gain;
+            out[i] = from[i] + (out[i] - from[i]) * weights[i];
         }
     }
     stage->fadePosition += count;

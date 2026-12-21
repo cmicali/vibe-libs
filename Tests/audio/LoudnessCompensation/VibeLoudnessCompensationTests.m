@@ -92,10 +92,15 @@ static NSData *Impulse(double attenuation, double rate, uint32_t length) {
 static double ResponseDB(NSData *impulse, double frequency, double rate) {
     const float *h = impulse.bytes;
     NSUInteger length = impulse.length / sizeof(float);
+    // Rotate a unit phasor instead of calling cos and sin for every sample.
     double re = 0, im = 0, w = 2 * M_PI * frequency / rate;
+    double c = cos(w), s = sin(w), pr = 1, pi = 0;
     for (NSUInteger n = 0; n < length; n++) {
-        re += h[n] * cos(w * n);
-        im -= h[n] * sin(w * n);
+        re += h[n] * pr;
+        im -= h[n] * pi;
+        double next = pr * c - pi * s;
+        pi = pr * s + pi * c;
+        pr = next;
     }
     return 10 * log10(re * re + im * im);
 }
@@ -127,7 +132,8 @@ static double PeakDB(NSData *response) {
         }
         VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(1, rate);
         for (int level = 1; level <= 3; level++) {
-            for (int cut = 0; cut <= 83; cut++) @autoreleasepool {
+            // The curve holds past 63 dB. Sweep to it, then check 83 once.
+            for (int cut = 0; cut <= 83; cut = cut < 63 ? cut + 1 : cut + 20) @autoreleasepool {
                 XCTAssertTrue(VibeLoudnessCompensationSetCurve(stage, cut, 0, level / 3.0));
                 NSData *response = RenderedImpulse(stage, length);
                 vDSP_vspdp(response.bytes, 1, real, 1, length);
@@ -155,12 +161,12 @@ static double PeakDB(NSData *response) {
     double full = VibeLoudnessCompensationAttenuationDB(stage);
     XCTAssertEqualWithAccuracy(full, 31.9, 0.1);
     for (int percent = 99; percent >= 65; percent--) {
-        VibeLoudnessCompensationSetPlayerVolume(stage, percent / 100.0f, 20, 1);
+        VibeLoudnessCompensationSetPlayerVolume(stage, powf(percent / 100.0f, 3), 20, 1);
         XCTAssertEqualWithAccuracy(VibeLoudnessCompensationAttenuationDB(stage), full, 0.1, @"%d%%", percent);
     }
     double previous = full;
     for (int percent = 60; percent >= 10; percent -= 10) {
-        VibeLoudnessCompensationSetPlayerVolume(stage, percent / 100.0f, 20, 1);
+        VibeLoudnessCompensationSetPlayerVolume(stage, powf(percent / 100.0f, 3), 20, 1);
         double cut = VibeLoudnessCompensationAttenuationDB(stage);
         XCTAssertGreaterThan(cut, previous);
         previous = cut;
@@ -168,11 +174,12 @@ static double PeakDB(NSData *response) {
     VibeLoudnessCompensationFree(stage);
 }
 
-- (void)testHeadroomSettlesAcrossTheCappedLevels {
+- (void)testHeadroomSettlesAcrossTheLevels {
     VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(1, 48000);
     for (int level = 1; level <= 3; level++) {
         double strength = level / 3.0;
-        for (int cut = 0; cut <= 83; cut++) {
+        // The curve holds past 63 dB. Sweep to it, then check 83 once.
+        for (int cut = 0; cut <= 83; cut = cut < 63 ? cut + 1 : cut + 20) {
             VibeLoudnessCompensationSetCurve(stage, cut, 0, strength);
             double h = VibeLoudnessCompensationHeadroomDB(stage);
             XCTAssertLessThanOrEqual(h, 12 * strength);
@@ -272,7 +279,7 @@ static double PeakDB(NSData *response) {
     VibeLoudnessCompensationFree(stage);
 }
 
-- (void)testStrengthScalesTheCappedCurveAtTheSameListeningLevel {
+- (void)testStrengthScalesTheCurveAtTheSameListeningLevel {
     for (NSNumber *fraction in @[@(1.0 / 3), @(2.0 / 3)]) {
         double strength = fraction.doubleValue;
         for (NSNumber *cut in @[@10, @45, @83]) {
