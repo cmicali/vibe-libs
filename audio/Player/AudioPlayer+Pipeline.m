@@ -600,12 +600,12 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
 }
 
 // How far below the reference level the music plays: the fader's cube law in
-// dB, and the device's own volume. 0 with the setting off.
+// dB, plus the cut reported by the device.
 - (double)loudnessCompensationAttenuationOnQueue {
     float volume = self.volume;
     double attenuation = (volume > 0 ? -60.0 * log10(volume) : kVibeLoudnessCompensationMaxAttenuationDB)
             - _deviceVolumeDecibels;
-    return MIN(MAX(attenuation, 0), kVibeLoudnessCompensationMaxAttenuationDB);
+    return MAX(attenuation, 0);
 }
 
 - (void)applyLoudnessCompensationOnQueue {

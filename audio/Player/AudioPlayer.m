@@ -1504,7 +1504,7 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
 }
 
 - (void)setLoudnessCompensation:(BOOL)enabled {
-    self.loudnessCompensationStrength = enabled ? 1 : 0;
+    [self setLoudnessCompensationStrength:enabled ? 1 : 0 uncapped:NO];
 }
 
 - (double)loudnessCompensationStrength {
@@ -1512,10 +1512,6 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
     double strength = _loudnessCompensationStrength;
     os_unfair_lock_unlock(&_stateLock);
     return strength;
-}
-
-- (void)setLoudnessCompensationStrength:(double)strength {
-    [self setLoudnessCompensationStrength:strength uncapped:NO];
 }
 
 - (void)setLoudnessCompensationStrength:(double)strength uncapped:(BOOL)uncapped {

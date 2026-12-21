@@ -50,11 +50,12 @@ NS_ASSUME_NONNULL_BEGIN
 // volume's fader in dB plus the device's volume when it has a control. At
 // full volume it touches no sample, and a volume change crossfades over
 // 10 ms. Under bit-perfect output it is out of the path, as pitch is, and the
-// setting is kept for later.
+// setting is kept for later. Setting this switch always restores the 12 dB
+// ceiling and selects full strength (YES) or off (NO).
 @property (nonatomic) BOOL loudnessCompensation;
-// Fraction of the capped correction in dB. Setting the switch above selects 0 or 1.
-@property (nonatomic) double loudnessCompensationStrength;
-// Apply strength and the choice of ceiling together. The property setter restores the ceiling.
+// Fraction of the correction in dB. Set it together with the ceiling.
+// Switching shapes during playback uses a longer fade to let the bass settle.
+@property (nonatomic, readonly) double loudnessCompensationStrength;
 - (void)setLoudnessCompensationStrength:(double)strength uncapped:(BOOL)uncapped;
 
 // TPDF dither (audio/Dither) to the bound output's 16- or 24-bit depth, as

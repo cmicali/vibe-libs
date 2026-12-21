@@ -2,17 +2,15 @@
 //  VibeLoudnessCompensation.h
 //  vibe-libs
 //
-//  Loudness compensation: at a lower listening level, ears hear less bass and
-//  treble, so this stage adds them back by the ISO 226:2023 equal-loudness
-//  contours. Full volume is taken as 83 phon, and the level heard is 83 phon
-//  less the attenuation the host reports. The boost is the contour there less
-//  the contour at 83 phon, matched at 1 kHz, and held under +12 dB or the
-//  attenuation, whichever is smaller. Three shelves and twelve peaks play it. This
-//  piece's AGENTS.md has the math.
+//  ISO 226:2023 compensation compares the listening contour with 83 phon,
+//  matched at 1 kHz. The curve stops at 20 phon (63 dB down). Strength
+//  scales the correction in dB. The volume cut limits the boost, and the
+//  usual ceiling is +12 dB. No Cap lifts only that ceiling and rolls the
+//  boost back to unity below 20 Hz. Output peak protection stays on.
 //
-//  At no attenuation it is a bit-perfect pass-through. A new attenuation is
-//  fitted on the caller's thread, published by pointer, and crossfaded in over
-//  10 ms, so a volume change makes no click.
+//  At full volume the settled stage passes samples through unchanged.
+//  Volume changes fade over 10 ms. Switching between active filter shapes
+//  takes 600 ms so the new bank can start at rest and settle.
 //
 //  The queue half creates the stage and sets the attenuation from one thread
 //  at a time. The audio-thread half renders slices in place.
@@ -36,9 +34,11 @@ enum { kVibeLoudnessCompensationBands = 15 };
 
 // The level full volume is taken to be, in phon.
 static const double kVibeLoudnessCompensationReferencePhon = 83;
-// The attenuation the fit follows, in dB. A deeper one plays this one's boost.
+// Deepest cut used to choose a contour (83 minus 20 phon).
+static const double kVibeLoudnessCompensationMaxCurveCutDB = 63;
+// Finite stand-in for a muted volume control.
 static const double kVibeLoudnessCompensationMaxAttenuationDB = 83;
-// The most boost at any frequency, in dB.
+// Default boost ceiling before scaling by strength, in dB.
 static const double kVibeLoudnessCompensationMaxBoostDB = 12;
 // The frequency the bass boost is reported at.
 static const double kVibeLoudnessCompensationBassHz = 50;
@@ -61,7 +61,7 @@ BOOL VibeLoudnessCompensationSetAttenuation(VibeLoudnessCompensation *stage, dou
 // Scale the correction in dB by strength (0 to 1). SetAttenuation uses 1.
 // Uncapped skips the 12 dB ceiling but keeps the attenuation limit and peak protection.
 BOOL VibeLoudnessCompensationSetCurve(VibeLoudnessCompensation *stage, double attenuationDB, double strength, BOOL uncapped);
-// The last attenuation published, held at the zero-phon contour.
+// The published cut in dB, including any cut beyond the 20-phon floor.
 double VibeLoudnessCompensationAttenuationDB(const VibeLoudnessCompensation *stage);
 // The last published boost at 50 Hz, as its filters play it, in dB. 0 at no attenuation.
 double VibeLoudnessCompensationBassBoostDB(const VibeLoudnessCompensation *stage);
@@ -92,7 +92,7 @@ BOOL VibeLoudnessCompensationProtectOutput(VibeLoudnessCompensation *stage, floa
 
 // The boost derived from ISO 226:2023 at `frequency`, at `attenuationDB` under
 // 83 phon, matched at 1 kHz, before the cap. Between the standard's
-// frequencies it is interpolated on a log scale. Under 20 Hz it is 20 Hz's,
+// frequencies it is interpolated on a log scale. The raw target holds 20 Hz below the table,
 // and over 12.5 kHz, the standard's last, 12.5 kHz's.
 double VibeLoudnessCompensationISOBoostDB(double frequency, double attenuationDB);
 // The boost the stage aims for: the ISO boost, held under +12 dB or the
