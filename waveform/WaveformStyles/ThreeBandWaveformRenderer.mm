@@ -396,6 +396,9 @@ static CF_RETURNS_RETAINED CGImageRef _Nullable VibeNewThreeBandPicture(VibeStep
     _bands = VibePinned([CALayer layer], scale);
     [_container addSublayer:_bands];
     _picture = VibePinned([CALayer layer], scale);
+    // TRAP: pictures that meet can scroll by part of a pixel. Smoothed edges
+    // would let the background through where they meet.
+    _picture.edgeAntialiasingMask = 0;
     [_bands addSublayer:_picture];
     _sides = VibePinned([CALayer layer], scale);
     _playedSide = VibePinned([CAGradientLayer layer], scale);
@@ -409,6 +412,7 @@ static CF_RETURNS_RETAINED CGImageRef _Nullable VibeNewThreeBandPicture(VibeStep
     _hoverHost = VibePinned([CALayer layer], scale);
     _hoverHost.hidden = YES;
     _hoverMask = VibePinned([CALayer layer], scale);
+    _hoverMask.edgeAntialiasingMask = 0;
     _hoverHost.mask = _hoverMask;
     _hoverColumn = VibePinned([CALayer layer], scale);
     [_hoverHost addSublayer:_hoverColumn];
