@@ -12,6 +12,108 @@
 @end
 @implementation AudioPlayerRenderDeviceTests
 
+- (void)testOutputLossWithoutSystemPause {
+    AudioDevice *(^route)(NSInteger, UInt32) = ^(NSInteger number, UInt32 source) {
+        NSString *uid = @(number).stringValue;
+        return [[AudioDevice alloc] initWithName:uid uid:uid modelUID:@"" deviceId:number
+                                isSystemDefault:YES transportType:kAudioDeviceTransportTypeBuiltIn
+                               outputDataSource:source];
+    };
+    AudioDevice *headphones = route(2, 'hdpn');
+    AudioDevice *speakers = route(1, 'ispk');
+    __block AudioDevice *current = headphones;
+    AudioDeviceManager *manager = [[AudioDeviceManager alloc] initWithEnumerator:^NSArray *(BOOL partial) {
+        return @[current];
+    } retryScheduler:nil];
+    (void)manager.outputDevices;
+    void (^publish)(AudioDevice *) = ^(AudioDevice *device) {
+        current = device;
+        __block BOOL ready = NO;
+        [manager refreshOutputDevicesWithCompletion:^(BOOL published) {
+            dispatch_async(dispatch_get_main_queue(), ^{ ready = published; });
+        }];
+        [self settleUntil:^BOOL { return ready; }];
+    };
+    Method shared = class_getClassMethod(AudioDeviceManager.class, @selector(sharedInstance));
+    Method defaultID = class_getClassMethod(CoreAudioUtil.class, @selector(systemDefaultOutputDeviceID));
+    IMP fake = imp_implementationWithBlock(^AudioDeviceManager *(id cls) { return manager; });
+    IMP output = imp_implementationWithBlock(^AudioDeviceID(id cls) { return 2; });
+    IMP original = method_setImplementation(shared, fake);
+    IMP originalID = method_setImplementation(defaultID, output);
+    @try {
+        for (NSNumber *choice in @[@2, @(-1)]) {
+            for (AudioDevice *next in @[speakers, route(3, 'hdpn')]) {
+                publish(headphones);
+                [self startPlayerAt:48000 channels:2 fx:NO bitPerfect:NO automatic:NO];
+                [_player setOutputDevice:choice.integerValue completion:^{}];
+                [_player runSyncOnQueue:^{}];
+                XCTAssertTrue(_player.isStopped);
+                [self play:[self fixture:@"1000.wav"] paused:NO position:0];
+                [self render:4096];
+                publish(next);
+                if (choice.integerValue == -1) [_player systemDefaultOutputDeviceDidChange];
+                else [_player audioOutputDevicesDidChange];
+                [_player runSyncOnQueue:^{}];
+                [self landMainQueue];
+                XCTAssertEqual(_player.isPaused, next == speakers);
+                XCTAssertEqual(_player.isPlaying, next != speakers);
+                XCTAssertEqual(_player.currentlyRequestedAudioDeviceId, -1);
+                publish(headphones);
+                [_player audioOutputDevicesDidChange];
+                [_player systemDefaultOutputDeviceDidChange];
+                [_player runSyncOnQueue:^{}];
+                [self landMainQueue];
+                XCTAssertEqual(_player.isPaused, next == speakers);
+                XCTAssertEqual([self count:@"finish"], 0u);
+            }
+        }
+        for (NSNumber *paused in @[@NO, @YES]) {
+            publish(headphones);
+            [self startPlayerAt:48000 channels:2 fx:NO bitPerfect:NO automatic:NO];
+            [_player setOutputDevice:2 completion:^{}];
+            [_player runSyncOnQueue:^{}];
+            if (paused.boolValue) [self play:[self fixture:@"1000.wav"] paused:YES position:0.1];
+            NSUInteger pauses = [self count:@"pause"];
+            publish(speakers);
+            [_player audioOutputDevicesDidChange];
+            [_player runSyncOnQueue:^{}];
+            [self landMainQueue];
+            XCTAssertEqual(_player.isPaused, paused.boolValue);
+            XCTAssertEqual(_player.isStopped, !paused.boolValue);
+            XCTAssertEqual([self count:@"pause"], pauses);
+            XCTAssertEqual([self count:@"finish"], 0u);
+        }
+
+        publish(headphones);
+        [self startPlayerAt:48000 channels:2 fx:NO bitPerfect:NO automatic:NO];
+        [_player setOutputDevice:2 completion:^{}];
+        [self play:[self fixture:@"1000.wav"] paused:NO position:0];
+        [self render:4096];
+        // One device with a jack. An explicit switch never parks playback.
+        publish(speakers);
+        [_player setOutputDevice:1 completion:^{}];
+        [_player runSyncOnQueue:^{}];
+        XCTAssertTrue(_player.isPlaying);
+        publish(route(1, 'hdpn'));
+        [_player audioOutputDevicesDidChange];
+        [_player runSyncOnQueue:^{}];
+        XCTAssertTrue(_player.isPlaying);
+        publish(speakers);
+        [_player audioOutputDevicesDidChange];
+        [_player runSyncOnQueue:^{}];
+        XCTAssertTrue(_player.isPaused);
+        [self landMainQueue];
+        XCTAssertEqual([self count:@"finish"], 0u);
+    } @finally {
+        [_player debugShutdown]; _player = nil;
+        method_setImplementation(shared, original);
+        method_setImplementation(defaultID, originalID);
+        imp_removeBlock(fake);
+        imp_removeBlock(output);
+    }
+}
+
+
 - (void)testSavedDeviceFailureDoesNotReenter {
     AudioDevice *device = [[AudioDevice alloc] initWithName:@"Saved DAC" uid:@"saved" deviceId:2 isSystemDefault:NO transportType:kAudioDeviceTransportTypeVirtual];
     AudioDeviceManager *devices = [[AudioDeviceManager alloc] initWithEnumerator:^NSArray *(BOOL partial) { return @[device]; } retryScheduler:nil];

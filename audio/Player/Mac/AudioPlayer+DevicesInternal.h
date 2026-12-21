@@ -58,6 +58,7 @@ static const NSTimeInterval kDeviceReadWaitSeconds = 0.5;
     NSString                *_pendingSavedDeviceUID;
     NSString                *_pendingSavedDeviceModelUID;
     NSString                *_pendingSavedDeviceName;
+    AudioDevice             *_boundRoute; // Last snapshot, including System Output.
     // The concrete device this player last committed to, so a device that
     // VANISHES can be told apart from System Output the user chose.
     NSString                *_boundDeviceUID;

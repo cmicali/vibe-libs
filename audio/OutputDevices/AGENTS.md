@@ -44,6 +44,8 @@ There are no shared files. The two halves have nothing in common but their job, 
 
 **TRAP: a class-compliant USB interface's device UID is its USB location, not the unit.** `AppleUSBAudioEngine` builds it from manufacturer, product, and `locationID`. So the same interface has another UID on the next port. `kAudioDevicePropertyModelUID` is the documented, port-independent identifier for the model. It is compared as an opaque token and never parsed. Vendor drivers often key the device UID on a serial, and Bluetooth devices on the MAC address, so for them the UID is already per unit.
 
+**The built-in speakers have built-in transport and output data source `ispk`.** The refresh queue watches and reads `kAudioDevicePropertyDataSource` on built-in outputs. A source change refreshes the list even when the device ID stays the same. A missing source is zero and never identifies speakers. The player compares the snapshots with `Mac/SpeakerFallbackRules.h`. It never checks a localized name.
+
 ### The event log
 
 **With `VIBE_VERBOSE_LOGGING=1`, `AudioDeviceEventLog` writes the `HAL:` log.** It follows published devices, watched device and stream property changes, arrivals and removals, default and alert output changes, and `coreaudiod` restarts. The manager feeds it each published snapshot, except under an injected enumerator.

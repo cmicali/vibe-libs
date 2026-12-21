@@ -33,6 +33,10 @@ static const AudioObjectPropertyAddress kDevicesAddress = {
         kAudioObjectPropertyElementMain
 };
 
+static const AudioObjectPropertyAddress kOutputSourceAddress = {
+    kAudioDevicePropertyDataSource, kAudioDevicePropertyScopeOutput, kAudioObjectPropertyElementMain
+};
+
 @interface AudioDeviceManager ()
 - (void)notifyObserversUsingBlock:(void (^)(id<AudioDeviceManagerObserver> observer))block;
 - (void)refreshDevicesThenNotify:(void (^)(id<AudioDeviceManagerObserver> observer))block;
@@ -42,7 +46,7 @@ static const AudioObjectPropertyAddress kDevicesAddress = {
 - (BOOL)registerMissingListeners;
 - (void)scheduleListenerRegistrationRetry;
 - (void)notifyDeviceStateRecovered;
-+ (BOOL)readDeviceForID:(AudioDeviceID)deviceID
+- (BOOL)readDeviceForID:(AudioDeviceID)deviceID
               defaultID:(AudioDeviceID)defaultID
                  device:(AudioDevice **)device;
 @end
@@ -81,6 +85,7 @@ static const AudioObjectPropertyAddress kDevicesAddress = {
     // Listener registration can fail transiently while coreaudiod restarts.
     // Successful registrations are never repeated; only missing ones retry.
     // Confined to _refreshQueue.
+    NSMutableSet<NSNumber *> *_sourceListeners;
     BOOL _defaultListenerRegistered;
     BOOL _devicesListenerRegistered;
     BOOL _listenerRegistrationRetryScheduled;
@@ -114,6 +119,7 @@ static OSStatus devicePropertyChangedCallback(AudioObjectID inObjectID,
                     }
                 }];
                 break;
+            case kAudioDevicePropertyDataSource:
             case kAudioHardwarePropertyDevices:
                 [manager refreshDevicesThenNotify:^(id<AudioDeviceManagerObserver> observer) {
                     if ([observer respondsToSelector:@selector(audioOutputDevicesDidChange)]) {
@@ -303,6 +309,17 @@ static OSStatus devicePropertyChangedCallback(AudioObjectID inObjectID,
                 (unsigned long)devices.count, (unsigned long)_incompleteSweeps);
     }
     _incompleteSweeps = 0;
+    for (NSNumber *number in _sourceListeners.allObjects) {
+        BOOL present = NO;
+        for (AudioDevice *device in devices) {
+            if (device.deviceId == number.integerValue) present = YES;
+        }
+        if (!present) {
+            AudioObjectRemovePropertyListener(number.unsignedIntValue, &kOutputSourceAddress,
+                    devicePropertyChangedCallback, (__bridge void *)self);
+            [_sourceListeners removeObject:number];
+        }
+    }
     os_unfair_lock_lock(&_devicesLock);
     _cachedOutputDevices = devices;
     os_unfair_lock_unlock(&_devicesLock);
@@ -481,7 +498,7 @@ static OSStatus devicePropertyChangedCallback(AudioObjectID inObjectID,
             continue;
         }
         AudioDevice *device = nil;
-        if (![AudioDeviceManager readDeviceForID:deviceID defaultID:defaultID device:&device]) {
+        if (![self readDeviceForID:deviceID defaultID:defaultID device:&device]) {
             LogWarn(@"AudioDeviceManager could not read identity for output device %u", deviceID);
             snapshotComplete = NO;
             continue;
@@ -576,7 +593,7 @@ static OSStatus devicePropertyChangedCallback(AudioObjectID inObjectID,
     });
 }
 
-+ (BOOL)readDeviceForID:(AudioDeviceID)deviceID
+- (BOOL)readDeviceForID:(AudioDeviceID)deviceID
               defaultID:(AudioDeviceID)defaultID
                  device:(AudioDevice **)device {
     if (!device) {
@@ -601,6 +618,20 @@ static OSStatus devicePropertyChangedCallback(AudioObjectID inObjectID,
     // whose transport is unknown.
     UInt32 transportType = kAudioDeviceTransportTypeUnknown;
     [CoreAudioUtil readTransportType:&transportType forDeviceID:deviceID];
+    UInt32 source = 0;
+    if (transportType == kAudioDeviceTransportTypeBuiltIn) {
+        // Listen before reading. On some Macs the jack and speakers share a device.
+        if (!_sourceListeners) _sourceListeners = [NSMutableSet set];
+        if (![_sourceListeners containsObject:@(deviceID)] &&
+                AudioObjectAddPropertyListener(deviceID, &kOutputSourceAddress,
+                        devicePropertyChangedCallback, (__bridge void *)self) == noErr) {
+            [_sourceListeners addObject:@(deviceID)];
+        }
+        UInt32 size = sizeof(source);
+        if (AudioObjectGetPropertyData(deviceID, &kOutputSourceAddress, 0, NULL, &size, &source) != noErr) {
+            source = 0;
+        }
+    }
     // Optional for the same reason: it only ever widens what a saved device
     // can be matched by, so a failed read must not drop the device.
     NSString *modelUID = nil;
@@ -610,7 +641,8 @@ static OSStatus devicePropertyChangedCallback(AudioObjectID inObjectID,
                                        modelUID:modelUID ?: @""
                                        deviceId:(NSInteger)deviceID
                                 isSystemDefault:(deviceID == defaultID)
-                                  transportType:transportType];
+                                  transportType:transportType
+                               outputDataSource:source];
     return YES;
 }
 
