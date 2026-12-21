@@ -1555,6 +1555,13 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
     return rate;
 }
 
+- (BOOL)stereoToolsUnavailable {
+    os_unfair_lock_lock(&_stateLock);
+    BOOL unavailable = _masterFormat.channelCount > 2;
+    os_unfair_lock_unlock(&_stateLock);
+    return unavailable;
+}
+
 - (BOOL)soundEffectsProcessing {
     return self.outputAudioActive && atomic_load_explicit(&_masterBus->gate, memory_order_relaxed)
         && atomic_load_explicit(&_masterBus->soundEffectsProcessing, memory_order_relaxed);

@@ -177,9 +177,14 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     atomic_store_explicit(&_masterBus->hostTicksPerFrame, 1e9 * timebase.denom / ((double)timebase.numer * format.sampleRate),
                           memory_order_relaxed);
     [self reconcileFXOnQueue];
-#if TARGET_OS_OSX
-    if (old.channelCount != format.channelCount) [self publishBitPerfectReportOnQueue];
-#endif
+    if ((old.channelCount > 2) != (format.channelCount > 2)) {
+        run_on_main_thread({
+            id<AudioPlayerDelegate> delegate = self.delegate;
+            if ([delegate respondsToSelector:@selector(audioPlayerDidChangeStereoToolsUnavailable:)]) {
+                [delegate audioPlayerDidChangeStereoToolsUnavailable:self];
+            }
+        });
+    }
     if (_levelMeter && (_levelMeter.sampleRate != format.sampleRate || old.channelCount != format.channelCount)) {
         [self dropLevelMeterOnQueue];
         [self applyLevelMeterOnQueue];

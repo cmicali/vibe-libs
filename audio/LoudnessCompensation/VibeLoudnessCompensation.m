@@ -559,9 +559,9 @@ static void VibeCompensationRun(VibeLoudnessCompensation *stage, const VibeCompe
     }
     for (uint32_t c = 0; c < channels; c++) {
         float *samples = buffers[c];
-        // A silent channel with no history stays silent, as a stereo song's
-        // surround channels do on a 5.1 bus.
-        if (VibeCompensationIsQuiet(samples, frames, &stage->state[bank][c][0][0])) {
+        // A silent channel past the front pair, with no history, stays silent,
+        // as a stereo song's surround channels do on a 5.1 bus.
+        if (c >= 2 && VibeCompensationIsQuiet(samples, frames, &stage->state[bank][c][0][0])) {
             continue;
         }
         for (int b = 0; b < kVibeLoudnessCompensationBands; b++) {

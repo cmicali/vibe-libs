@@ -316,10 +316,11 @@ static VibeBitPerfectReport Perfect(void) {
             [unit waitUntilIdle];
             [player runSyncOnQueue:^{
                 XCTAssertEqualObjects(unit.channelMap, map);
-                XCTAssertTrue(player.bitPerfectReport.stereoToolsUnavailable);
+                XCTAssertTrue(player.stereoToolsUnavailable);
                 XCTAssertFalse([player fxWantedOnQueue]);
             }];
         }
+        [self settleUntil:^BOOL { return [self count:@"stereoTools"] == 1; }];
         NSArray *map = player.speakers;
         NSUInteger configured = unit.configurations;
         unit.resetMap = @[@0, @1];
@@ -367,9 +368,12 @@ static VibeBitPerfectReport Perfect(void) {
         [player followBoundDevice:unit.deviceID toRate:kCodedRate heldElsewhere:NO speakers:map];
         [player runSyncOnQueue:^{
             XCTAssertEqual(unit.format.channelCount, 2u);
-            XCTAssertFalse(player.bitPerfectReport.stereoToolsUnavailable);
+            XCTAssertFalse(player.stereoToolsUnavailable);
             XCTAssertTrue([player fxWantedOnQueue]);
             XCTAssertEqual(player.reads, 4u);
+        }];
+        [self settleUntil:^BOOL { return [self count:@"stereoTools"] >= 2; }];
+        [player runSyncOnQueue:^{
             XCTAssertEqual(unit.configurations, configured + 3);
         }];
         XCTAssertNil([self onQueue:@"surroundMap"]);

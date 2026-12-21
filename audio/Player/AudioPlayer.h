@@ -78,6 +78,10 @@ NS_ASSUME_NONNULL_BEGIN
 // The sample rate the listening stage plays at, which is the master bus's, or
 // 0 before the bus has a format. The delegate hears of a change.
 @property (readonly) double listeningSampleRate;
+// The master bus has more than two channels, so the stereo FX and the stereo
+// channel tools (crossfeed, mono, swap, balance) are out of the path. The
+// delegate hears of a change.
+@property (readonly) BOOL stereoToolsUnavailable;
 
 // Track-change crossfade in milliseconds, default the 10 ms declick minimum.
 // Applies only when a play replaces an audibly playing track. Raising it past
@@ -376,6 +380,9 @@ openRequestIdentifier:(uint64_t)openRequestIdentifier;
 @optional
 // Main thread, when the listening filters have a new playback rate.
 - (void)audioPlayerDidChangeListeningSampleRate:(AudioPlayer *)audioPlayer;
+
+// Main thread, on a change of stereoToolsUnavailable.
+- (void)audioPlayerDidChangeStereoToolsUnavailable:(AudioPlayer *)audioPlayer;
 
 // Main thread, on a change of listeningClipping.
 - (void)audioPlayerDidChangeListeningClipping:(AudioPlayer *)audioPlayer;

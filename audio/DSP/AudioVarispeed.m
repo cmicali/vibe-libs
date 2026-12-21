@@ -115,9 +115,10 @@ struct VibeVarispeed {
     // an engage is prepared, then the source pulled ahead while the converter
     // is in the chain. Written only then.
     float *ring[kVibeRenderMaxChannels];
-    // Per channel, the ring frame after its last sample that was not zero. A
-    // pair silent across a slice's whole reach converts to silence, so it is
-    // skipped: a stereo song on a 5.1 bus leaves two pairs so.
+    // Per channel past the front pair, the ring frame after its last sample
+    // that was not zero. A pair silent across a slice's whole reach converts
+    // to silence, so it is skipped: a stereo song on a 5.1 bus leaves two
+    // pairs so. A stereo stage tracks nothing.
     uint64_t soundUntil[kVibeRenderMaxChannels];
     uint8_t *marks;
     uint32_t mask;
@@ -301,45 +302,55 @@ static inline simd_double2 VibeVarispeedTaps(const double *r0, uint32_t taps, si
 // Each output frame is the kernel at its phase, a cubic across the table's
 // four rows around it, dotted with the ring around its position, which may
 // wrap. A mono stage reads its one channel twice, into its one buffer.
-static void VibeVarispeedConvert(VibeVarispeed *stage, const VibeVarispeedTable *table, double from, double to, UInt32 frames,
-                                 const AudioBufferList *out) CA_REALTIME_API {
-    double slope = (to - from) / frames;
-    uint32_t half = table->half, taps = 2 * half, capacity = stage->mask + 1;
-    uint64_t at = stage->index;
-    double past = stage->fraction;
-    // The slice reads no earlier than this frame, and only later ones after it.
-    uint64_t earliest = at + 1 > half ? at + 1 - half : 0;
-    BOOL quiet[kVibeRenderMaxChannels] = {NO};
-    for (uint32_t c = 0; c < stage->channels; c += 2) {
-        uint32_t other = c + 1 < stage->channels ? c + 1 : c;
-        quiet[c] = stage->soundUntil[c] <= earliest && stage->soundUntil[other] <= earliest;
-    }
+static inline __attribute__((always_inline)) void VibeVarispeedConvertPair(const VibeVarispeedTable *table, double from, double slope, UInt32 frames,
+                                     uint64_t *at, double *past, uint32_t mask, const float *left, const float *right,
+                                     float *outLeft, float *outRight) CA_REALTIME_API {
+    uint32_t half = table->half, taps = 2 * half, capacity = mask + 1;
+    uint64_t index = *at;
+    double fraction = *past;
     for (UInt32 n = 0; n < frames; n++) {
-        double phase = past * kVarispeedPhases, mu = phase - (int)phase;
+        double phase = fraction * kVarispeedPhases, mu = phase - (int)phase;
         const double *row = table->rows + (size_t)(int)phase * taps;
         double m1 = mu - 1, m2 = mu - 2, p1 = mu + 1;
         simd_double4 cubic = { -mu * m1 * m2 * (1.0 / 6), p1 * m1 * m2 * 0.5, -p1 * mu * m2 * 0.5, p1 * mu * m1 * (1.0 / 6) };
-        uint32_t start = (uint32_t)(at - half + 1) & stage->mask;
+        uint32_t start = (uint32_t)(index - half + 1) & mask;
         uint32_t first = taps < capacity - start ? taps : capacity - start;
-        // Every pair shares the same sample position and filter phase.
-        for (uint32_t c = 0; c < stage->channels; c += 2) {
-            if (quiet[c]) continue;
-            uint32_t other = c + 1 < stage->channels ? c + 1 : c;
-            const float *left = stage->ring[c], *right = stage->ring[other];
-            simd_double2 sum = VibeVarispeedTaps(row, taps, cubic, first, left + start, right + start)
-                    + VibeVarispeedTaps(row + first, taps, cubic, taps - first, left, right);
-            ((float *)out->mBuffers[c].mData)[n] = (float)sum.x;
-            ((float *)out->mBuffers[other].mData)[n] = (float)sum.y;
-        }
-        past += from + slope * (n + 1);
-        uint64_t whole = (uint64_t)past;
-        at += whole;
-        past -= (double)whole;
+        simd_double2 sum = VibeVarispeedTaps(row, taps, cubic, first, left + start, right + start)
+                + VibeVarispeedTaps(row + first, taps, cubic, taps - first, left, right);
+        outLeft[n] = (float)sum.x;
+        outRight[n] = (float)sum.y;
+        fraction += from + slope * (n + 1);
+        uint64_t whole = (uint64_t)fraction;
+        index += whole;
+        fraction -= (double)whole;
     }
-    for (uint32_t c = 0; c < stage->channels; c += 2) {
-        if (!quiet[c]) continue;
-        VibeVarispeedClear(out->mBuffers[c].mData, frames);
-        if (c + 1 < stage->channels) VibeVarispeedClear(out->mBuffers[c + 1].mData, frames);
+    *at = index;
+    *past = fraction;
+}
+
+// Each pair walks the same positions, so the front pair runs as a stereo
+// stage's would. A pair past it that is silent across the slice's whole reach
+// converts to silence and is cleared instead: a stereo song on a 5.1 bus
+// leaves two pairs so.
+static void VibeVarispeedConvert(VibeVarispeed *stage, const VibeVarispeedTable *table, double from, double to, UInt32 frames,
+                                 const AudioBufferList *out) CA_REALTIME_API {
+    double slope = (to - from) / frames;
+    uint32_t channels = stage->channels, front = channels > 1 ? 1 : 0;
+    uint64_t at = stage->index, earliest = at + 1 > table->half ? at + 1 - table->half : 0;
+    double past = stage->fraction;
+    VibeVarispeedConvertPair(table, from, slope, frames, &at, &past, stage->mask, stage->ring[0], stage->ring[front],
+                             out->mBuffers[0].mData, out->mBuffers[front].mData);
+    for (uint32_t c = 2; c < channels; c += 2) {
+        uint32_t other = c + 1 < channels ? c + 1 : c;
+        if (stage->soundUntil[c] <= earliest && stage->soundUntil[other] <= earliest) {
+            VibeVarispeedClear(out->mBuffers[c].mData, frames);
+            if (other != c) VibeVarispeedClear(out->mBuffers[other].mData, frames);
+            continue;
+        }
+        uint64_t pairAt = stage->index;
+        double pairPast = stage->fraction;
+        VibeVarispeedConvertPair(table, from, slope, frames, &pairAt, &pairPast, stage->mask, stage->ring[c],
+                                 stage->ring[other], out->mBuffers[c].mData, out->mBuffers[other].mData);
     }
     stage->index = at;
     stage->fraction = past;
@@ -374,7 +385,7 @@ static void VibeVarispeedRingCopy(VibeVarispeed *stage, uint64_t at, const Audio
 // Notes which channels of `frames` ring frames ending at `end` carry sound.
 static void VibeVarispeedNoteSound(VibeVarispeed *stage, const AudioBufferList *samples, UInt32 frames, uint64_t end)
     CA_REALTIME_API {
-    for (uint32_t c = 0; c < stage->channels; c++) {
+    for (uint32_t c = 2; c < stage->channels; c++) {
         if (!VibeVarispeedIsSilent(samples->mBuffers[c].mData, frames)) stage->soundUntil[c] = end;
     }
 }

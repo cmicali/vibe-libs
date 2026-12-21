@@ -115,8 +115,10 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
     BOOL confirmed = [self performDiagnosticPhase:@"format write/confirmation" device:deviceID operation:^BOOL{
         return [self confirmOutputFormatOnQueue:format stream:stream device:deviceID];
     }];
-    // A write or restore at the same rate can still change the speakers and reset AUHAL.
-    if (!_terminating && _outputUnit.deviceID == deviceID) {
+    // A write or restore at the same rate can still reset AUHAL's speaker map.
+    // A stereo output has no map to lose, so it does no extra device work. A
+    // device the write moves onto 5.1 is caught by the speakers listener.
+    if (!_terminating && _outputUnit.deviceID == deviceID && _outputUnit.requestedChannelMap) {
         [_outputUnit refreshChannelMap];
         [self followOutputDeviceRateOnQueue];
     }
@@ -410,9 +412,7 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
 // differs. Held while a device switch is rebuilding. It gates itself: off,
 // once the zeroed Off report is out, a call is two ivar reads.
 - (void)publishBitPerfectReportOnQueue {
-    BOOL stereoToolsUnavailable = [self masterBusFormatOnQueue].channelCount > 2;
-    if (_rebindDeviceID != kAudioObjectUnknown || (!_bitPerfectWanted && !_bitPerfectReport.enabled
-            && _bitPerfectReport.stereoToolsUnavailable == stereoToolsUnavailable)) {
+    if (_rebindDeviceID != kAudioObjectUnknown || (!_bitPerfectWanted && !_bitPerfectReport.enabled)) {
         return;
     }
     VibeBitPerfectReport report = {0};
@@ -423,7 +423,6 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
     uint64_t readStarted = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 #endif
     report.enabled = _bitPerfectWanted;
-    report.stereoToolsUnavailable = stereoToolsUnavailable;
     report.playerVolume = self.volume;
     report.fileGainScaled = _currentFileGain != kVibeFileGainUnity;
     AudioDevice *device = _bitPerfectWanted ? [self eligibleRequestedDeviceOnQueue] : nil;

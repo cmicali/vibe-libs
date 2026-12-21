@@ -513,8 +513,8 @@ static BOOL VibeListeningHasNoHistory(const double *state, size_t count) CA_REAL
 
 // A pair of channels shares coefficients. Each lane keeps its own
 // double-precision history and stays in double between sections. A silent
-// pair with no history stays silent, so it is skipped: a stereo song on a
-// 5.1 bus leaves two pairs so.
+// pair past the front one, with no history, stays silent, so it is skipped:
+// a stereo song on a 5.1 bus leaves two pairs so. A stereo bus checks nothing.
 static void VibeListeningEQ(VibeListeningProgram *program, VibeEQPair *work,
                             float *const *buffers, uint32_t channels, uint32_t frames) CA_REALTIME_API {
     size_t stride = 2 * program->bandCount;
@@ -522,7 +522,7 @@ static void VibeListeningEQ(VibeListeningProgram *program, VibeEQPair *work,
         BOOL paired = c + 1 < channels;
         float *left = buffers[c], *right = paired ? buffers[c + 1] : left;
         double *l = program->state + c * stride, *r = paired ? l + stride : l;
-        if (VibeListeningIsSilent(left, frames) && VibeListeningIsSilent(right, frames)
+        if (c >= 2 && VibeListeningIsSilent(left, frames) && VibeListeningIsSilent(right, frames)
                 && VibeListeningHasNoHistory(l, (paired ? 2 : 1) * stride)) {
             continue;
         }
