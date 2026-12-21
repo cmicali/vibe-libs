@@ -285,7 +285,7 @@ static inline simd_double2 VibeVarispeedTaps(const double *r0, uint32_t taps, si
 // four rows around it, dotted with the ring around its position, which may
 // wrap. A mono stage reads its one channel twice, into its one buffer.
 static void VibeVarispeedConvert(VibeVarispeed *stage, const VibeVarispeedTable *table, double from, double to, UInt32 frames,
-                                 float *const *out) CA_REALTIME_API {
+                                 const AudioBufferList *out) CA_REALTIME_API {
     double slope = (to - from) / frames;
     uint32_t half = table->half, taps = 2 * half, capacity = stage->mask + 1;
     uint64_t at = stage->index;
@@ -303,8 +303,8 @@ static void VibeVarispeedConvert(VibeVarispeed *stage, const VibeVarispeedTable 
             const float *left = stage->ring[c], *right = stage->ring[other];
             simd_double2 sum = VibeVarispeedTaps(row, taps, cubic, first, left + start, right + start)
                     + VibeVarispeedTaps(row + first, taps, cubic, taps - first, left, right);
-            out[c][n] = (float)sum.x;
-            out[other][n] = (float)sum.y;
+            ((float *)out->mBuffers[c].mData)[n] = (float)sum.x;
+            ((float *)out->mBuffers[other].mData)[n] = (float)sum.y;
         }
         past += from + slope * (n + 1);
         uint64_t whole = (uint64_t)past;
@@ -317,7 +317,7 @@ static void VibeVarispeedConvert(VibeVarispeed *stage, const VibeVarispeedTable 
 
 // `frames` between the ring from frame `at` and `outside`, into the ring or
 // out of it. The ring holds more than a slice.
-static void VibeVarispeedRingCopy(VibeVarispeed *stage, uint64_t at, float *const *outside, UInt32 frames,
+static void VibeVarispeedRingCopy(VibeVarispeed *stage, uint64_t at, const AudioBufferList *outside, UInt32 frames,
                                   BOOL intoRing, uint8_t *marks) CA_REALTIME_API {
     uint32_t capacity = stage->mask + 1, start = (uint32_t)at & stage->mask;
     UInt32 first = frames < capacity - start ? frames : capacity - start;
@@ -329,13 +329,14 @@ static void VibeVarispeedRingCopy(VibeVarispeed *stage, uint64_t at, float *cons
         memcpy(marks + first, stage->marks, frames - first);
     }
     for (uint32_t c = 0; c < stage->channels; c++) {
+        float *samples = outside->mBuffers[c].mData;
         if (intoRing) {
-            memcpy(stage->ring[c] + start, outside[c], first * sizeof(float));
-            memcpy(stage->ring[c], outside[c] + first, (frames - first) * sizeof(float));
+            memcpy(stage->ring[c] + start, samples, first * sizeof(float));
+            memcpy(stage->ring[c], samples + first, (frames - first) * sizeof(float));
         }
         else {
-            memcpy(outside[c], stage->ring[c] + start, first * sizeof(float));
-            memcpy(outside[c] + first, stage->ring[c], (frames - first) * sizeof(float));
+            memcpy(samples, stage->ring[c] + start, first * sizeof(float));
+            memcpy(samples + first, stage->ring[c], (frames - first) * sizeof(float));
         }
     }
 }
@@ -370,7 +371,7 @@ static OSStatus VibeVarispeedPull(VibeVarispeed *stage, VibeVarispeedMarkedInput
 // fold back. Up, a ratio the table has not caught up with waits for the next
 // slice. The source is pulled into the ring first, as far as the slice reads.
 static OSStatus VibeVarispeedConvertSlice(VibeVarispeed *stage, VibeVarispeedMarkedInputProc input, void *context,
-                                          const AudioTimeStamp *stamp, UInt32 frames, float *const *out) CA_REALTIME_API {
+                                          const AudioTimeStamp *stamp, UInt32 frames, const AudioBufferList *out) CA_REALTIME_API {
     VibeVarispeedTable *table = atomic_load_explicit(&stage->table, memory_order_acquire);
     double from = stage->applied, to = atomic_load_explicit(&stage->ratio, memory_order_relaxed);
     if (table->stretch < from) {
@@ -408,12 +409,9 @@ OSStatus VibeVarispeedRender(VibeVarispeed *stage, VibeVarispeedInputProc input,
 
 OSStatus VibeVarispeedRenderMarked(VibeVarispeed *stage, VibeVarispeedMarkedInputProc input, void *context, const AudioTimeStamp *stamp,
                              UInt32 frames, AudioBufferList *out, uint8_t * _Nullable marks) CA_REALTIME_API {
-    // The caller checked the buffers; the analyzer cannot see that.
     if (out->mNumberBuffers < stage->channels) return kAudio_ParamError;
-    float *channels[kVibeRenderMaxChannels];
     for (uint32_t c = 0; c < stage->channels; c++) {
-        channels[c] = out->mBuffers[c].mData;
-        if (!channels[c]) return noErr;
+        if (!out->mBuffers[c].mData) return noErr;
     }
     BOOL wanted = atomic_load_explicit(&stage->wanted, memory_order_seq_cst) != 0;
     if (!wanted && atomic_load_explicit(&stage->engaged, memory_order_relaxed)) {
@@ -426,12 +424,12 @@ OSStatus VibeVarispeedRenderMarked(VibeVarispeed *stage, VibeVarispeedMarkedInpu
     }
     if (atomic_load_explicit(&stage->engaged, memory_order_relaxed)) {
         if (marks) memset(marks, 1, frames);
-        return VibeVarispeedConvertSlice(stage, input, context, stamp, frames, channels);
+        return VibeVarispeedConvertSlice(stage, input, context, stamp, frames, out);
     }
     UInt32 replay = stage->replayRemaining < frames ? stage->replayRemaining : frames;
     OSStatus status = noErr;
     if (replay) {
-        VibeVarispeedRingCopy(stage, stage->index, channels, replay, NO, marks);
+        VibeVarispeedRingCopy(stage, stage->index, out, replay, NO, marks);
         stage->index += replay;
         stage->replayRemaining -= replay;
     }
@@ -446,7 +444,7 @@ OSStatus VibeVarispeedRenderMarked(VibeVarispeed *stage, VibeVarispeedMarkedInpu
     // Preparing the engage: what was heard is the kernel's past. Not while a
     // replay is left, since the source is already past its frames. Then the
     // converter joins at the next source frame, its ratio ramped from 1.
-    VibeVarispeedRingCopy(stage, stage->written, channels, frames, YES, marks);
+    VibeVarispeedRingCopy(stage, stage->written, out, frames, YES, marks);
     stage->written += frames;
     stage->recorded += frames;
     atomic_fetch_add_explicit(&stage->historyWrites, 1, memory_order_relaxed);
