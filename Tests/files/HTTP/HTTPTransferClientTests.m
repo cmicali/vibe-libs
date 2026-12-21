@@ -539,6 +539,57 @@ typedef struct {
     XCTAssertEqual(_stub.requests.count, 1u);
 }
 
+- (void)testAResendAfterCancelDoesNotCreateATask {
+    for (NSNumber *read in @[@YES, @NO]) {
+        HTTPTransferParkedClient *client = [[HTTPTransferParkedClient alloc] initWithConfiguration:_stub.configuration];
+        client.parked = dispatch_semaphore_create(0);
+        [_stub queueStep:[HTTPStubStep status:503 headers:nil body:nil] forPath:@"/delay.flac"];
+        NSURL *url = [_stub URLForPath:@"/delay.flac"];
+        XCTestExpectation *done = [self expectationWithDescription:@"cancelled"];
+        void (^settled)(NSDictionary *, NSError *) = ^(NSDictionary *metadata, NSError *error) {
+            XCTAssertEqual(error.code, VibeHTTPErrorCancelled);
+            [done fulfill];
+        };
+        dispatch_block_t cancel = read.boolValue
+            ? [client readTarget:url offset:0 length:1 completion:^(NSData *bytes, NSDictionary *metadata, NSError *error) {
+                settled(metadata, error);
+            }]
+            : [client downloadTarget:url toURL:[self partURL] progress:nil completion:settled];
+        XCTAssertEqual(dispatch_semaphore_wait(client.parked, dispatch_time(DISPATCH_TIME_NOW,
+                (int64_t)(VIBE_TEST_HANG_TIMEOUT * NSEC_PER_SEC))), 0);
+        cancel();
+        [self waitForExpectations:@[done] timeout:VIBE_TEST_HANG_TIMEOUT];
+        [client.callSession invalidateAndCancel];
+        [client.downloadSession invalidateAndCancel];
+        XCTAssertNotNil(client.resend);
+        if (client.resend) XCTAssertNoThrow(client.resend(2));
+        client.resend = nil;
+    }
+    XCTAssertEqual(_stub.requests.count, 2u);
+}
+
+- (void)testInvalidationDuringARequestHookPreventsTaskCreation {
+    HTTPTransferHeldClient *client = [[HTTPTransferHeldClient alloc] initWithConfiguration:_stub.configuration];
+    client.hookGate = [self gate];
+    client.hookDone = dispatch_semaphore_create(0);
+    XCTestExpectation *done = [self expectationWithDescription:@"refused"];
+    NSURL *url = [_stub URLForPath:@"/a.flac"];
+    [client readTarget:url offset:0 length:1 completion:^(NSData *data, NSDictionary *metadata, NSError *error) {
+        XCTAssertEqual(error.code, VibeHTTPErrorCancelled);
+        [done fulfill];
+    }];
+    [client invalidateAndCancel];
+    dispatch_semaphore_signal(client.hookGate);
+    [self waitForExpectations:@[done] timeout:VIBE_TEST_HANG_TIMEOUT];
+    XCTestExpectation *refused = [self expectationWithDescription:@"new download refused"];
+    [client downloadTarget:url toURL:[self partURL] progress:nil completion:^(NSDictionary *metadata, NSError *error) {
+        XCTAssertEqual(error.code, VibeHTTPErrorCancelled);
+        [refused fulfill];
+    }];
+    [self waitForExpectations:@[refused] timeout:VIBE_TEST_HANG_TIMEOUT];
+    XCTAssertEqual(_stub.requests.count, 0u);
+}
+
 - (void)testACancelBeforeTheRequestNeverSendsIt {
     HTTPTransferHeldClient *client = [[HTTPTransferHeldClient alloc] initWithConfiguration:_stub.configuration];
     client.hookGate = [self gate];

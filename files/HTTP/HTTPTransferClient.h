@@ -42,6 +42,10 @@ typedef NS_ERROR_ENUM(VibeHTTPErrorDomain, VibeHTTPError) {
 
 - (instancetype)initWithConfiguration:(NSURLSessionConfiguration *)configuration NS_DESIGNATED_INITIALIZER;
 
+// Permanently close both sessions. New transfers and retries finish with
+// VibeHTTPErrorCancelled. Clients with a finite lifetime call this once.
+- (void)invalidateAndCancel;
+
 // Asked of every request's URL before it is sent, with from nil, and of
 // every redirect's, with from the URL that redirected. A refusal fails the
 // transfer with VibeHTTPErrorRefusedURL. Nil allows all.

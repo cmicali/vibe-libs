@@ -21,7 +21,7 @@ Ranged HTTP transfers, for files an app fetches itself rather than through a fil
 
 **Two sessions.** Downloads and probes stream on a delegate session of their own. Ranged reads and a subclass's calls run on the other, so a tag read never queues behind a download's disk writes. The client is the delegate of both. A subclass's call is answered whole by its own handler.
 
-**TRAP: a delegate session retains its delegate until it is invalidated.** A client usually lives as long as the app. Only a session that `useSessionConfiguration:` replaces is invalidated.
+**TRAP: a delegate session retains its delegate until it is invalidated.** A client with a shorter lifetime than the app calls `invalidateAndCancel`. A delayed resend checks for closure before its request hook and before creating a task. A session that `useSessionConfiguration:` replaces finishes its tasks.
 
 **`allowsURL` is asked of every request and every redirect.** It gets the URL that redirected, nil for a request, and the URL to be requested. A request it refuses is never sent. A redirect it refuses completes its task with the 3xx itself, and the transfer fails with `VibeHTTPErrorRefusedURL`.
 
@@ -29,7 +29,7 @@ Ranged HTTP transfers, for files an app fetches itself rather than through a fil
 
 **TRAP: a cancel never touches a download's file.** The step that ended the last task may still be reading it. The next step sees the cancel and closes the file. A cancel that closed it raced that step.
 
-**TRAP: a transfer takes its task and enters the delegate's table under one lock** (`startTask:forTransfer:`). A cancel between the two would leave a task whose completion finds no transfer, so the download would never finish. The table is keyed by the task object, because the two sessions number their tasks apart.
+**TRAP: a transfer takes its task and enters the delegate's table under one lock** (`startTaskForRequest:transfer:`). A cancel between the two would leave a task whose completion finds no transfer, so the download would never finish. The table is keyed by the task object, because the two sessions number their tasks apart.
 
 **A part file is made once per transfer, at its first accepted response, and only ever appended to.** A descriptor opened on it keeps seeing one inode grow. A resend asks for `Range: bytes=<written>-` and appends. A 200 to that is the whole file, and its prefix is skipped. A 206 starts where its Content-Range says (`VibeHTTPContentRangeStart`). Bytes before the offset are skipped, as a 200's are. One naming no range is taken at its word. A 206 from past the offset would leave a gap. It fails the transfer with `VibeHTTPErrorBadRange`, or starts a kept part over. A dropped connection is resent at most twice in a row with no byte between.
 
