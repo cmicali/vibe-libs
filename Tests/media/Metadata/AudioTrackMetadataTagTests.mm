@@ -21,6 +21,7 @@
 #import "DSFFixtures.h"
 #import "PlatformImage.h"
 #import "VibeTagWriter.h"
+#import "VibeFLACEncoder.h"
 #import "CloudFileMaterializer.h"
 
 #import <CommonCrypto/CommonDigest.h>
@@ -702,6 +703,70 @@ static NSURL *EncodeLossless(NSURL *url, AudioFormatID codec, NSInteger depth) {
         }
     }
     return url;
+}
+
+- (void)testEncodeFLACPreservesTagsArtAndDepth {
+    NSURL *alac = EncodeLossless([_dir URLByAppendingPathComponent:@"deep.m4a"], kAudioFormatAppleLossless, 24);
+    XCTAssertNotNil(alac);
+    if (!alac) return;
+    XCTAssertTrue(VibeSaveTagFixtureTags(alac, VibeTagFixtureM4A, VibeTagProperties(VibeTagFixtureM4A), sArt, NO));
+    for (NSURL *url in @[[self write:VibeTagFixtureWAVID3 art:sArt], [self write:VibeTagFixtureAIFF art:sArt],
+                         [self write:VibeTagFixtureWAVInfo art:sArt], alac]) {
+        NSURL *output = [url URLByAppendingPathExtension:@"flac"];
+        NSError *error = nil;
+        BOOL ok = VibeEncodeFLAC(url, output, nil, &error);
+        XCTAssertTrue(ok, @"%@: %@", url, error);
+        if (!ok) continue;
+        NSData *before = nil, *after = nil;
+        AudioTrackMetadata *input = Parse(url, &before);
+        AudioTrackMetadata *result = Parse(output, &after);
+        XCTAssertEqualObjects(result.fileType, VibeAudioFileFormatFLAC);
+        XCTAssertEqualObjects(result.title, input.title);
+        XCTAssertEqualObjects(after, before);
+        XCTAssertEqual(result.key, input.key);
+        XCTAssertEqual(result.bpm, input.bpm);
+        XCTAssertEqual(result.bitDepth, input.bitDepth);
+    }
+}
+
+- (void)testEncodeFLACAcrossBlocksWithFullScale24BitSamples {
+    const uint8_t extremes[] = {0xff, 0xff, 0x7f, 0, 0, 0x80};
+    NSMutableData *samples = [NSMutableData dataWithLength:65538 * 3];
+    for (NSUInteger i = 0; i < samples.length; i += sizeof(extremes)) {
+        memcpy((uint8_t *)samples.mutableBytes + i, extremes, sizeof(extremes));
+    }
+    NSURL *wav = VibeWriteWAV([_dir URLByAppendingPathComponent:@"full.wav"], samples, 48000, 1, 24,
+                               (uint32_t)samples.length);
+    NSURL *aiff = VibeWriteSowtAIFF([_dir URLByAppendingPathComponent:@"full.aifc"], samples, 48000, 1, 24);
+    for (NSURL *source in @[wav, aiff]) {
+        NSError *error = nil;
+        NSURL *output = [source URLByAppendingPathExtension:@"flac"];
+        XCTAssertTrue(VibeEncodeFLAC(source, output, nil, &error), @"%@: %@", source, error);
+        AudioFileHandle *audio = [[AudioFileHandle alloc] initForReading:output error:&error];
+        XCTAssertEqual(audio.length, 65538);
+        XCTAssertEqual(audio.fileFormat.sampleRate, 48000);
+        XCTAssertEqual(audio.fileFormat.channelCount, 1);
+        XCTAssertEqual(Parse(output, NULL).bitDepth, 24);
+    }
+}
+
+- (void)testEncodeFLACRefusesLossyAudioCancellationAndExistingFiles {
+    NSURL *output = [_dir URLByAppendingPathComponent:@"output.flac"];
+    NSError *error = nil;
+    XCTAssertFalse(VibeEncodeFLAC([self write:VibeTagFixtureM4A art:sArt], output, nil, &error));
+    XCTAssertEqual(error.code, kAudioFileUnsupportedDataFormatError);
+    NSURL *floating = VibeWriteWAV([_dir URLByAppendingPathComponent:@"float.wav"],
+                                   [NSMutableData dataWithLength:8192], 44100, 1, 32, 8192);
+    XCTAssertFalse(VibeEncodeFLAC(floating, output, nil, &error));
+    XCTAssertEqual(error.code, kAudioFileUnsupportedDataFormatError);
+    NSURL *input = [self write:VibeTagFixtureAIFF art:sArt];
+    __block NSUInteger poll = 0;
+    XCTAssertFalse(VibeEncodeFLAC(input, output, ^BOOL{ return ++poll > 1; }, &error));
+    XCTAssertEqual(error.code, NSUserCancelledError);
+    XCTAssertFalse([NSFileManager.defaultManager fileExistsAtPath:output.path]);
+    XCTAssertTrue([sArt writeToURL:output atomically:YES]);
+    XCTAssertFalse(VibeEncodeFLAC(input, output, nil, &error));
+    XCTAssertEqualObjects([NSData dataWithContentsOfURL:output], sArt);
 }
 
 // Deeper streams than the fixtures': 24-bit FLAC and ALAC, float WAV, ALAC in

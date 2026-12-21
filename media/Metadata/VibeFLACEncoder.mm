@@ -1,0 +1,145 @@
+#import "VibeFLACEncoder.h"
+
+#import "AudioFileHandle.h"
+
+#import <CommonCrypto/CommonDigest.h>
+
+#include <aifffile.h>
+#include <flacfile.h>
+#include <memory>
+#include <mp4file.h>
+#include <tfilestream.h>
+#include <tpropertymap.h>
+#include <wavfile.h>
+
+namespace {
+
+bool copyTags(NSURL *source, NSURL *output, bool alac) {
+    try {
+        TagLib::FileStream input(source.fileSystemRepresentation, true);
+        if (!input.isOpen()) return false;
+        std::unique_ptr<TagLib::File> file;
+        if (alac && TagLib::MP4::File::isSupported(&input)) {
+            file = std::make_unique<TagLib::MP4::File>(&input, false);
+        } else if (!alac && TagLib::RIFF::WAV::File::isSupported(&input)) {
+            file = std::make_unique<TagLib::RIFF::WAV::File>(&input, false);
+        } else if (!alac && TagLib::RIFF::AIFF::File::isSupported(&input)) {
+            file = std::make_unique<TagLib::RIFF::AIFF::File>(&input, false);
+        }
+        if (!file || !file->isValid()) return false;
+        const auto tags = file->properties();
+        const auto pictures = file->complexProperties("PICTURE");
+        {
+            TagLib::FLAC::File flac(output.fileSystemRepresentation, false);
+            if (!flac.isValid() || !flac.setProperties(tags).isEmpty()
+                || !flac.setComplexProperties("PICTURE", pictures) || !flac.save()) return false;
+        }
+        TagLib::FLAC::File saved(output.fileSystemRepresentation, false);
+        if (!saved.isValid() || !saved.properties().contains(tags)) return false;
+        const auto copies = saved.complexProperties("PICTURE");
+        if (copies.size() != pictures.size()) return false;
+        for (unsigned i = 0; i < pictures.size(); ++i) {
+            if (copies[i].value("data").value<TagLib::ByteVector>()
+                != pictures[i].value("data").value<TagLib::ByteVector>()) return false;
+        }
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+BOOL fail(NSInteger code, NSError **error) {
+    if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:nil];
+    return NO;
+}
+
+// Both passes decode interleaved float32. It represents every 24-bit
+// integer exactly, and the digest is independent of the read boundaries.
+BOOL stream(AudioFileHandle *input, AudioFileHandle *writer, unsigned char *digest,
+            BOOL (^cancelled)(void), NSError **error) {
+    AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:input.processingFormat
+                                                            frameCapacity:32768];
+    if (!buffer) return fail(NSFileReadUnknownError, error);
+    CC_SHA256_CTX hash;
+    CC_SHA256_Init(&hash);
+    AVAudioFramePosition remaining = input.length;
+    NSError *failure = nil;
+    while (remaining > 0) {
+        if (cancelled && cancelled()) return fail(NSUserCancelledError, error);
+        @autoreleasepool {
+            if (![input readIntoBuffer:buffer error:&failure]) break;
+            if (!buffer.frameLength || buffer.frameLength > remaining) break;
+            const AudioBuffer &audio = buffer.audioBufferList->mBuffers[0];
+            CC_SHA256_Update(&hash, audio.mData, audio.mDataByteSize);
+            if (writer && ![writer writeFromBuffer:buffer error:&failure]) break;
+            remaining -= buffer.frameLength;
+        }
+    }
+    if (remaining) {
+        if (!failure) return fail(NSFileReadCorruptFileError, error);
+        if (error) *error = failure;
+        return NO;
+    }
+    CC_SHA256_Final(digest, &hash);
+    return YES;
+}
+
+BOOL encode(NSURL *source, NSURL *output, BOOL (^cancelled)(void), NSError **error) {
+    AudioFileHandle *input = [[AudioFileHandle alloc] initForReading:source interleaved:YES error:error];
+    if (!input) return NO;
+    const auto format = *input.fileFormat.streamDescription;
+    const bool alac = format.mFormatID == kAudioFormatAppleLossless;
+    UInt32 depth = 0;
+    if (alac) {
+        depth = format.mFormatFlags;
+    } else if (format.mFormatID == kAudioFormatLinearPCM && !(format.mFormatFlags & kAudioFormatFlagIsFloat)) {
+        if (format.mBitsPerChannel == 16) depth = kAppleLosslessFormatFlag_16BitSourceData;
+        if (format.mBitsPerChannel == 24) depth = kAppleLosslessFormatFlag_24BitSourceData;
+    }
+    if (depth != kAppleLosslessFormatFlag_16BitSourceData && depth != kAppleLosslessFormatFlag_24BitSourceData) {
+        if (error) *error = [NSError errorWithDomain:NSOSStatusErrorDomain
+                                                code:kAudioFileUnsupportedDataFormatError userInfo:nil];
+        return NO;
+    }
+    if (input.length <= 0 || input.lengthIsEstimated) return fail(NSFileReadCorruptFileError, error);
+    AudioStreamBasicDescription flac = {};
+    flac.mSampleRate = format.mSampleRate;
+    flac.mFormatID = kAudioFormatFLAC;
+    flac.mChannelsPerFrame = format.mChannelsPerFrame;
+    flac.mFormatFlags = depth;
+    AVAudioFormat *target = [[AVAudioFormat alloc] initWithStreamDescription:&flac];
+    if (!target) return fail(NSFileWriteUnknownError, error);
+    AudioFileHandle *writer = [[AudioFileHandle alloc] initForWriting:output fileType:kAudioFileFLACType
+                                                          fileFormat:target processingFormat:input.processingFormat
+                                                               error:error];
+    if (!writer) return NO;
+    unsigned char original[CC_SHA256_DIGEST_LENGTH], result[CC_SHA256_DIGEST_LENGTH];
+    BOOL written = stream(input, writer, original, cancelled, error);
+    if (![writer closeWithError:written ? error : NULL] || !written) return NO;
+    if (!copyTags(source, output, alac)) return fail(NSFileWriteUnknownError, error);
+    AudioFileHandle *check = [[AudioFileHandle alloc] initForReading:output interleaved:YES error:error];
+    if (!check) return NO;
+    const auto actual = *check.fileFormat.streamDescription;
+    if (actual.mFormatID != kAudioFormatFLAC || actual.mFormatFlags != depth
+        || actual.mSampleRate != format.mSampleRate || actual.mChannelsPerFrame != format.mChannelsPerFrame
+        || check.length != input.length) return fail(NSFileReadCorruptFileError, error);
+    if (!stream(check, nil, result, cancelled, error)) return NO;
+    return memcmp(original, result, sizeof(original)) == 0 || fail(NSFileReadCorruptFileError, error);
+}
+
+} // namespace
+
+BOOL VibeEncodeFLAC(NSURL *source, NSURL *destination, BOOL (^cancelled)(void), NSError **error) {
+    if (cancelled && cancelled()) return fail(NSUserCancelledError, error);
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *directory = [destination.URLByDeletingLastPathComponent
+        URLByAppendingPathComponent:[@".convert-" stringByAppendingString:NSUUID.UUID.UUIDString] isDirectory:YES];
+    if (![files createDirectoryAtURL:directory withIntermediateDirectories:NO
+                         attributes:@{NSFilePosixPermissions: @0700} error:error]) return NO;
+    NSURL *output = [directory URLByAppendingPathComponent:@"audio.flac"];
+    BOOL success = encode(source, output, cancelled, error);
+    if (success && cancelled && cancelled()) success = fail(NSUserCancelledError, error);
+    if (success) success = [files moveItemAtURL:output toURL:destination error:error];
+    [files removeItemAtURL:directory error:nil];
+    return success;
+}
