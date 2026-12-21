@@ -165,6 +165,13 @@ static inline void VibeAudioLevelAnalyzerSpectrum(VibeAudioLevelAnalyzer *analyz
                 analyzer->fftSize / 2);
 }
 
+static inline BOOL VibeAudioLevelAnalyzerSilent(const float *values, NSUInteger count) CA_REALTIME_API {
+    if (values[0] != 0) return NO;
+    float peak = 0;
+    vDSP_maxmgv(values, 1, &peak, count);
+    return peak == 0;
+}
+
 static inline float VibeAudioLevelAnalyzerSum(const float *values, NSUInteger count) CA_REALTIME_API {
     float sum = 0;
     vDSP_sve(values, 1, &sum, count);
@@ -191,9 +198,7 @@ static void VibeAudioLevelAnalyzerMeasureFrame(
     float channelActivityEnergy[kLevelBandCount][kVibeMaximumAnalyzedChannels] = {{0}};
     for (NSUInteger channel = 0; channel < analyzer->channelCount; channel++) {
         if (channel >= 2) {
-            NSUInteger i = 0;
-            while (i < analyzer->fftSize && analyzer->accum[channel][i] == 0) i++;
-            if (i == analyzer->fftSize) continue;
+            if (VibeAudioLevelAnalyzerSilent(analyzer->accum[channel], analyzer->fftSize)) continue;
             analyzer->heardSurround = YES;
         }
         VibeAudioLevelAnalyzerSpectrum(analyzer, channel);
