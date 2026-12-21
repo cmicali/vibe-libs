@@ -39,7 +39,7 @@ The comments and this doc cite seven lettered items of Vibe's `docs/file-loading
 
 ## Converting to FLAC
 
-Run `VibeEncodeFLAC` on a worker for 16-bit or 24-bit integer WAV, AIFF, or Apple Lossless in MP4. Use `VibeEncodePCMToFLAC` for WAV or AIFF when rounding is acceptable. It writes G.711, ADPCM, and integers up to 16 bits at 16 bits. It writes the rest at 24 bits. It rounds floating-point and wider samples and clips them at full scale. Its progress covers both encoding and verification.
+Run `VibeEncodeFLAC` on a worker for 16-bit or 24-bit integer WAV, AIFF, or Apple Lossless in MP4. Use `VibeEncodePCMToFLAC` for WAV or AIFF when rounding is acceptable. It writes G.711, ADPCM, and integers up to 16 bits at 16 bits. It writes the rest at 24 bits. It rounds floating-point samples, and integers whose container is wider than that, and clips them at full scale. A sample that is not a number becomes silence. Its progress covers both encoding and verification.
 
 Both functions read the FLAC back. They check the decoded samples against the samples sent to the writer, along with the frame count, sample rate, channel count, bit depth, portable tags, and embedded pictures. They poll for cancellation during both passes and never overwrite a destination. They save the tags through `media/Tags`' `VibeCheckedFileStream`, so a write that a full disk cuts short fails the conversion. A source with no tags and no pictures skips that save.
 

@@ -89,8 +89,9 @@ BOOL failFLAC(VibeFLACError code, NSError **error) {
 
 // Both passes decode interleaved float32. It represents every 24-bit
 // integer exactly, and the digest is independent of the read boundaries.
+// `scale` is the target's full scale when samples need rounding, or 0.
 BOOL stream(AudioFileHandle *input, AudioFileHandle *writer, unsigned char *digest,
-            bool quantize, BOOL (^cancelled)(void), void (^progress)(double), NSError **error) {
+            float scale, BOOL (^cancelled)(void), void (^progress)(double), NSError **error) {
     AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:input.processingFormat
                                                             frameCapacity:32768];
     if (!buffer) return fail(NSFileReadUnknownError, error);
@@ -106,13 +107,12 @@ BOOL stream(AudioFileHandle *input, AudioFileHandle *writer, unsigned char *dige
             if (!buffer.frameLength || buffer.frameLength > remaining) break;
             const AudioBuffer &audio = buffer.audioBufferList->mBuffers[0];
             // Hash exactly the samples we ask the writer to store. Round before
-            // hashing and saturate +1 to the largest positive 24-bit code.
-            if (quantize) {
+            // hashing and saturate +1 to the largest positive code. NaN is silence.
+            if (scale) {
                 float *samples = static_cast<float *>(audio.mData);
                 for (size_t i = 0; i < audio.mDataByteSize / sizeof(float); ++i) {
-                    float sample = fminf(1, fmaxf(-1, samples[i]));
-                    int code = (int)nearbyintf(sample * 8388608);
-                    samples[i] = MIN(code, 8388607) / 8388608.f;
+                    float sample = isnan(samples[i]) ? 0 : fminf(1, fmaxf(-1, samples[i]));
+                    samples[i] = fminf(scale - 1, nearbyintf(sample * scale)) / scale;
                 }
             }
             CC_SHA256_Update(&hash, audio.mData, audio.mDataByteSize);
@@ -143,7 +143,7 @@ BOOL encode(NSURL *source, NSURL *output, bool forWAVOrAIFF, BOOL (^cancelled)(v
     const auto format = *input.fileFormat.streamDescription;
     const AudioFormatID codec = format.mFormatID;
     UInt32 depth = 0;
-    bool quantize = false;
+    float scale = 0;
     // G.711 and ADPCM in WAV and AIFF decode to 16-bit samples.
     // Core Audio has no named constant for Microsoft's ADPCM.
     if (forWAVOrAIFF && (codec == kAudioFormatALaw || codec == kAudioFormatULaw ||
@@ -157,7 +157,10 @@ BOOL encode(NSURL *source, NSURL *output, bool forWAVOrAIFF, BOOL (^cancelled)(v
         if (forWAVOrAIFF || (!floating && (bits == 16 || bits == 24))) {
             depth = !floating && bits <= 16 ? kAppleLosslessFormatFlag_16BitSourceData
                                              : kAppleLosslessFormatFlag_24BitSourceData;
-            quantize = floating || bits > 24;
+            // The container can hold more than the valid bits the header states.
+            const UInt32 container = 8 * format.mBytesPerFrame / format.mChannelsPerFrame;
+            const UInt32 kept = depth == kAppleLosslessFormatFlag_16BitSourceData ? 16 : 24;
+            if (forWAVOrAIFF && (floating || container > kept)) scale = 1 << (kept - 1);
         }
     }
     if (depth != kAppleLosslessFormatFlag_16BitSourceData && depth != kAppleLosslessFormatFlag_24BitSourceData) {
@@ -181,7 +184,7 @@ BOOL encode(NSURL *source, NSURL *output, bool forWAVOrAIFF, BOOL (^cancelled)(v
                                                                error:error];
     if (!writer) return NO;
     unsigned char original[CC_SHA256_DIGEST_LENGTH], result[CC_SHA256_DIGEST_LENGTH];
-    BOOL written = stream(input, writer, original, quantize, cancelled, progress, error);
+    BOOL written = stream(input, writer, original, scale, cancelled, progress, error);
     if (![writer closeWithError:written ? error : NULL] || !written) return NO;
     if (!copyTags(source, output)) return fail(NSFileWriteUnknownError, error);
     AudioFileHandle *check = [[AudioFileHandle alloc] initForReading:output interleaved:YES error:error];
@@ -190,7 +193,7 @@ BOOL encode(NSURL *source, NSURL *output, bool forWAVOrAIFF, BOOL (^cancelled)(v
     if (actual.mFormatID != kAudioFormatFLAC || actual.mFormatFlags != depth
         || actual.mSampleRate != format.mSampleRate || actual.mChannelsPerFrame != format.mChannelsPerFrame
         || check.length != input.length) return fail(NSFileReadCorruptFileError, error);
-    if (!stream(check, nil, result, false, cancelled, progress, error)) return NO;
+    if (!stream(check, nil, result, 0, cancelled, progress, error)) return NO;
     return memcmp(original, result, sizeof(original)) == 0 || fail(NSFileReadCorruptFileError, error);
 }
 

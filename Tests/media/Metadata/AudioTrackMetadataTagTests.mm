@@ -27,6 +27,7 @@
 #import <CommonCrypto/CommonDigest.h>
 
 #include <fcntl.h>
+#include <objc/runtime.h>
 #include <sys/stat.h>
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdocumentation-html"
@@ -796,6 +797,95 @@ static NSURL *EncodeLossless(NSURL *url, AudioFormatID codec, NSInteger depth) {
         XCTAssertEqual(last, 1.);
         XCTAssertEqual(Parse(output, NULL).bitDepth, 24);
     }
+}
+
+- (std::vector<float>)samplesOf:(NSURL *)url {
+    NSError *error = nil;
+    AudioFileHandle *file = [[AudioFileHandle alloc] initForReading:url interleaved:YES error:&error];
+    XCTAssertNotNil(file, @"%@", error);
+    if (!file) return {};
+    AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat
+                                                            frameCapacity:(AVAudioFrameCount)file.length];
+    XCTAssertTrue([file readIntoBuffer:buffer error:&error], @"%@", error);
+    const AudioBuffer &audio = buffer.audioBufferList->mBuffers[0];
+    const float *samples = static_cast<const float *>(audio.mData);
+    return std::vector<float>(samples, samples + audio.mDataByteSize / sizeof(float));
+}
+
+- (void)testEncodePCMToFLACClipsAndSilencesWhatIsNotANumber {
+    NSMutableData *samples = [NSMutableData dataWithLength:8192 * 4];
+    const float values[] = {NAN, -NAN, INFINITY, -INFINITY, 1, -1, 1.5f, -1.5f, 0.5f};
+    memcpy(samples.mutableBytes, values, sizeof(values));
+    NSURL *source = VibeWriteWAV([_dir URLByAppendingPathComponent:@"odd.wav"], samples, 48000, 1, 32,
+                                 (uint32_t)samples.length);
+    NSURL *output = [source URLByAppendingPathExtension:@"flac"];
+    NSError *error = nil;
+    XCTAssertTrue(VibeEncodePCMToFLAC(source, output, nil, nil, &error), @"%@", error);
+    const auto saved = [self samplesOf:output];
+    const float top = 8388607 / 8388608.f;
+    const float expected[] = {0, 0, top, -1, top, -1, top, -1, 0.5f, 0};
+    XCTAssertGreaterThanOrEqual(saved.size(), std::size(expected));
+    if (saved.size() < std::size(expected)) return;
+    for (size_t i = 0; i < std::size(expected); ++i) XCTAssertEqual(saved[i], expected[i], @"%zu", i);
+}
+
+// An extensible WAV can state fewer valid bits than its samples use.
+- (void)testEncodePCMToFLACRoundsAContainerWiderThanItsValidBits {
+    for (const auto &[container, valid] : {std::pair<int, int>{32, 24}, {24, 16}}) {
+        const int bytes = container / 8, frames = 8192;
+        NSMutableData *wav = [NSMutableData data];
+        auto put = [&](uint32_t value, int size) { [wav appendBytes:&value length:size]; };
+        const uint32_t length = frames * bytes;
+        [wav appendBytes:"RIFF" length:4]; put(60 + length, 4);
+        [wav appendBytes:"WAVEfmt " length:8]; put(40, 4);
+        put(0xFFFE, 2); put(1, 2); put(48000, 4); put(48000 * bytes, 4); put(bytes, 2); put(container, 2);
+        put(22, 2); put(valid, 2); put(4, 4); put(1, 2);
+        const uint8_t guid[] = {0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71};
+        [wav appendBytes:guid length:sizeof(guid)];
+        [wav appendBytes:"data" length:4]; put(length, 4);
+        for (int i = 0; i < frames; ++i) put((uint32_t)i * 2654435761u >> (32 - container), bytes);
+        NSURL *source = [_dir URLByAppendingPathComponent:[NSString stringWithFormat:@"%d.wav", container]];
+        XCTAssertTrue([wav writeToURL:source atomically:YES]);
+        NSURL *output = [source URLByAppendingPathExtension:@"flac"];
+        NSError *error = nil;
+        XCTAssertTrue(VibeEncodePCMToFLAC(source, output, nil, nil, &error), @"%d: %@", container, error);
+        XCTAssertEqual(Parse(output, NULL).bitDepth, valid);
+        const auto before = [self samplesOf:source], after = [self samplesOf:output];
+        XCTAssertEqual(before.size(), after.size());
+        const float step = 1.f / (1 << (valid - 1));
+        float worst = 0;
+        for (size_t i = 0; i < MIN(before.size(), after.size()); ++i) worst = MAX(worst, fabsf(before[i] - after[i]));
+        XCTAssertLessThanOrEqual(worst, step);
+        XCTAssertGreaterThan(worst, 0);
+        XCTAssertFalse(VibeEncodeFLAC(source, [source URLByAppendingPathExtension:@"strict"], nil, NULL));
+    }
+}
+
+- (void)testAFLACThatDiffersFromItsSourceIsRefused {
+    NSMutableData *samples = [NSMutableData dataWithLength:8192 * 2];
+    NSURL *source = VibeWriteWAV([_dir URLByAppendingPathComponent:@"good.wav"], samples, 48000, 1, 16,
+                                 (uint32_t)samples.length);
+    NSURL *output = [source URLByAppendingPathExtension:@"flac"];
+    Method method = class_getInstanceMethod(AudioFileHandle.class, @selector(writeFromBuffer:error:));
+    auto original = (BOOL (*)(id, SEL, AVAudioPCMBuffer *, NSError **))method_getImplementation(method);
+    IMP altered = imp_implementationWithBlock(^BOOL(AudioFileHandle *file, AVAudioPCMBuffer *buffer, NSError **error) {
+        static_cast<float *>(buffer.audioBufferList->mBuffers[0].mData)[100] = 1 / 32768.f;
+        return original(file, @selector(writeFromBuffer:error:), buffer, error);
+    });
+    method_setImplementation(method, altered);
+    @try {
+        for (int pcm = 0; pcm < 2; ++pcm) {
+            NSError *error = nil;
+            XCTAssertFalse(pcm ? VibeEncodePCMToFLAC(source, output, nil, nil, &error)
+                               : VibeEncodeFLAC(source, output, nil, &error));
+            XCTAssertEqual(error.code, NSFileReadCorruptFileError);
+            XCTAssertFalse([output checkResourceIsReachableAndReturnError:NULL]);
+        }
+    } @finally {
+        method_setImplementation(method, (IMP)original);
+        imp_removeBlock(altered);
+    }
+    XCTAssertTrue(VibeEncodeFLAC(source, output, nil, NULL));
 }
 
 - (void)testOnlyWAVAndAIFFConversionAcceptsG711AndADPCM {
