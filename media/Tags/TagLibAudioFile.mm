@@ -156,8 +156,8 @@ private:
     NSURL *_url;
     VibeTagByteRangeRead _read;
     TagLib::offset_t _length;
-    // Leave room for two tail blocks in a 256 KiB metadata budget.
-    // An artwork read still fetches nearby pictures in one request.
+    // Prefetch two blocks for metadata so the caller can also read the tail.
+    // Artwork reads fetch six blocks to pick up nearby pictures in one request.
     const TagLib::offset_t _headBlocks;
     std::string _name;
     TagLib::offset_t _position = 0;
