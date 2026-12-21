@@ -46,6 +46,19 @@ AVAudioChannelLayout *VibeAssumedLayout(AVAudioFormat *format) {
     return format.channelCount == 2 ? [AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_Stereo] : nil;
 }
 
+// A missing matrix must leave the destination clear for the fallback.
+static BOOL VibeReadMixMap(AVAudioChannelLayout *from, AVAudioChannelLayout *to, NSMutableData *map) {
+    if (!from || !to) return NO;
+    const AudioChannelLayout *layouts[] = { from.layout, to.layout };
+    UInt32 size = (UInt32)map.length;
+    if (AudioFormatGetProperty(kAudioFormatProperty_MatrixMixMap, sizeof(layouts), layouts,
+                               &size, map.mutableBytes) == noErr && size == map.length) {
+        return YES;
+    }
+    memset(map.mutableBytes, 0, map.length);
+    return NO;
+}
+
 // The mix between two channel sets, input-major (`map[in * outputs + out]`):
 // the standard matrix between the two layouts, as the mixer applies it — a
 // fold across widths, a permutation across orders; mono into every channel;
@@ -54,14 +67,8 @@ static NSData *VibeStandardMixMap(AVAudioFormat *source, AVAudioFormat *target) 
     uint32_t inputs = source.channelCount, outputs = target.channelCount;
     NSMutableData *map = [NSMutableData dataWithLength:inputs * outputs * sizeof(Float32)];
     float *m = map.mutableBytes;
-    AVAudioChannelLayout *from = VibeAssumedLayout(source), *to = VibeAssumedLayout(target);
-    UInt32 size = (UInt32)map.length;
-    if (inputs != 1 && from && to) {
-        const AudioChannelLayout *layouts[2] = { from.layout, to.layout };
-        if (AudioFormatGetProperty(kAudioFormatProperty_MatrixMixMap, sizeof(layouts), layouts, &size, m) == noErr) {
-            return map;
-        }
-        memset(m, 0, map.length);
+    if (inputs != 1 && VibeReadMixMap(VibeAssumedLayout(source), VibeAssumedLayout(target), map)) {
+        return map;
     }
     for (uint32_t o = 0; o < outputs; o++) {
         if (inputs == 1) {
@@ -88,8 +95,8 @@ NSData *VibeMixMap(AVAudioFormat *source, AVAudioFormat *target, BOOL *routesOnl
                 m[(inputs == 1 ? 0 : i) * outputs + order[i].unsignedIntValue] = 1;
             }
         }
-        else {
-            // Unknown layouts use the same front pair as a stereo device.
+        else if (inputs != 8 || !VibeReadMixMap(layout, target.channelLayout, map)) {
+            // Without a 7.1 downmix, use the same front pair as a stereo device.
             AVAudioFormat *stereo = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:source.sampleRate channels:2];
             NSData *fold = VibeStandardMixMap(source, stereo);
             const float *pair = fold.bytes;

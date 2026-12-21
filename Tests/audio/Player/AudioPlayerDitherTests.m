@@ -63,6 +63,23 @@
     }
 }
 
+- (void)testSevenOneFoldsRearSpeakersIntoTheirSurrounds {
+    AVAudioFormat *bus = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
+            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+    AVAudioFormat *source = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
+            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_7_1_C]];
+    BOOL routes = YES;
+    NSData *map = VibeMixMap(source, bus, &routes);
+    XCTAssertFalse(routes);
+    const float *matrix = map.bytes;
+    for (UInt32 i = 0; i < 8; i++) {
+        for (UInt32 j = 0; j < 6; j++) {
+            float gain = i < 6 ? (i == j) : (i == j + 2 ? M_SQRT1_2 : 0);
+            XCTAssertEqualWithAccuracy(matrix[i * 6 + j], gain, 1e-6, @"%u to %u", i, j);
+        }
+    }
+}
+
 - (void)testPartialSpeakerLayoutsAndStereoFolds {
     AVAudioFormat *bus = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
             channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
@@ -70,7 +87,7 @@
         @(kAudioChannelLayoutTag_Mono): @[@0],
         @(kAudioChannelLayoutTag_Quadraphonic): @[@0,@1,@4,@5],
         @(kAudioChannelLayoutTag_MPEG_5_0_B): @[@0,@1,@4,@5,@2],
-        @(kAudioChannelLayoutTag_MPEG_7_1_C): @[],
+        @(kAudioChannelLayoutTag_DiscreteInOrder | 8): @[],
         @(kAudioChannelLayoutTag_DiscreteInOrder | 6): @[],
         @(kAudioChannelLayoutTag_StereoHeadphones): @[],
     };
@@ -84,7 +101,10 @@
         const float *matrix = map.bytes;
         for (UInt32 i = 0; i < source.channelCount; i++) {
             for (UInt32 j = 0; j < 6; j++) {
-                if (!routes && j < 2) continue;
+                if (!routes && j < 2) {
+                    if (source.channelCount == 8) XCTAssertEqual(matrix[i * 6 + j], i == j);
+                    continue;
+                }
                 BOOL used = routes && (source.channelCount == 1 ? j < 2 : j == [order[i] unsignedIntValue]);
                 XCTAssertEqual(matrix[i * 6 + j], used ? 1 : 0, @"%@ %u to %u", tag, i, j);
             }
