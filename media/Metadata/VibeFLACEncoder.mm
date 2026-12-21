@@ -2,6 +2,7 @@
 
 #import "AudioFileHandle.h"
 #import "TagLibAudioFile.h"
+#import "VibeMacros.h"
 
 #import <CommonCrypto/CommonDigest.h>
 
@@ -9,6 +10,8 @@
 #include <cmath>
 #include <flacfile.h>
 #include <tpropertymap.h>
+
+NSErrorDomain const VibeFLACErrorDomain = @"VibeFLACErrorDomain";
 
 NSString *const VibeFLACTemporaryPrefix = @".convert-";
 
@@ -32,16 +35,32 @@ bool copyTags(NSURL *source, NSURL *output) {
         TagLibAudioFile input(source.fileSystemRepresentation, false);
         TagLib::File *file = input.file();
         if (!file || !file->isValid()) return false;
-        const auto tags = file->properties();
+        auto tags = file->properties();
         const auto pictures = file->complexProperties("PICTURE");
+        // TagLib writes no empty value and reports none, so the check below
+        // must not expect one.
+        TagLib::PropertyMap kept;
+        for (const auto &[key, values] : std::as_const(tags)) {
+            TagLib::StringList filled;
+            for (const auto &value : values) {
+                if (!value.isEmpty()) filled.append(value);
+            }
+            if (!filled.isEmpty()) kept.insert(key, filled);
+        }
+        tags = kept;
         if (tags.isEmpty() && pictures.isEmpty()) return true;
         {
             // The checked stream reports a write that a full disk cut short.
             TagLibAudioFile writable(output.fileSystemRepresentation, false, nil, 0, true);
             auto stream = dynamic_cast<VibeCheckedFileStream *>(writable.stream());
             auto flac = dynamic_cast<TagLib::FLAC::File *>(writable.file());
-            if (!stream || stream->readOnly() || !flac || !flac->isValid() || !flac->setProperties(tags).isEmpty()
-                || !flac->setComplexProperties("PICTURE", pictures) || !flac->save()
+            if (!stream || stream->readOnly() || !flac || !flac->isValid()) return false;
+            // A FLAC field name is printable ASCII with no '=' or '~'. An ID3
+            // custom field's can be anything. Such a field stays behind.
+            const auto refused = flac->setProperties(tags);
+            for (const auto &[key, _] : refused) tags.erase(key);
+            if (!refused.isEmpty()) LogInfo(@"FLAC can't hold %u of the tag fields", refused.size());
+            if (!flac->setComplexProperties("PICTURE", pictures) || !flac->save()
                 || !stream->finish()) return false;
         }
         TagLib::FLAC::File saved(output.fileSystemRepresentation, false);
@@ -60,6 +79,11 @@ bool copyTags(NSURL *source, NSURL *output) {
 
 BOOL fail(NSInteger code, NSError **error) {
     if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:nil];
+    return NO;
+}
+
+BOOL failFLAC(VibeFLACError code, NSError **error) {
+    if (error) *error = [NSError errorWithDomain:VibeFLACErrorDomain code:code userInfo:nil];
     return NO;
 }
 
@@ -141,7 +165,10 @@ BOOL encode(NSURL *source, NSURL *output, bool forWAVOrAIFF, BOOL (^cancelled)(v
                                                 code:kAudioFileUnsupportedDataFormatError userInfo:nil];
         return NO;
     }
+    if (format.mChannelsPerFrame > 2) return failFLAC(VibeFLACErrorTooManyChannels, error);
     if (input.length <= 0 || input.lengthIsEstimated) return fail(NSFileReadCorruptFileError, error);
+    // Core Audio can't read back a FLAC shorter than one packet.
+    if (input.length < 4608) return failFLAC(VibeFLACErrorTooShort, error);
     AudioStreamBasicDescription flac = {};
     flac.mSampleRate = format.mSampleRate;
     flac.mFormatID = kAudioFormatFLAC;

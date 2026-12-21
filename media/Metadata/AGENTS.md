@@ -43,6 +43,10 @@ Run `VibeEncodeFLAC` on a worker for 16-bit or 24-bit integer WAV, AIFF, or Appl
 
 Both functions read the FLAC back. They check the decoded samples against the samples sent to the writer, along with the frame count, sample rate, channel count, bit depth, portable tags, and embedded pictures. They poll for cancellation during both passes and never overwrite a destination. They save the tags through `media/Tags`' `VibeCheckedFileStream`, so a write that a full disk cuts short fails the conversion. A source with no tags and no pictures skips that save.
 
+A FLAC field name is printable ASCII with no `=` or `~`. An ID3 custom field can have any name. The encoder leaves out a field that a FLAC can't name, and an empty value, which TagLib doesn't write. It logs how many fields it left out, and never their names. A field that a FLAC can hold must be there when the file is read back, or the conversion fails.
+
+The encoder takes mono and stereo files of at least 4,608 frames, one FLAC packet. It refuses the others with `VibeFLACErrorDomain`, so an app can say why.
+
 The encoder creates a `.convert-<uuid>/` folder beside the destination, so it needs write access to the destination folder. A caller that can write only one file should encode in its container and move the result. After an interruption, look for temporary folders with `VibeFLACTemporaryPrefix` and a UUID.
 
 ## The scan

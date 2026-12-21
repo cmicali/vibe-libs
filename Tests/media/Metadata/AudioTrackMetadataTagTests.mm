@@ -28,6 +28,10 @@
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdocumentation-html"
+#include <textidentificationframe.h>
+#pragma clang diagnostic pop
 #include <unistd.h>
 
 @interface AudioTrackMetadataTagTests : XCTestCase
@@ -817,6 +821,69 @@ static NSURL *EncodeLossless(NSURL *url, AudioFormatID codec, NSInteger depth) {
         XCTAssertEqual(error.code, kAudioFileUnsupportedDataFormatError);
         XCTAssertTrue(VibeEncodePCMToFLAC(source, output, nil, nil, &error), @"%u: %@", coding, error);
         XCTAssertEqual(Parse(output, NULL).bitDepth, 16);
+    }
+}
+
+- (void)testEncodeFLACLeavesOutOnlyTheTagsAFLACCannotHold {
+    NSURL *source = [self write:VibeTagFixtureWAVID3 art:sArt];
+    {
+        TagLib::RIFF::WAV::File file(source.fileSystemRepresentation, false);
+        auto tag = file.ID3v2Tag();
+        const std::pair<const char *, const char *> fields[] = {
+            {"Gr\u00f6\u00dfe", "large"}, {"a=b", "1"}, {"a~b", "2"}, {"", "3"}, {"Blank", ""}, {"Shelf", "Top"},
+        };
+        for (const auto &[name, value] : fields) {
+            auto frame = new TagLib::ID3v2::UserTextIdentificationFrame(TagLib::String::UTF8);
+            frame->setDescription(TagLib::String(name, TagLib::String::UTF8));
+            frame->setText(value);
+            tag->addFrame(frame);
+        }
+        auto comment = new TagLib::ID3v2::CommentsFrame(TagLib::String::UTF8);
+        comment->setDescription(TagLib::String("\u00c9quipe", TagLib::String::UTF8));
+        comment->setText("note");
+        tag->addFrame(comment);
+        XCTAssertTrue(file.save());
+    }
+    NSData *before = nil, *after = nil;
+    AudioTrackMetadata *input = Parse(source, &before);
+    for (NSNumber *lossless in @[@YES, @NO]) {
+        NSURL *output = [_dir URLByAppendingPathComponent:lossless.boolValue ? @"tags.flac" : @"pcm-tags.flac"];
+        NSError *error = nil;
+        XCTAssertTrue(lossless.boolValue ? VibeEncodeFLAC(source, output, nil, &error)
+                                         : VibeEncodePCMToFLAC(source, output, nil, nil, &error), @"%@", error);
+        AudioTrackMetadata *result = Parse(output, &after);
+        XCTAssertEqualObjects(result.title, input.title);
+        XCTAssertEqualObjects(result.artist, input.artist);
+        XCTAssertEqualObjects(after, before);
+        TagLib::FLAC::File saved(output.fileSystemRepresentation, false);
+        const auto tags = saved.properties();
+        XCTAssertTrue(tags["SHELF"] == TagLib::StringList("Top"));
+        XCTAssertFalse(tags.contains("BLANK"));
+    }
+}
+
+- (void)testEncodeFLACNamesTheFilesItCannotTake {
+    for (uint32_t frames : {4607u, 4608u}) {
+        for (uint32_t channels : {2u, 3u, 6u}) {
+            const uint32_t bytes = frames * channels * 2;
+            NSURL *source = VibeWriteWAV([_dir URLByAppendingPathComponent:@"edge.wav"],
+                                         [NSMutableData dataWithLength:bytes], 44100, channels, 16, bytes);
+            NSURL *output = [_dir URLByAppendingPathComponent:[NSString stringWithFormat:@"%u-%u.flac", frames, channels]];
+            for (NSNumber *lossless in @[@YES, @NO]) {
+                NSError *error = nil;
+                BOOL ok = lossless.boolValue ? VibeEncodeFLAC(source, output, nil, &error)
+                                             : VibeEncodePCMToFLAC(source, output, nil, nil, &error);
+                if (channels == 2 && frames == 4608) {
+                    XCTAssertTrue(ok, @"%@", error);
+                    [NSFileManager.defaultManager removeItemAtURL:output error:nil];
+                    continue;
+                }
+                XCTAssertFalse(ok);
+                XCTAssertEqualObjects(error.domain, VibeFLACErrorDomain);
+                XCTAssertEqual(error.code, channels > 2 ? VibeFLACErrorTooManyChannels : VibeFLACErrorTooShort);
+                XCTAssertFalse([NSFileManager.defaultManager fileExistsAtPath:output.path]);
+            }
+        }
     }
 }
 
