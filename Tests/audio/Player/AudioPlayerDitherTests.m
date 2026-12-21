@@ -80,6 +80,37 @@
     }
 }
 
+// What each container's reader calls the speakers must not change the mix.
+- (void)testSurroundFilesMixTheSameFromEveryContainer {
+    AVAudioFormat *bus = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
+            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+    for (NSNumber *tag in @[@(kAudioChannelLayoutTag_WAVE_5_1_B), @(kAudioChannelLayoutTag_WAVE_7_1)]) {
+        AVAudioFormat *format = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatInt16 sampleRate:kCodedRate interleaved:YES
+                channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:tag.unsignedIntValue]];
+        // Apple's FLAC writer leaves no valid file for less than one 4,608-frame block.
+        AVAudioPCMBuffer *input = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:8192];
+        input.frameLength = input.frameCapacity;
+        for (NSString *extension in @[@"wav", @"w64", @"flac", @"aif", @"caf"]) {
+            NSURL *url = [_temporary URLByAppendingPathComponent:[NSString stringWithFormat:@"%@.%@", tag, extension]];
+            NSError *error = nil;
+            XCTAssertNotNil(VibeWriteFixture(url, input, &error), @"%@", error);
+            AudioFileHandle *file = [[AudioFileHandle alloc] initForReading:url error:&error];
+            XCTAssertEqual(file.processingFormat.channelCount, format.channelCount, @"%@ %@", extension, error);
+            if (file.processingFormat.channelCount != format.channelCount) continue;
+            BOOL routes = NO;
+            const float *matrix = VibeMixMap(file.processingFormat, bus, &routes).bytes;
+            XCTAssertEqual(routes, format.channelCount == 6, @"%@", url.lastPathComponent);
+            for (UInt32 i = 0; i < format.channelCount; i++) {
+                for (UInt32 j = 0; j < 6; j++) {
+                    // A 7.1 file's rear pair is 4 and 5, and its side pair 6 and 7.
+                    float gain = i >= 6 ? i == j + 2 : i != j ? 0 : i >= 4 && format.channelCount == 8 ? M_SQRT1_2 : 1;
+                    XCTAssertEqualWithAccuracy(matrix[i * 6 + j], gain, 1e-6, @"%@ %u to %u", url.lastPathComponent, i, j);
+                }
+            }
+        }
+    }
+}
+
 - (void)testPartialSpeakerLayoutsAndStereoFolds {
     AVAudioFormat *bus = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
             channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
@@ -87,6 +118,9 @@
         @(kAudioChannelLayoutTag_Mono): @[@0],
         @(kAudioChannelLayoutTag_Quadraphonic): @[@0,@1,@4,@5],
         @(kAudioChannelLayoutTag_MPEG_5_0_B): @[@0,@1,@4,@5,@2],
+        @(kAudioChannelLayoutTag_WAVE_4_0_B): @[@0,@1,@4,@5],
+        @(kAudioChannelLayoutTag_WAVE_5_0_B): @[@0,@1,@2,@4,@5],
+        @(kAudioChannelLayoutTag_WAVE_5_1_B): @[@0,@1,@2,@3,@4,@5],
         @(kAudioChannelLayoutTag_DiscreteInOrder | 8): @[],
         @(kAudioChannelLayoutTag_DiscreteInOrder | 6): @[],
         @(kAudioChannelLayoutTag_StereoHeadphones): @[],

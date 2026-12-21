@@ -147,7 +147,18 @@ static OSStatus ReadTestControls(AudioObjectID device, const AudioObjectProperty
     XCTAssertEqualObjects([CoreAudioUtil surroundMapForLayout:device], (@[@-1,@1,@0,@3,@2,@-1,@5,@4]));
     device->mChannelDescriptions[0].mChannelLabel = kAudioChannelLabel_Left;
     XCTAssertNil([CoreAudioUtil surroundMapForLayout:device]);
+
+    // A file's rear pair stands in for its surrounds only when it is the one pair.
+    device->mNumberChannelDescriptions = 4;
+    AudioChannelLabel rear[] = { kAudioChannelLabel_Left, kAudioChannelLabel_Right,
+        kAudioChannelLabel_RearSurroundLeft, kAudioChannelLabel_RearSurroundRight };
+    for (unsigned i = 0; i < 4; i++) device->mChannelDescriptions[i].mChannelLabel = rear[i];
+    XCTAssertEqualObjects([CoreAudioUtil surroundSourceOrder:device channels:4], (@[@0,@1,@4,@5]));
+    device->mChannelDescriptions[0].mChannelLabel = kAudioChannelLabel_LeftSurround;
+    XCTAssertNil([CoreAudioUtil surroundSourceOrder:device channels:4]);
     free(device);
+    layout.mChannelLayoutTag = kAudioChannelLayoutTag_WAVE_5_1_B;
+    XCTAssertNil([CoreAudioUtil surroundMapForLayout:&layout]);
 }
 
 - (void)testSurroundUsesOnlyTheMappedDeviceControls {

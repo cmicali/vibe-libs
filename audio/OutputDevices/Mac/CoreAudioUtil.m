@@ -55,7 +55,12 @@ static BOOL VibeLayoutFits(const AudioChannelLayout *layout, UInt32 size) {
     unsigned seen = 0;
     for (UInt32 i = 0; i < count; i++) {
         int channel;
-        switch (layout->mChannelDescriptions[i].mChannelLabel) {
+        AudioChannelLabel label = layout->mChannelDescriptions[i].mChannelLabel;
+        // A file's only surround pair may be labeled rear, as WAVE_5_1_B's is.
+        // A device's rear pair is not its surrounds.
+        if (channels && label == kAudioChannelLabel_RearSurroundLeft) label = kAudioChannelLabel_LeftSurround;
+        if (channels && label == kAudioChannelLabel_RearSurroundRight) label = kAudioChannelLabel_RightSurround;
+        switch (label) {
             case kAudioChannelLabel_Left: channel = 0; break;
             case kAudioChannelLabel_Right: channel = 1; break;
             case kAudioChannelLabel_Center: channel = 2; break;
