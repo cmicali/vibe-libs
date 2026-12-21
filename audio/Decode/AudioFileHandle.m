@@ -218,7 +218,7 @@ static BOOL VibeHandleAwait(AudioFileHandle *handle, SInt64 position, SInt64 cou
 BOOL VibeHandleAwaitWhole(AudioFileHandle *handle, BOOL wait) {
     uint64_t size = handle->_availability.size;
     if (wait) {
-        return VibeHandleAwait(handle, 0, (SInt64)size, NULL, 0, NULL);
+        return VibeHandleAwait(handle, 0, (SInt64)MIN(size, (uint64_t)INT64_MAX), NULL, 0, NULL);
     }
     return [handle->_availability waitForBytesAt:0 length:size windowInto:NULL capacity:0 copied:NULL
                                      interrupted:^BOOL { return YES; } deadline:nil error:NULL] == CloudFileAvailabilityReady;

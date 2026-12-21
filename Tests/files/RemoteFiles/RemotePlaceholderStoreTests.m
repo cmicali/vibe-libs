@@ -42,6 +42,7 @@ static NSURL *NoRoot(void) {
 // File name → the URL it stands for.
 @property (atomic, copy) NSDictionary<NSString *, NSURL *> *targets;
 @property (atomic) BOOL readsByRange;
+@property (atomic) BOOL unknownSize;
 @property (atomic, readonly) NSArray<NSNumber *> *reportedTotals;
 @end
 
@@ -52,6 +53,14 @@ static NSURL *NoRoot(void) {
 - (id)remoteTargetForURL:(NSURL *)url error:(NSError **)error {
     NSURL *target = self.targets[url.lastPathComponent];
     return target ?: [super remoteTargetForURL:url error:error];
+}
+
+- (dispatch_block_t)downloadTarget:(id)target installingAtURL:(NSURL *)url
+                          progress:(void (^)(uint64_t, int64_t, NSString *))progress
+                        completion:(void (^)(NSError *))completion {
+    return [super downloadTarget:target installingAtURL:url progress:^(uint64_t written, int64_t size, NSString *version) {
+        if (progress) progress(written, self.unknownSize ? -1 : size, version);
+    } completion:completion];
 }
 
 - (BOOL)readsByRangeAtURL:(NSURL *)url {
@@ -303,6 +312,50 @@ typedef struct {
 }
 
 #pragma mark The fetch
+
+- (void)testASecondReaderJoinsAndCanCancelWithoutCancellingTheFirst {
+    _store.readsByRange = NO;
+    NSURL *url = [self placeholder:@"a.mp3" bytes:PatternBytes(1024 * 1024)];
+    dispatch_semaphore_t gate = [self stallStreamOf:@"a.mp3"];
+    FetchExpectations first = [self startFetch:url fetched:^(BOOL ok, NSError *error) {
+        XCTAssertTrue(ok);
+    } cancel:nil];
+    [self waitForExpectations:@[first.readable] timeout:VIBE_TEST_HANG_TIMEOUT];
+    CloudFileAvailability *head = [_store availabilityForURL:url];
+    __block dispatch_block_t leave;
+    XCTestExpectation *installed = [self expectationWithDescription:@"cancel installed"];
+    FetchExpectations second = [self startFetch:url fetched:^(BOOL ok, NSError *error) {
+        XCTAssertFalse(ok);
+        XCTAssertNotNil(error);
+    } cancel:^(dispatch_block_t block) {
+        leave = block;
+        [installed fulfill];
+    }];
+    [self waitForExpectations:@[installed, second.readable] timeout:VIBE_TEST_HANG_TIMEOUT];
+    XCTAssertEqual([_stub requestsToPath:@"/a.mp3"].count, 1u);
+    XCTAssertEqual([_store availabilityForURL:url], head);
+    if (leave) leave();
+    [self waitForExpectations:@[second.returned] timeout:VIBE_TEST_HANG_TIMEOUT];
+    dispatch_semaphore_signal(gate);
+    [self waitForExpectations:@[first.returned] timeout:VIBE_TEST_HANG_TIMEOUT];
+}
+
+- (void)testAnUnknownLengthMP3PublishesItsHeadAndSettlesItsSize {
+    _store.unknownSize = YES;
+    _store.readsByRange = NO;
+    NSData *bytes = PatternBytes(1024 * 1024);
+    NSURL *url = [self placeholder:@"a.mp3" bytes:bytes];
+    dispatch_semaphore_t gate = [self stallStreamOf:@"a.mp3"];
+    FetchExpectations fetch = [self startFetch:url fetched:^(BOOL ok, NSError *error) {
+        XCTAssertTrue(ok);
+    } cancel:nil];
+    [self waitForExpectations:@[fetch.readable] timeout:VIBE_TEST_HANG_TIMEOUT];
+    CloudFileAvailability *stream = [_store availabilityForURL:url];
+    XCTAssertEqual(stream.size, UINT64_MAX);
+    dispatch_semaphore_signal(gate);
+    [self waitForExpectations:@[fetch.returned] timeout:VIBE_TEST_HANG_TIMEOUT];
+    XCTAssertEqual(stream.size, bytes.length);
+}
 
 - (void)testAFetchIsReadableAtItsHeadWithItsTailWindowAndKeepsTheCacheKey {
     NSData *bytes = PatternBytes(1024 * 1024);

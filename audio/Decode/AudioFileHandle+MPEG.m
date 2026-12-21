@@ -620,7 +620,7 @@ static BOOL VibeITunesGapless(AudioFileHandle *handle, SInt64 end, SInt64 *primi
     // picture in a large tag before it.
     SInt64 audio = _mpegOffsets[0];
     // The tags first: more of the head can arrive while the tail does.
-    SInt64 end = [self mpegEndBeforeTags];
+    SInt64 end = _mpegDataEnd == INT64_MAX ? (SInt64)_availability.writtenBytes : [self mpegEndBeforeTags];
     if (_waitError) {
         return 0;
     }
@@ -676,7 +676,10 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
 // The channels are the most any frame walked at open holds. The decode
 // copies a mono frame into both channels, or mixes a stereo one down.
 - (BOOL)openMPEGFrom:(SInt64)start to:(SInt64)end junk:(BOOL)junk interleaved:(BOOL)interleaved {
-    _mpegDataEnd = end;
+    // An MP3 sent without a content length has no tail to probe. Keep
+    // walking its frames until the writer publishes the final size.
+    BOOL growing = end < 0 && _availability.partURL;
+    _mpegDataEnd = growing ? INT64_MAX : end;
     _mpegFixed = 0;
     SInt64 first = [self syncMPEGFrom:start span:junk ? kVibeMPEGSyncSpan : 0];
     VibeMPEGFrame frame;
@@ -733,7 +736,7 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
     // file at 44.1 kHz under 4.5 minutes, and its open walked every frame.
     SInt64 audio = end - first, slack = MAX((SInt64)kVibeMPEGTrailingBytes, audio / 16), bytes = statedBytes ?: audio;
     SInt64 counted = bytes - (vbr ? frame.bytes : 0);
-    BOOL fits = stated > 0 && statedBytes <= audio && (!statedBytes || audio - statedBytes <= slack)
+    BOOL fits = !growing && stated > 0 && statedBytes <= audio && (!statedBytes || audio - statedBytes <= slack)
             && counted >= stated * frame.smallest && counted <= stated * frame.largest + (statedBytes ? 0 : slack);
     if (fits) {
         packets = stated;
@@ -821,6 +824,9 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
 // the bytes the decode reads next would be dropped behind it. So the reader
 // goes back.
 - (void)countMPEGPackets {
+    if (_mpegDataEnd == INT64_MAX && _availability.size <= INT64_MAX) {
+        _mpegDataEnd = (SInt64)_availability.size;
+    }
     uint64_t began = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     SInt64 reader = _mpegWalk;
     if (_mpegNextPacket >= _mpegJumpFrom && _mpegNextPacket < _mpegJumpTo) {

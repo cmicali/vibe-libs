@@ -64,8 +64,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 // CloudFileMaterializer's remote fetch: blocks until url's bytes have
 // replaced its placeholder, the part file they stream into readable through
-// availabilityForURL: meanwhile. onReadable as CloudFileRemoteFetch says, on
-// the client's delivery queue. Background threads only.
+// availabilityForURL: meanwhile. Concurrent callers share a writer. Each
+// gets onReadable on its waiting thread. Only the last cancel stops the
+// transfer. Background threads only.
 - (BOOL)fetchPlaceholderAtURL:(NSURL *)url
                    onReadable:(nullable dispatch_block_t)onReadable
                      onCancel:(void (^)(dispatch_block_t cancel))onCancel
@@ -73,7 +74,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 // CloudFileMaterializer's streaming lookup: the availability of url's fetch
 // from its first response until it has finished, after the install or the
-// failure. Nil otherwise, and for a response naming no size. Any thread.
+// failure. Nil otherwise. MP3 can stream with an unknown size. Any thread.
 - (nullable CloudFileAvailability *)availabilityForURL:(NSURL *)url;
 
 // CloudFileMaterializer's remote read: bytes of the file a placeholder stands

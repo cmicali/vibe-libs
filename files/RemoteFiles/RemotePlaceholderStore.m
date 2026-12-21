@@ -26,6 +26,9 @@ static const NSTimeInterval kRangedReadTimeout = 30;
 // An anti-stutter knob, not a correctness requirement: a reader past the
 // bytes written waits for them regardless.
 static const uint64_t kStreamReadableBytes = 256 * 1024;
+// A live transcode can be paced at playback speed. At 128 kbps, waiting
+// for the usual head would take 16 seconds.
+static const uint64_t kTranscodeReadableBytes = 32 * 1024;
 // A tag read of a file streaming now waits this long for a range its stream
 // is about to hold, its first MB or its tail window, before asking the
 // server. An app often parses the file it opens beside its download, so the
@@ -38,6 +41,18 @@ static const char *const kCacheEntryTime = "com.commonwealthrecordings.Vibe.cach
 static NSError *VibePOSIXError(void) {
     return [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
 }
+
+// All fields are protected by the store's stream condition.
+@interface VibeRemoteFetch : NSObject
+@property (nonatomic) NSUInteger readers;
+@property (nonatomic) BOOL readable;
+@property (nonatomic) BOOL finished;
+@property (nonatomic) NSError *failure;
+@property (nonatomic, copy) dispatch_block_t cancel;
+@end
+
+@implementation VibeRemoteFetch
+@end
 
 @implementation RemotePlaceholderStore {
     NSString *_indexAttribute;
@@ -55,7 +70,7 @@ static NSError *VibePOSIXError(void) {
     // each of those three edges, which a tag read waits on.
     NSCondition *_streamsCondition;
     NSMutableDictionary<NSString *, CloudFileAvailability *> *_streams;
-    NSMutableSet<NSString *> *_fetching;
+    NSMutableDictionary<NSString *, VibeRemoteFetch *> *_fetching;
 }
 
 - (instancetype)initWithClient:(HTTPTransferClient *)client
@@ -71,7 +86,7 @@ static NSError *VibePOSIXError(void) {
         _indexes = [[NSCache alloc] init];
         _streamsCondition = [[NSCondition alloc] init];
         _streams = [NSMutableDictionary dictionary];
-        _fetching = [NSMutableSet set];
+        _fetching = [NSMutableDictionary dictionary];
         _streamedTagWait = kStreamedTagWaitSeconds;
         NSString *label = [NSString stringWithFormat:@"vibe-libs.remotefiles.%@-store",
                            self.logName.lowercaseString];
@@ -391,7 +406,7 @@ static NSError *VibePOSIXError(void) {
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:self.streamedTagWait];
     [_streamsCondition lock];
     CloudFileAvailability *stream = _streams[key];
-    while (!stream && [_fetching containsObject:key] && [_streamsCondition waitUntilDate:deadline]) {
+    while (!stream && _fetching[key] && [_streamsCondition waitUntilDate:deadline]) {
         stream = _streams[key];
     }
     [_streamsCondition unlock];
@@ -514,7 +529,7 @@ static NSError *VibePOSIXError(void) {
 - (BOOL)isFetchingURL:(NSURL *)url {
     NSString *key = VibeComparablePath(url.path);
     [_streamsCondition lock];
-    BOOL fetching = [_fetching containsObject:key];
+    BOOL fetching = _fetching[key] != nil;
     [_streamsCondition unlock];
     return fetching;
 }
@@ -527,12 +542,65 @@ static NSError *VibePOSIXError(void) {
     if (!target) {
         return NO;
     }
+    NSString *key = VibeComparablePath(url.path);
+    __block VibeRemoteFetch *fetch = nil;
+    __block BOOL left = NO;
+    onCancel(^{
+        dispatch_block_t cancel = nil;
+        [self->_streamsCondition lock];
+        if (!left && !fetch.finished) {
+            left = YES;
+            if (fetch && --fetch.readers == 0) cancel = fetch.cancel;
+            [self->_streamsCondition broadcast];
+        }
+        [self->_streamsCondition unlock];
+        if (cancel) cancel();
+    });
+
+    [_streamsCondition lock];
+    // The last reader cancelled. Wait for the writer to release the part.
+    while (!left && _fetching[key] && !_fetching[key].readers) [_streamsCondition wait];
+    if (left) {
+        [_streamsCondition unlock];
+        if (error) *error = [_client errorWithCode:VibeHTTPErrorCancelled description:@"cancelled"];
+        return NO;
+    }
+    fetch = _fetching[key];
+    BOOL start = !fetch;
+    if (start) _fetching[key] = fetch = [VibeRemoteFetch new];
+    fetch.readers++;
+    [_streamsCondition unlock];
+    if (start) {
+        dispatch_block_t cancel = [self startFetch:fetch target:target url:url key:key];
+        [_streamsCondition lock];
+        if (!fetch.finished) fetch.cancel = cancel;
+        BOOL abandoned = !fetch.readers && !fetch.finished;
+        [_streamsCondition unlock];
+        if (abandoned) cancel();
+    }
+
+    [_streamsCondition lock];
+    while (!fetch.finished && (!left || !fetch.readers)) {
+        if (!left && onReadable && fetch.readable) {
+            [_streamsCondition unlock];
+            onReadable();
+            onReadable = nil;
+            [_streamsCondition lock];
+        } else {
+            [_streamsCondition wait];
+        }
+    }
+    NSError *failure = fetch.failure;
+    [_streamsCondition unlock];
+    if (left && !failure) failure = [_client errorWithCode:VibeHTTPErrorCancelled description:@"cancelled"];
+    if (error && failure) *error = failure;
+    return !failure;
+}
+
+- (dispatch_block_t)startFetch:(VibeRemoteFetch *)fetch target:(id)target url:(NSURL *)url key:(NSString *)key {
     CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
     NSURL *part = [PlaceholderFiles remotePlaceholderPartURL:url];
-    NSString *key = VibeComparablePath(url.path);
     NSString *name = url.lastPathComponent;
-    dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    __block NSError *failure = nil;
     // The client's delivery queue's, and the completion runs after its last
     // progress call. The size is the response's, not the placeholder's: a
     // file changed since its placeholder was written is downloaded as it is
@@ -555,9 +623,6 @@ static NSError *VibePOSIXError(void) {
     __block NSString *headVersion = nil;
     __block NSData *tailBytes = nil;
     __block NSString *tailVersion = nil;
-    [_streamsCondition lock];
-    [_fetching addObject:key];
-    [_streamsCondition unlock];
     dispatch_block_t cancelTail = window == 0 ? nil
             : [self readTailOfTarget:target size:listed window:window name:name
                               landed:^(NSData *bytes, NSString *version) {
@@ -575,12 +640,13 @@ static NSError *VibePOSIXError(void) {
                         since:start];
         }
     }];
-    onCancel([self downloadTarget:target installingAtURL:url
+    return [self downloadTarget:target installingAtURL:url
                          progress:^(uint64_t written, int64_t size, NSString *version) {
         if (!headKnown) {
-            // No size to read against: it downloads whole, as a provider's does.
-            CloudFileAvailability *made = size < 0 ? nil
-                    : [[CloudFileAvailability alloc] initWithPartURL:part size:(uint64_t)size];
+            // Only the MP3 decoder can walk frames without a known end.
+            BOOL unknown = size < 0;
+            CloudFileAvailability *made = unknown && ![url.pathExtension.lowercaseString isEqual:@"mp3"] ? nil
+                    : [[CloudFileAvailability alloc] initWithPartURL:part size:unknown ? UINT64_MAX : (uint64_t)size];
             [self->_streamsCondition lock];
             if (made) {
                 self->_streams[key] = made;
@@ -599,15 +665,19 @@ static NSError *VibePOSIXError(void) {
         if (!stream) {
             return;
         }
+        if (size >= 0) [stream noteSize:(uint64_t)size];
         [stream noteWrittenBytes:written];
-        if (onReadable && !readable && written >= kStreamReadableBytes && written < stream.size) {
+        uint64_t threshold = size < 0 ? kTranscodeReadableBytes : kStreamReadableBytes;
+        if (!readable && written >= threshold && written < stream.size) {
             readable = YES;
             LogInfo(@"%@: %@ readable at %llu of %llu bytes, %.2fs into the fetch", self.logName, name,
                     written, stream.size, CFAbsoluteTimeGetCurrent() - start);
-            onReadable();
+            [self->_streamsCondition lock];
+            fetch.readable = YES;
+            [self->_streamsCondition broadcast];
+            [self->_streamsCondition unlock];
         }
     } completion:^(NSError *downloadError) {
-        failure = downloadError;
         if (cancelTail) {
             cancelTail();
         }
@@ -618,29 +688,24 @@ static NSError *VibePOSIXError(void) {
         // when the link ended the transfer (HTTPTransferClient); either way
         // that same wait turns into the failure, never a missing file or a
         // short read.
+        if (!downloadError) [stream noteSize:stream.writtenBytes];
         [stream finishWithError:downloadError];
         [self->_streamsCondition lock];
         if (stream && self->_streams[key] == stream) {
             [self->_streams removeObjectForKey:key];
         }
-        [self->_fetching removeObject:key];
+        fetch.failure = downloadError;
+        fetch.finished = YES;
+        fetch.cancel = nil;
+        [self->_fetching removeObjectForKey:key];
         [self->_streamsCondition broadcast];
         [self->_streamsCondition unlock];
-        dispatch_semaphore_signal(done);
         // The reader can open the file now. Finish this budget pass before
         // the next install, so an older pass never protects the wrong song.
         if (!downloadError) {
             [self downloadsDidChangeWithTotal:[self enforceDownloadBudgetKeeping:url]];
         }
-    }]);
-    // The client always completes: its request timeout bounds a stall.
-    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
-    if (failure) {
-        if (error) *error = failure;
-        return NO;
-    }
-    LogInfo(@"%@: downloaded %@ in %.1fs", self.logName, name, CFAbsoluteTimeGetCurrent() - start);
-    return YES;
+    }];
 }
 
 @end

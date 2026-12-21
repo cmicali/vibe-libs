@@ -773,15 +773,15 @@ typedef struct {
 
 #pragma mark Logs
 
-- (void)testALogNamesALinkByItsHostAndFileOnly {
+- (void)testAPublicLogOmitsTheHostAndFile {
     NSURL *url = [NSURL URLWithString:@"https://user:secret@example.com/music/a.flac?token=key#t=10"];
     NSString *described = [_client descriptionOfTarget:url];
-    XCTAssertEqualObjects(described, @"example.com/a.flac");
+    XCTAssertEqualObjects(described, @"remote file");
     for (NSString *hidden in @[@"user", @"secret", @"token", @"key", @"t=10", @"music"]) {
         XCTAssertFalse([described containsString:hidden], @"%@", hidden);
     }
     XCTAssertEqualObjects([_client descriptionOfTarget:[NSURL URLWithString:@"https://example.com/?a=b"]],
-                          @"example.com");
+                          @"remote file");
 }
 
 - (void)testAReadPastTheEndOfARangedAnswerFailsWithItsStatus {

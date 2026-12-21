@@ -82,7 +82,8 @@
 
 @implementation VibeGrowingFile
 
-- (instancetype)initWithBytes:(NSData *)bytes url:(NSURL *)url prefix:(uint64_t)prefix window:(uint64_t)window {
+- (instancetype)initWithBytes:(NSData *)bytes url:(NSURL *)url prefix:(uint64_t)prefix
+                       window:(uint64_t)window unknownSize:(BOOL)unknown {
     self = [super init];
     if (self) {
         _bytes = bytes;
@@ -91,7 +92,7 @@
         NSURL *part = [url.URLByDeletingLastPathComponent
                 URLByAppendingPathComponent:[NSString stringWithFormat:@".%@.part", url.lastPathComponent]];
         [NSData.data writeToURL:part atomically:NO];
-        _availability = [[VibeSteppedAvailability alloc] initWithPartURL:part size:bytes.length];
+        _availability = [[VibeSteppedAvailability alloc] initWithPartURL:part size:unknown ? UINT64_MAX : bytes.length];
         __weak VibeGrowingFile *weakSelf = self;
         _availability.willBlock = ^(uint64_t end) {
             VibeGrowingFile *file = weakSelf;
@@ -177,10 +178,14 @@ enum { VibeFetchRunning = 0, VibeFetchCompleted, VibeFetchFailed, VibeFetchCance
 }
 
 - (VibeGrowingFile *)stream:(NSURL *)source prefix:(uint64_t)prefix window:(uint64_t)window {
+    return [self stream:source prefix:prefix window:window unknownSize:NO];
+}
+
+- (VibeGrowingFile *)stream:(NSURL *)source prefix:(uint64_t)prefix window:(uint64_t)window unknownSize:(BOOL)unknown {
     NSURL *url = [_directory URLByAppendingPathComponent:source.lastPathComponent];
     [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
     VibeGrowingFile *file = [[VibeGrowingFile alloc] initWithBytes:[NSData dataWithContentsOfURL:source] url:url
-                                                            prefix:prefix window:window];
+                                                            prefix:prefix window:window unknownSize:unknown];
     os_unfair_lock_lock(&_streamsLock);
     _streams[url.path] = file.availability;
     os_unfair_lock_unlock(&_streamsLock);
@@ -691,6 +696,29 @@ static NSData *VibeLongUnsizedWavPack(NSData *fixture, NSUInteger blocks) {
     XCTAssertEqual(end, whole.length, @"read to the stream's end");
     XCTAssertFalse(handle.lengthIsEstimated);
     XCTAssertEqual(handle.length, whole.length, @"settled there");
+}
+
+- (void)testAnMP3WithoutAContentLengthPlaysBeforeTheEnd {
+    NSURL *source = [self sourceNamed:@"chunked.mp3"];
+    XCTAssertTrue([VibeMP3WithoutVBRHeader(2000, 44100, ^uint8_t(uint32_t frame) { return 9; })
+                   writeToURL:source atomically:YES]);
+    NSData *reference = [self referenceOf:source from:0 frames:INT64_MAX];
+    VibeGrowingFile *file = [self stream:source prefix:64 * 1024 window:0 unknownSize:YES];
+    __block AudioFileHandle *handle;
+    __block NSData *first;
+    NSUInteger waits = [self drive:file step:0 reader:^{
+        handle = [[AudioFileHandle alloc] initForReading:file.url error:NULL];
+        if (handle) first = VibeDecode(handle, 4096, 4096, NULL);
+    }];
+    XCTAssertEqual(waits, 0u);
+    XCTAssertGreaterThan(first.length, 0u);
+    [file.availability noteSize:file.bytes.length];
+    [file complete];
+    if (!handle) return;
+    XCTAssertTrue([handle awaitExactLength:NULL]);
+    NSMutableData *pcm = first.mutableCopy;
+    [pcm appendData:VibeDecode(handle, 4096, INT64_MAX, NULL)];
+    [self assertPCM:pcm equals:reference context:@"unknown length"];
 }
 
 // A headerless MP3 whose head is one rate and the rest another, 320 kbps for

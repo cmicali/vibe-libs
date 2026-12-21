@@ -6,6 +6,13 @@
 
 @implementation VibeLocalClientTests
 
+- (void)testServiceNamesAreOptIn {
+    VibeLocalBrowser *browser = [[VibeLocalBrowser alloc] initWithType:@"_music._tcp" queue:dispatch_get_main_queue()];
+    XCTAssertFalse(browser.prefersHostName);
+    browser.prefersHostName = YES;
+    XCTAssertTrue(browser.prefersHostName);
+}
+
 - (void)testLateRequestsAfterClose {
     VibeLocalClient *client = [[VibeLocalClient alloc] initWithAddress:@"127.0.0.1" port:1
                                                                   pin:[NSMutableData dataWithLength:32]
