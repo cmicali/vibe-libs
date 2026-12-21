@@ -4,15 +4,13 @@
 //
 //  ISO 226:2023 compensation compares the listening contour with 83 phon,
 //  matched at 1 kHz. The curve stops at 20 phon (63 dB down). Strength
-//  scales the correction in dB. The volume cut limits the boost, and the
-//  usual ceiling is +12 dB. No Cap lifts only that ceiling and rolls the
-//  boost back to unity below 20 Hz. Each program cuts its input by the
-//  missing headroom for the capped curve. No Cap can trigger peak protection.
+//  scales the correction and its +12 dB ceiling in dB. The volume
+//  cut also limits the boost. Each program reserves the missing headroom
+//  through Nyquist. Linked peak protection catches overshoots.
 //
 //  At full volume the settled stage passes samples through unchanged.
 //  App volume and changing headroom ramp together over one slice. Other
-//  volume changes fade over 10 ms. Switching between active filter shapes
-//  takes 600 ms so the new bank can start at rest and settle.
+//  volume changes fade over 10 ms.
 //
 //  The queue half creates the stage and sets the attenuation from one thread
 //  at a time. The audio-thread half renders slices in place.
@@ -62,11 +60,11 @@ BOOL VibeLoudnessCompensationSetAttenuation(VibeLoudnessCompensation *stage, dou
 // as zero. Strength scales correction in dB from 0 to 1. All levels fit at the
 // listening cut, including headroom calculated with the ceiling in place.
 BOOL VibeLoudnessCompensationSetCurve(VibeLoudnessCompensation *stage, double attenuationDB, double appCutDB,
-                                      double strength, BOOL uncapped);
+                                      double strength);
 // The player supplies its cube-law volume control (0 to 1) and the device
 // cut in dB. With a device cut the fader target travels with the filters.
 BOOL VibeLoudnessCompensationSetPlayerVolume(VibeLoudnessCompensation *stage, float volume, double deviceCutDB,
-                                             double strength, BOOL uncapped);
+                                             double strength);
 // Read the fixed input cut on the publishing queue.
 double VibeLoudnessCompensationHeadroomDB(const VibeLoudnessCompensation *stage);
 // The published listening cut including headroom, even past the 20-phon floor.
@@ -102,10 +100,8 @@ BOOL VibeLoudnessCompensationProtectOutput(VibeLoudnessCompensation *stage, floa
 
 #pragma mark - The math
 
-// The boost derived from ISO 226:2023 at `frequency`, at `attenuationDB` under
-// 83 phon, matched at 1 kHz, before the cap. Between the standard's
-// frequencies it is interpolated on a log scale. The raw target holds 20 Hz below the table,
-// and over 12.5 kHz, the standard's last, 12.5 kHz's.
+// Raw ISO 226:2023 contour difference before the boost limit and strength.
+// Interpolate on log frequency and hold the endpoints below 20 Hz and above 12.5 kHz.
 double VibeLoudnessCompensationISOBoostDB(double frequency, double attenuationDB);
 // The boost the stage aims for: the ISO boost, held under +12 dB or the
 // attenuation, whichever is smaller.

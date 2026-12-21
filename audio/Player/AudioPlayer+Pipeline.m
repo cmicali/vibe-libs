@@ -620,7 +620,6 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     }
     os_unfair_lock_lock(&_stateLock);
     double strength = _loudnessCompensationStrength;
-    BOOL uncapped = _loudnessCompensationUncapped;
     os_unfair_lock_unlock(&_stateLock);
     float volume = self.volume;
     double deviceCut = MAX(0, -_deviceVolumeDecibels);
@@ -637,7 +636,7 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
         }
         atomic_store_explicit(&_masterBus->compensation, compensation, memory_order_release);
     }
-    if (!VibeLoudnessCompensationSetPlayerVolume(compensation, volume, deviceCut, strength, uncapped)) {
+    if (!VibeLoudnessCompensationSetPlayerVolume(compensation, volume, deviceCut, strength)) {
         LogError(@"AudioPlayer: no loudness compensation filters; the last ones play on");
     }
 }
