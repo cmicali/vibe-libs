@@ -112,20 +112,25 @@ BOOL stream(AudioFileHandle *input, AudioFileHandle *writer, unsigned char *dige
     return YES;
 }
 
-BOOL encode(NSURL *source, NSURL *output, bool pcmOnly, BOOL (^cancelled)(void),
+BOOL encode(NSURL *source, NSURL *output, bool forWAVOrAIFF, BOOL (^cancelled)(void),
             void (^progress)(double), NSError **error) {
     AudioFileHandle *input = [[AudioFileHandle alloc] initForReading:source interleaved:YES error:error];
     if (!input) return NO;
     const auto format = *input.fileFormat.streamDescription;
-    const bool alac = format.mFormatID == kAudioFormatAppleLossless;
+    const AudioFormatID codec = format.mFormatID;
     UInt32 depth = 0;
     bool quantize = false;
-    if (alac && !pcmOnly) {
+    // G.711 and ADPCM in WAV and AIFF decode to 16-bit samples.
+    // Core Audio has no named constant for Microsoft's ADPCM.
+    if (forWAVOrAIFF && (codec == kAudioFormatALaw || codec == kAudioFormatULaw ||
+                         codec == kAudioFormatDVIIntelIMA || codec == kAudioFormatAppleIMA4 || codec == 0x6D730002)) {
+        depth = kAppleLosslessFormatFlag_16BitSourceData;
+    } else if (codec == kAudioFormatAppleLossless && !forWAVOrAIFF) {
         depth = format.mFormatFlags;
-    } else if (format.mFormatID == kAudioFormatLinearPCM) {
+    } else if (codec == kAudioFormatLinearPCM) {
         const bool floating = format.mFormatFlags & kAudioFormatFlagIsFloat;
         const UInt32 bits = format.mBitsPerChannel;
-        if (pcmOnly || (!floating && (bits == 16 || bits == 24))) {
+        if (forWAVOrAIFF || (!floating && (bits == 16 || bits == 24))) {
             depth = !floating && bits <= 16 ? kAppleLosslessFormatFlag_16BitSourceData
                                              : kAppleLosslessFormatFlag_24BitSourceData;
             quantize = floating || bits > 24;
@@ -162,7 +167,7 @@ BOOL encode(NSURL *source, NSURL *output, bool pcmOnly, BOOL (^cancelled)(void),
     return memcmp(original, result, sizeof(original)) == 0 || fail(NSFileReadCorruptFileError, error);
 }
 
-BOOL publish(NSURL *source, NSURL *destination, bool pcmOnly, BOOL (^cancelled)(void),
+BOOL publish(NSURL *source, NSURL *destination, bool forWAVOrAIFF, BOOL (^cancelled)(void),
              void (^progress)(double), NSError **error) {
     if (cancelled && cancelled()) return fail(NSUserCancelledError, error);
     NSFileManager *files = NSFileManager.defaultManager;
@@ -170,7 +175,7 @@ BOOL publish(NSURL *source, NSURL *destination, bool pcmOnly, BOOL (^cancelled)(
     if (![files createDirectoryAtURL:directory withIntermediateDirectories:NO
                          attributes:@{NSFilePosixPermissions: @0700} error:error]) return NO;
     NSURL *output = [directory URLByAppendingPathComponent:@"audio.flac"];
-    BOOL success = encode(source, output, pcmOnly, cancelled, progress, error);
+    BOOL success = encode(source, output, forWAVOrAIFF, cancelled, progress, error);
     if (success && cancelled && cancelled()) success = fail(NSUserCancelledError, error);
     if (success) success = [files moveItemAtURL:output toURL:destination error:error];
     [files removeItemAtURL:directory error:nil];

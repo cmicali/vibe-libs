@@ -9,7 +9,8 @@ FOUNDATION_EXPORT BOOL VibeEncodeFLAC(NSURL *source, NSURL *destination,
                                       BOOL (^_Nullable cancelled)(void),
                                       NSError *_Nullable *_Nullable error);
 
-// WAV and AIFF only. Rounds floating-point and wider PCM to 24 bits.
+// WAV and AIFF only. Decodes G.711 and ADPCM to 16 bits.
+// Rounds floating-point and wider PCM to 24 bits.
 // Progress covers encoding and verification on the calling thread.
 FOUNDATION_EXPORT BOOL VibeEncodePCMToFLAC(NSURL *source, NSURL *destination,
                                           BOOL (^_Nullable cancelled)(void),

@@ -794,6 +794,32 @@ static NSURL *EncodeLossless(NSURL *url, AudioFormatID codec, NSInteger depth) {
     }
 }
 
+- (void)testOnlyWAVAndAIFFConversionAcceptsG711AndADPCM {
+    for (uint8_t coding : {6, 7, 17}) { // A-law, µ-law, and IMA ADPCM
+        NSURL *source = [_dir URLByAppendingPathComponent:@"voice.wav"];
+        // Core Audio needs at least one 4608-frame FLAC packet.
+        NSMutableData *samples = [NSMutableData dataWithLength:8192];
+        for (NSUInteger i = 0; i < samples.length; ++i) ((uint8_t *)samples.mutableBytes)[i] = i % 256;
+        XCTAssertNotNil(VibeWriteWAV(source, samples, 8000, 1, 8, (uint32_t)samples.length));
+        NSMutableData *wav = [NSMutableData dataWithContentsOfURL:source];
+        uint8_t *bytes = (uint8_t *)wav.mutableBytes;
+        bytes[20] = coding;
+        if (coding == 17) {
+            // Mono IMA blocks of 256 bytes each hold 505 frames.
+            bytes[32] = 0;
+            bytes[33] = 1;
+            bytes[34] = 4;
+        }
+        XCTAssertTrue([wav writeToURL:source atomically:YES]);
+        NSURL *output = [_dir URLByAppendingPathComponent:[NSString stringWithFormat:@"%u.flac", coding]];
+        NSError *error = nil;
+        XCTAssertFalse(VibeEncodeFLAC(source, output, nil, &error));
+        XCTAssertEqual(error.code, kAudioFileUnsupportedDataFormatError);
+        XCTAssertTrue(VibeEncodePCMToFLAC(source, output, nil, nil, &error), @"%u: %@", coding, error);
+        XCTAssertEqual(Parse(output, NULL).bitDepth, 16);
+    }
+}
+
 - (void)testEncodeFLACRefusesLossyAudioCancellationAndExistingFiles {
     NSURL *output = [_dir URLByAppendingPathComponent:@"output.flac"];
     NSError *error = nil;
