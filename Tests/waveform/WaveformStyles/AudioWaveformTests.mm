@@ -1,3 +1,5 @@
+#import <Metal/Metal.h>
+#import <QuartzCore/QuartzCore.h>
 #import <XCTest/XCTest.h>
 
 #import "AudioWaveform.h"
@@ -1741,6 +1743,79 @@ static CGPathRef VibeReferenceWigglePath(CGSize size, const float *samples, NSUI
             VibeTestPicture a = VibePictureOf(VibePictureLayer(moving)), b = VibePictureOf(VibePictureLayer(whole));
             XCTAssertGreaterThan(a.pixels.size(), 0u, @"%@ at %g", identifier, x);
             XCTAssertTrue(a.pixels == b.pixels, @"%@ at %g", identifier, x);
+        }
+    }
+}
+
+// The blue, green, and red bytes of a row, as Core Animation composites the
+// layer. renderInContext: doesn't smooth the edges of a layer between pixels.
+static std::vector<uint8_t> VibeCompositedRow(CALayer *root, size_t row, id<MTLCommandQueue> queue) {
+    size_t width = root.bounds.size.width, height = root.bounds.size.height;
+    MTLTextureDescriptor *descriptor =
+            [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                              width:width height:height mipmapped:NO];
+    descriptor.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    descriptor.storageMode = MTLStorageModeManaged;
+    id<MTLTexture> texture = [queue.device newTextureWithDescriptor:descriptor];
+    CARenderer *renderer = [CARenderer rendererWithMTLTexture:texture
+                                                     options:@{kCARendererMetalCommandQueue: queue}];
+    renderer.layer = root;
+    renderer.bounds = root.bounds;
+    [CATransaction flush];
+    [renderer beginFrameAtTime:CACurrentMediaTime() timeStamp:NULL];
+    [renderer addUpdateRect:root.bounds];
+    [renderer render];
+    [renderer endFrame];
+    id<MTLCommandBuffer> commands = [queue commandBuffer];
+    id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+    [blit synchronizeResource:texture];
+    [blit endEncoding];
+    [commands commit];
+    [commands waitUntilCompleted];
+    std::vector<uint8_t> pixels(width * 4);
+    [texture getBytes:pixels.data() bytesPerRow:width * 4
+           fromRegion:MTLRegionMake2D(0, row, width, 1) mipmapLevel:0];
+    return pixels;
+}
+
+// A view can scroll two pictures that meet by part of a pixel. The
+// background must not show between them.
+- (void)testPicturesThatMeetShowNoSeamBetweenPixels {
+    id<MTLCommandQueue> queue = [MTLCreateSystemDefaultDevice() newCommandQueue];
+    if (!queue) {
+        XCTSkip(@"no Metal device");
+    }
+    std::vector<VibeTestBin> bins(400, {-0.9f, 0.9f, 0.5f});
+    auto waveform = VibeTestWaveform(bins, std::vector<std::array<float, wavecore::kBandCount>>(400, {0.2f, 0.2f, 0.2f}));
+    CGRect bounds = CGRectMake(0, 0, 400, 80);
+    for (NSString *identifier in VibeStepStyles()) {
+        for (CGFloat shift : {0.0, 0.25, 0.5, 0.75}) {
+            CALayer *root = [CALayer layer];
+            root.frame = bounds;
+            root.backgroundColor = NSColor.blackColor.CGColor;
+            CALayer *scroll = [CALayer layer];
+            scroll.anchorPoint = CGPointZero;
+            scroll.position = CGPointMake(-shift, 0);
+            [root addSublayer:scroll];
+            NSMutableArray *parts = [NSMutableArray array];
+            for (CGFloat x : {0.0, 200.0}) {
+                WaveformRenderer *part = VibeHostedRenderer(identifier, bounds, 1, NO);
+                part.renderRect = CGRectMake(x, 0, 200, 80);
+                [part updateWaveform:bounds progress:1 waveform:waveform.get()];
+                [part settleMorphImmediately];
+                part.parentLayer.anchorPoint = CGPointZero;
+                part.parentLayer.position = CGPointZero;
+                [scroll addSublayer:part.parentLayer];
+                [parts addObject:part];
+            }
+            std::vector<uint8_t> row = VibeCompositedRow(root, 40, queue);
+            for (size_t x = 197; x < 203; x++) {
+                for (size_t c = 0; c < 3; c++) {
+                    XCTAssertEqualWithAccuracy(row[x * 4 + c], row[100 * 4 + c], 1, @"%@ shifted %g at %zu",
+                                               identifier, shift, x);
+                }
+            }
+            XCTAssertGreaterThan(row[100 * 4] + row[100 * 4 + 1] + row[100 * 4 + 2], 60, @"%@", identifier);
         }
     }
 }

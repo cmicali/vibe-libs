@@ -352,6 +352,9 @@ CGImageRef VibeDetailedRaster::drawWiggle(const VibeDetailedLook &look, const st
     _waveformContainer.contentsScale = scale;
     _barMask = [CALayer layer];
     _barMask.contentsScale = scale;
+    // TRAP: pictures that meet can scroll by part of a pixel. Smoothed edges
+    // would let the background through where they meet.
+    _barMask.edgeAntialiasingMask = 0;
     _waveformContainer.mask = _barMask;
     [self.parentLayer addSublayer:_waveformContainer];
 
