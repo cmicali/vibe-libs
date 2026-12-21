@@ -18,6 +18,8 @@ BOOL VibeWriteDeviceProperty(AudioObjectID object, AudioObjectPropertySelector s
 // Reads each control's level relative to its own maximum, main or the louder channel.
 typedef OSStatus (*VibeOutputPropertyRead)(AudioObjectID, const AudioObjectPropertyAddress *, UInt32,
                                            const void *, UInt32 *, void *);
+BOOL VibeReadOutputControls(AudioDeviceID deviceID, NSIndexSet *outputs, Float32 *volume,
+                            Float32 *balance, BOOL *muted, VibeOutputPropertyRead readProperty);
 BOOL VibeReadRelativeOutputLevel(AudioDeviceID deviceID, Float32 *decibels, VibeOutputPropertyRead read);
 
 // The stream's first device channel, one-based. CoreAudioUtil+BitPerfect.m

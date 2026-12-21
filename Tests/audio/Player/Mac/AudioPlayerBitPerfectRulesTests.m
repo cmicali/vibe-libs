@@ -209,6 +209,7 @@ static VibeBitPerfectReport Perfect(void) {
 @interface VibeDelayedMapUnit : AudioOutputUnit
 @property (nonatomic) dispatch_semaphore_t releaseMap;
 @property (nonatomic) BOOL refuse;
+@property (nonatomic) NSUInteger configurations;
 @property (nonatomic) NSArray *resetMap;
 @property (atomic, copy) NSArray *confirmedMap;
 @end
@@ -218,14 +219,19 @@ static VibeBitPerfectReport Perfect(void) {
 - (NSArray *)channelMap { return self.confirmedMap; }
 - (void)halConfigureFormat:(AVAudioFormat *)format renderProc:(VibeOutputRenderProc)proc refCon:(void *)refCon speakerMap:(NSArray *)map {
     if (_releaseMap) dispatch_semaphore_wait(_releaseMap, dispatch_time(DISPATCH_TIME_NOW, VIBE_TEST_GATE_TIMEOUT * NSEC_PER_SEC));
-    self.confirmedMap = self.refuse ? nil : map;
+    _configurations++;
+    BOOL rejected = map && self.refuse;
+    [self setValue:@(rejected ? kAudioUnitErr_InvalidPropertyValue : noErr) forKey:@"configureStatus"];
+    self.confirmedMap = rejected ? nil : map;
 }
+- (OSStatus)halStartUnit { return noErr; }
 - (void)halReadChannelMap {
     self.confirmedMap = self.resetMap;
 }
 @end
 
 @interface AudioPlayer (MapTestEdges)
+- (void)followOutputDeviceRateOnQueue;
 - (void)adoptSpeakerMapOnQueue:(nullable NSArray *)map rate:(double)rate;
 - (void)followBoundDevice:(AudioDeviceID)deviceID toRate:(Float64)rate heldElsewhere:(BOOL)held speakers:(NSArray *)map;
 @end
@@ -237,6 +243,7 @@ static VibeBitPerfectReport Perfect(void) {
 @end
 
 @implementation VibeMapPlayer
+- (void)readDevice { [super followOutputDeviceRateOnQueue]; }
 - (void)followOutputDeviceRateOnQueue {
     self.reads++;
     [self adoptSpeakerMapOnQueue:self.speakers rate:kCodedRate];
@@ -247,15 +254,16 @@ static VibeBitPerfectReport Perfect(void) {
 @end
 
 @implementation AudioPlayer (VibeMapTest)
-- (void)prepareTestOutput:(VibeDelayedMapUnit *)unit {
+- (void)prepareTestOutput:(VibeDelayedMapUnit *)unit channels:(NSUInteger)channels {
     [self attachOutputUnitOnQueue:unit];
-    _surroundMap = @[@0, @1, @2, @3, @4, @5];
+    _surroundMap = _masterFormat.channelCount == 6 ? @[@0, @1, @2, @3, @4, @5] : nil;
     _preparedDeviceID = _outputControlsDeviceID = unit.deviceID;
     _preparedStreamID = _outputControlsStreamID = 124;
     _preparedFormat = *_masterFormat.streamDescription;
     _outputLevelListener = ^(UInt32 count, const AudioObjectPropertyAddress *addresses) {};
-    _outputControlsChannels = 6;
-    _outputControlElements = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(1, 6)];
+    _outputControlsChannels = (UInt32)channels;
+    _outputControlElements = _masterFormat.channelCount == 6
+            ? [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(1, MAX(channels, 2))] : nil;
     _outputControlsVolume = 1;
     _outputControlsBalance = 0.5f;
 }
@@ -312,19 +320,72 @@ static VibeBitPerfectReport Perfect(void) {
                 XCTAssertFalse([player fxWantedOnQueue]);
             }];
         }
+        NSArray *map = player.speakers;
+        NSUInteger configured = unit.configurations;
+        unit.resetMap = @[@0, @1];
+        [player runSyncOnQueue:^{ [unit refreshChannelMap]; }];
+        [unit waitUntilIdle];
+        [player runSyncOnQueue:^{
+            XCTAssertEqualObjects(unit.channelMap, map);
+            XCTAssertEqual(unit.configurations, configured + 1);
+            XCTAssertEqual(player.reads, 3u);
+        }];
+
+        Method bounded = class_getClassMethod(CoreAudioUtil.class, @selector(performBoundedRead:within:late:));
+        IMP timeout = imp_implementationWithBlock(^BOOL(id cls, dispatch_block_t read, double wait, dispatch_block_t late) {
+            return NO;
+        });
+        IMP original = method_setImplementation(bounded, timeout);
+        @try {
+            [player runSyncOnQueue:^{ [player readDevice]; }];
+        } @finally {
+            method_setImplementation(bounded, original);
+            imp_removeBlock(timeout);
+        }
+        XCTAssertEqualObjects([self onQueue:@"surroundMap"], map);
+        XCTAssertEqualObjects(unit.requestedChannelMap, map);
+        XCTAssertEqual(unit.configurations, configured + 1);
+
+        // Hold the player queue until the refusal and the failed start are both queued.
         unit.refuse = YES;
-        [player runSyncOnQueue:^{ player.speakers = @[@1,@0,@2,@3,@4,@5]; }];
-        [player followBoundDevice:unit.deviceID toRate:kCodedRate heldElsewhere:NO speakers:player.speakers];
+        __block NSUInteger failures = 0;
+        void (^forward)(NSError *, uint64_t, BOOL) = unit.failureHandler;
+        unit.failureHandler = ^(NSError *error, uint64_t generation, BOOL bind) {
+            failures++;
+            forward(error, generation, bind);
+        };
+        [player runSyncOnQueue:^{
+            [unit refreshChannelMap];
+            [unit start];
+            [unit waitUntilIdle];
+            XCTAssertEqual(failures, 1u);
+        }];
         [player runSyncOnQueue:^{}];
         [unit waitUntilIdle];
+        [player runSyncOnQueue:^{ [player adoptSpeakerMapOnQueue:nil rate:kCodedRate]; }];
+        [player followBoundDevice:unit.deviceID toRate:kCodedRate heldElsewhere:NO speakers:nil];
+        [player followBoundDevice:unit.deviceID toRate:kCodedRate heldElsewhere:NO speakers:map];
         [player runSyncOnQueue:^{
             XCTAssertEqual(unit.format.channelCount, 2u);
             XCTAssertFalse(player.bitPerfectReport.stereoToolsUnavailable);
             XCTAssertTrue([player fxWantedOnQueue]);
-            XCTAssertEqual(player.reads, 5u);
+            XCTAssertEqual(player.reads, 4u);
+            XCTAssertEqual(unit.configurations, configured + 3);
         }];
+        XCTAssertNil([self onQueue:@"surroundMap"]);
+        XCTAssertEqualObjects([self onQueue:@"refusedSurroundMap"], map);
+        _capture = [NSMutableData data];
+        [self render:2048];
+        XCTAssertNotEqual([self indexOfFile:1 frame:2047 gain:1], NSNotFound);
         XCTAssertTrue(player.isPlaying);
         XCTAssertNil(_error);
+        unit.refuse = NO;
+        [player runSyncOnQueue:^{ player.speakers = @[@1,@0,@2,@3,@4,@5]; }];
+        [player followBoundDevice:unit.deviceID toRate:kCodedRate heldElsewhere:NO speakers:player.speakers];
+        [player runSyncOnQueue:^{}];
+        [unit waitUntilIdle];
+        XCTAssertEqualObjects(unit.channelMap, player.speakers);
+        XCTAssertEqual(player.reads, 5u);
     } @finally {
         [unit waitUntilIdle];
         [player runSyncOnQueue:^{ [player detachTestOutput]; }];
@@ -332,13 +393,21 @@ static VibeBitPerfectReport Perfect(void) {
 }
 
 - (void)testTheConfirmedMapUpdatesThePlayingReportWithoutAnotherTransportEvent {
+    [self checkReportForChannels:6 surround:YES];
+}
+
+- (void)testMonoOnStereoReportsConversion { [self checkReportForChannels:1 surround:NO]; }
+- (void)testMonoOnSurroundReportsConversion { [self checkReportForChannels:1 surround:YES]; }
+
+- (void)checkReportForChannels:(UInt32)channels surround:(BOOL)surround {
     AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
-            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:surround ? kAudioChannelLayoutTag_MPEG_5_1_A : kAudioChannelLayoutTag_Stereo]];
     VibeMapPlayer *player = [[VibeMapPlayer alloc] initForManualRendering:format enableFX:NO automatic:NO delegate:self];
     _player = player;
     [self settleUntil:^BOOL { return [self count:@"init"] == 1; }];
     [_player setBitPerfectOutput:YES exclusiveOutput:NO enableFX:NO allowAnyDevice:YES];
-    AVAudioPCMBuffer *samples = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:48000];
+    AVAudioFormat *source = channels == 1 ? [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate channels:1] : format;
+    AVAudioPCMBuffer *samples = [[AVAudioPCMBuffer alloc] initWithPCMFormat:source frameCapacity:48000];
     samples.frameLength = samples.frameCapacity;
     NSURL *url = [_temporary URLByAppendingPathComponent:@"startup.aif"];
     XCTAssertNotNil(VibeWriteFixture(url, samples, NULL));
@@ -362,13 +431,17 @@ static VibeBitPerfectReport Perfect(void) {
         [player runSyncOnQueue:^{
             player.testDevice = [[AudioDevice alloc] initWithName:@"Test" uid:@"Test" deviceId:unit.deviceID
                     isSystemDefault:NO transportType:kAudioDeviceTransportTypeUSB];
-            [player prepareTestOutput:unit];
-            [player configureTestMap:@[@0, @1, @2, @3, @4, @5] onUnit:unit];
+            [player prepareTestOutput:unit channels:channels];
+            [player configureTestMap:surround ? @[@0, @1, @2, @3, @4, @5] : @[@0,@1] onUnit:unit];
         }];
         VibeBitPerfectStatus pending = _player.bitPerfectReport.status;
         dispatch_semaphore_signal(unit.releaseMap);
         [unit waitUntilIdle];
         [_player runSyncOnQueue:^{}];
+        if (channels == 1) {
+            XCTAssertEqual(player.bitPerfectReport.status, VibeBitPerfectStatusChannelConversion);
+            return;
+        }
         XCTAssertEqual(_player.bitPerfectReport.status, VibeBitPerfectStatusActive);
         XCTAssertEqual(pending, VibeBitPerfectStatusIdle);
 

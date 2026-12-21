@@ -395,9 +395,14 @@ static double VibeMillisecondsSinceUptime(uint64_t began) {
 
 - (void)refreshChannelMap {
     NSArray *map = self.requestedChannelMap;
+    AVAudioFormat *format = _format;
     [self enqueueFormatChange:^{
         [self halReadChannelMap];
-        if (map && ![self.channelMap isEqual:map]) self->_configureStatus = kAudioUnitErr_InvalidPropertyValue;
+        // A format write can reset a map the device accepts. Retry once before start.
+        if (map && ![self.channelMap isEqual:map]) {
+            [self halConfigureFormat:format renderProc:self->_state->renderProc
+                              refCon:self->_state->renderRefCon speakerMap:map];
+        }
     }];
 }
 

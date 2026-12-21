@@ -18,6 +18,7 @@ struct VibeAudioLevelAnalyzer {
     VibeAudioLevelNormalizationMode normalizationMode;
     BOOL usesSharedSpectrum;   // shared or balanced
     BOOL usesRelativeActivity; // relative or balanced
+    BOOL heardSurround;
     float windowDuration;      // one FFT window, in seconds
     NSUInteger bandLow[kLevelBandCount];
     NSUInteger bandHigh[kLevelBandCount];
@@ -188,14 +189,12 @@ static void VibeAudioLevelAnalyzerMeasureFrame(
     BOOL measuresActivity = analyzer->usesRelativeActivity;
     float channelSpectrumEnergy[kLevelBandCount][kVibeMaximumAnalyzedChannels] = {{0}};
     float channelActivityEnergy[kLevelBandCount][kVibeMaximumAnalyzedChannels] = {{0}};
-    // Keep the stereo denominator even if only one front channel has sound.
-    NSUInteger width = MIN(analyzer->channelCount, 2u);
     for (NSUInteger channel = 0; channel < analyzer->channelCount; channel++) {
         if (channel >= 2) {
             NSUInteger i = 0;
             while (i < analyzer->fftSize && analyzer->accum[channel][i] == 0) i++;
             if (i == analyzer->fftSize) continue;
-            width = analyzer->channelCount;
+            analyzer->heardSurround = YES;
         }
         VibeAudioLevelAnalyzerSpectrum(analyzer, channel);
 
@@ -219,6 +218,8 @@ static void VibeAudioLevelAnalyzerMeasureFrame(
         }
     }
 
+    // A quiet surround passage must not boost the front pair.
+    NSUInteger width = analyzer->heardSurround ? analyzer->channelCount : MIN(analyzer->channelCount, 2u);
     for (NSUInteger band = 0; band < kLevelBandCount; band++) {
         if (measuresSpectrum) {
             float combined = VibeLevelMeanChannelEnergy(
@@ -238,6 +239,7 @@ void VibeAudioLevelAnalyzerReset(VibeAudioLevelAnalyzer *analyzer) CA_REALTIME_A
         return;
     }
     analyzer->fill = 0;
+    analyzer->heardSurround = NO;
     analyzer->pendingWindows = 0;
     for (NSUInteger band = 0; band < kLevelBandCount; band++) {
         analyzer->relativeReference[band] = kLevelReferenceFloor;
@@ -265,6 +267,7 @@ NSUInteger VibeAudioLevelAnalyzerConsume(VibeAudioLevelAnalyzer *analyzer,
     }
     if (analyzer->channelCount != analyzedChannels) {
         analyzer->channelCount = analyzedChannels;
+        analyzer->heardSurround = NO;
         analyzer->fill = 0;
     }
 

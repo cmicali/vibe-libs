@@ -160,18 +160,17 @@ BOOL VibeReadStartingChannel(AudioStreamID stream, UInt32 *firstChannel) {
 }
 
 // Keep the absence/failure distinction in one place for all optional controls.
-static BOOL VibeReadOutputControl(AudioDeviceID deviceID, AudioObjectPropertySelector selector,
-                                   AudioObjectPropertyElement element, void *value, UInt32 size) {
-    if (deviceID == kAudioObjectUnknown) {
-        return NO;
-    }
-    AudioObjectPropertyAddress address = {
-        selector, kAudioObjectPropertyScopeOutput, element
-    };
+static OSStatus VibeOptionalOutputControl(AudioObjectID device, const AudioObjectPropertyAddress *address,
+                                          UInt32 size, const void *qualifier, UInt32 *bytes, void *value) {
+    if (!AudioObjectHasProperty(device, address)) return noErr;
+    return AudioObjectGetPropertyData(device, address, size, qualifier, bytes, value);
+}
+
+static BOOL VibeReadOutputControl(VibeOutputPropertyRead read, AudioDeviceID deviceID, AudioObjectPropertySelector selector,
+                                  AudioObjectPropertyElement element, void *value, UInt32 size) {
+    AudioObjectPropertyAddress address = {selector, kAudioObjectPropertyScopeOutput, element};
     UInt32 ioSize = size;
-    return !AudioObjectHasProperty(deviceID, &address)
-            || (AudioObjectGetPropertyData(deviceID, &address, 0, NULL, &ioSize, value) == noErr
-                && ioSize == size);
+    return read(deviceID, &address, 0, NULL, &ioSize, value) == noErr && ioSize == size;
 }
 
 + (BOOL)readOutputVolume:(Float32 *)volume balance:(Float32 *)balance mute:(BOOL *)muted
@@ -181,25 +180,26 @@ static BOOL VibeReadOutputControl(AudioDeviceID deviceID, AudioObjectPropertySel
     if (channels && (!VibeReadStartingChannel(stream, &first) || channels > UINT32_MAX - first)) return NO;
     return [self readOutputVolume:volume balance:balance mute:muted
                           outputs:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(first, channels)]
-                  checkSpeakerPan:NO forDeviceID:deviceID];
+                     forDeviceID:deviceID];
 }
 
 + (BOOL)readOutputVolume:(Float32 *)volume balance:(Float32 *)balance mute:(BOOL *)muted
                  outputs:(NSIndexSet *)outputs forDeviceID:(AudioDeviceID)deviceID {
-    return [self readOutputVolume:volume balance:balance mute:muted outputs:outputs checkSpeakerPan:YES forDeviceID:deviceID];
+    return VibeReadOutputControls(deviceID, outputs, volume, balance, muted, VibeOptionalOutputControl);
 }
 
-+ (BOOL)readOutputVolume:(Float32 *)volume balance:(Float32 *)balance mute:(BOOL *)muted
-                 outputs:(NSIndexSet *)outputs checkSpeakerPan:(BOOL)checkSpeakerPan forDeviceID:(AudioDeviceID)deviceID {
+BOOL VibeReadOutputControls(AudioDeviceID deviceID, NSIndexSet *outputs, Float32 *volume,
+                            Float32 *balance, BOOL *muted, VibeOutputPropertyRead readProperty) {
+    if (deviceID == kAudioObjectUnknown) return NO;
     *volume = 1.0f;
     *balance = 0.5f;
     Float32 pan = 0.5f;
     UInt32 mute = 0;
-    BOOL read = VibeReadOutputControl(deviceID, kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+    BOOL read = VibeReadOutputControl(readProperty, deviceID, kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
                                       kAudioObjectPropertyElementMain, volume, sizeof(*volume));
-    read &= VibeReadOutputControl(deviceID, kAudioHardwareServiceDeviceProperty_VirtualMainBalance,
+    read &= VibeReadOutputControl(readProperty, deviceID, kAudioHardwareServiceDeviceProperty_VirtualMainBalance,
                                   kAudioObjectPropertyElementMain, balance, sizeof(*balance));
-    read &= VibeReadOutputControl(deviceID, kAudioDevicePropertyStereoPan,
+    read &= VibeReadOutputControl(readProperty, deviceID, kAudioDevicePropertyStereoPan,
                                   kAudioObjectPropertyElementMain, &pan, sizeof(pan));
     BOOL validVolume = isfinite(*volume) && *volume >= 0 && *volume <= 1;
     *muted = NO;
@@ -208,13 +208,10 @@ static BOOL VibeReadOutputControl(AudioDeviceID deviceID, AudioObjectPropertySel
         UInt32 element = (UInt32)index;
         Float32 scalar = 1;
         mute = 0;
-        read &= VibeReadOutputControl(deviceID, kAudioDevicePropertyVolumeScalar,
+        read &= VibeReadOutputControl(readProperty, deviceID, kAudioDevicePropertyVolumeScalar,
                                       element, &scalar, sizeof(scalar));
-        read &= VibeReadOutputControl(deviceID, kAudioDevicePropertyMute,
+        read &= VibeReadOutputControl(readProperty, deviceID, kAudioDevicePropertyMute,
                                       element, &mute, sizeof(mute));
-        if (checkSpeakerPan && element && pan == 0.5f) {
-            read &= VibeReadOutputControl(deviceID, kAudioDevicePropertyStereoPan, element, &pan, sizeof(pan));
-        }
         BOOL validScalar = isfinite(scalar) && scalar >= 0 && scalar <= 1;
         validVolume &= validScalar;
         if (validScalar) *volume = MIN(*volume, scalar);

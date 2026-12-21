@@ -523,8 +523,8 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
         }
         if (file) {
             AudioStreamBasicDescription source = *file.sourceFormatForOutput.streamDescription;
-            // A stereo file on the surround bus leaves four silent channels.
-            report.channelsMatch = channels > 0
+            // Mono duplicates the signal on the front pair on either bus.
+            report.channelsMatch = channels > 1
                     && file.processingFormat.channelCount == channels
                     && (mixerFormat.channelCount == channels || (surround && order != nil))
                     && unitFormat.channelCount == mixerFormat.channelCount

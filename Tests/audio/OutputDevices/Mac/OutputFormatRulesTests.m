@@ -4,6 +4,7 @@
 #import "SpeakerFallbackRules.h"
 #import "AudioDevice.h"
 #import "CoreAudioUtilInternal.h"
+#import <AudioToolbox/AudioToolbox.h>
 
 static AudioStreamBasicDescription VibePCM(double rate, UInt32 bits, BOOL isFloat) {
     AudioStreamBasicDescription d = {0};
@@ -89,7 +90,44 @@ static OSStatus ReadTestLevel(AudioObjectID device, const AudioObjectPropertyAdd
     return noErr;
 }
 
+static OSStatus ReadTestControls(AudioObjectID device, const AudioObjectPropertyAddress *address, UInt32 qualifierSize,
+                                 const void *qualifier, UInt32 *size, void *data) {
+    UInt32 output = address->mElement;
+    switch (address->mSelector) {
+        case kAudioDevicePropertyVolumeScalar:
+            *(Float32 *)data = output == 7 ? 0.4f : 1;
+            break;
+        case kAudioDevicePropertyMute:
+            *(UInt32 *)data = output == 8;
+            break;
+        case kAudioHardwareServiceDeviceProperty_VirtualMainBalance:
+            *(Float32 *)data = device == 2 ? 0.3f : 0.5f;
+            break;
+        case kAudioDevicePropertyStereoPan:
+            if (output) return kAudioHardwareUnknownPropertyError;
+            break;
+    }
+    return noErr;
+}
+
 @implementation OutputFormatRulesTests
+
+- (void)testOnlyDrivenOutputsAffectTheLevel {
+    Float32 volume, balance;
+    BOOL muted;
+    NSMutableIndexSet *outputs = [NSMutableIndexSet indexSetWithIndexesInRange:NSMakeRange(3, 4)];
+    XCTAssertTrue(VibeReadOutputControls(1, outputs, &volume, &balance, &muted, ReadTestControls));
+    XCTAssertEqual(volume, 1);
+    XCTAssertFalse(muted);
+    [outputs addIndex:7];
+    XCTAssertTrue(VibeReadOutputControls(1, outputs, &volume, &balance, &muted, ReadTestControls));
+    XCTAssertEqual(volume, 0.4f);
+    [outputs addIndex:8];
+    XCTAssertTrue(VibeReadOutputControls(1, outputs, &volume, &balance, &muted, ReadTestControls));
+    XCTAssertTrue(muted);
+    XCTAssertTrue(VibeReadOutputControls(2, outputs, &volume, &balance, &muted, ReadTestControls));
+    XCTAssertEqual(balance, 0.3f);
+}
 
 - (void)testSurroundRoutesByLabelAndRefusesAmbiguousSpeakers {
     AudioChannelLayout layout = { .mChannelLayoutTag = kAudioChannelLayoutTag_MPEG_5_1_B };

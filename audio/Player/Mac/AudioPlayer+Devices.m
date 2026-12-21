@@ -492,7 +492,7 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
         }
                                     within:kDeviceReadWaitSeconds
                                       late:^{ [weakSelf followBoundDevice:deviceID toRate:(read ? rate : 0) heldElsewhere:held speakers:map]; }]) {
-        [self adoptSpeakerMapOnQueue:nil rate:_masterFormat.sampleRate];
+        [self adoptSpeakerMapOnQueue:_outputUnit.requestedChannelMap rate:_masterFormat.sampleRate];
         LogWarn(@"AudioPlayer: device %u did not report its rate within %.0f ms; the pipeline stays at %.0f Hz",
                 deviceID, kDeviceReadWaitSeconds * 1000, _masterFormat.sampleRate);
         return;
@@ -502,7 +502,7 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
 }
 
 - (void)adoptSpeakerMapOnQueue:(NSArray *)map rate:(double)rate {
-    if (![map isEqual:_refusedSurroundMap]) _refusedSurroundMap = nil;
+    if (map.count && ![map isEqual:_refusedSurroundMap]) _refusedSurroundMap = nil;
     _surroundMap = _refusedSurroundMap ? nil : map;
     if (rate > 0) [self applyOutputRateOnQueue:rate];
 }
@@ -532,7 +532,7 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
             }
         }
         NSArray *current = self->_surroundMap ?: self->_refusedSurroundMap;
-        BOOL sameSpeakers = map == current || [map isEqual:current];
+        BOOL sameSpeakers = map == current || [map isEqual:current] || (!map.count && self->_refusedSurroundMap);
         if (sameSpeakers && (rate <= 0 || self->_preparedDeviceID == deviceID || rate == [self masterBusFormatOnQueue].sampleRate)) {
             return;
         }

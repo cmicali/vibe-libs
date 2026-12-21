@@ -1702,6 +1702,11 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
     }
     VibePlaybackRequest *request = state == VibePlayerStateLoading ? _pendingRequest.currentRequest : nil;
     double fileSampleRate = file.processingFormat.sampleRate;
+    // A gapless stereo successor must not inherit the previous track's surround levels.
+    if (file && file != _file && _masterFormat.channelCount > 2 && _levelMeter.installed) {
+        [_levelMeter remove];
+        [_levelMeter install];
+    }
     os_unfair_lock_lock(&_stateLock);
     _state = state;
     _voice = voice;
