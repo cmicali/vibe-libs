@@ -3,7 +3,7 @@
 //  vibe-libs
 //
 //  Loudness compensation: at a lower listening level, ears hear less bass and
-//  treble, so this stage adds them back by the ISO 226:2003 equal-loudness
+//  treble, so this stage adds them back by the ISO 226:2023 equal-loudness
 //  contours. Full volume is taken as 83 phon, and the level heard is 83 phon
 //  less the attenuation the host reports. The boost is the contour there less
 //  the contour at 83 phon, matched at 1 kHz, and held under +12 dB or the
@@ -58,6 +58,9 @@ void VibeLoudnessCompensationFree(VibeLoudnessCompensation *_Nullable stage);
 // thread at a time. It frees what the render has left. NO when it can't
 // allocate: the last boost plays on.
 BOOL VibeLoudnessCompensationSetAttenuation(VibeLoudnessCompensation *stage, double attenuationDB);
+// Scale the correction in dB by strength (0 to 1). SetAttenuation uses 1.
+// Uncapped skips the 12 dB ceiling but keeps the attenuation limit and peak protection.
+BOOL VibeLoudnessCompensationSetCurve(VibeLoudnessCompensation *stage, double attenuationDB, double strength, BOOL uncapped);
 // The last attenuation published, held at the zero-phon contour.
 double VibeLoudnessCompensationAttenuationDB(const VibeLoudnessCompensation *stage);
 // The last published boost at 50 Hz, as its filters play it, in dB. 0 at no attenuation.
@@ -87,7 +90,7 @@ BOOL VibeLoudnessCompensationProtectOutput(VibeLoudnessCompensation *stage, floa
 
 #pragma mark - The math
 
-// The boost ISO 226:2003 asks for at `frequency`, at `attenuationDB` under
+// The boost derived from ISO 226:2023 at `frequency`, at `attenuationDB` under
 // 83 phon, matched at 1 kHz, before the cap. Between the standard's
 // frequencies it is interpolated on a log scale. Under 20 Hz it is 20 Hz's,
 // and over 12.5 kHz, the standard's last, 12.5 kHz's.

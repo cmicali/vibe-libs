@@ -1,14 +1,14 @@
 # audio/LoudnessCompensation
 
-Loudness compensation: at a lower listening level, ears hear less bass and treble, so this stage adds them back as the level goes down, by the ISO 226:2003 equal-loudness contours. It is one realtime stage with a plain C API, `VibeLoudnessCompensation.h`. It depends on `core/Common` for the realtime macros, `audio/DSP` for the fade math, and `audio/Listening` for its biquads, `VibeListeningBiquad.h`, which it uses as they are. It reads no app's settings, strings, or types.
+Loudness compensation: at a lower listening level, ears hear less bass and treble, so this stage adds them back as the level goes down, by the ISO 226:2023 equal-loudness contours. It is one realtime stage with a plain C API, `VibeLoudnessCompensation.h`. It depends on `core/Common` for the realtime macros, `audio/DSP` for the fade math, and `audio/Listening` for its biquads, `VibeListeningBiquad.h`, which it uses as they are. It reads no app's settings, strings, or types.
 
 ## The boost
 
 **Full volume is taken as 83 phon**, and the level heard is 83 phon less the attenuation the host reports, in dB. The host takes the negative of `60 × log10(volume) + deviceVolumeDB`. The cube-law fader supplies the first term. The second is the device’s level relative to its reported maximum. A device without a dB control contributes zero.
 
-**The boost is ISO 226:2003's difference, matched at 1 kHz.** At each of the standard's 29 frequencies, from 20 Hz to 12.5 kHz, it is the contour at the level heard less the contour at 83 phon, each taken relative to its level at 1 kHz. The contours come from the standard's equation 1 and its Table 1. Between the frequencies it is interpolated on a log scale. Under 20 Hz it is 20 Hz's, and over 12.5 kHz, where the standard stops, it holds 12.5 kHz's. `VibeLoudnessCompensationISOBoostDB` gives it.
+**The boost is ISO 226:2023's difference, matched at 1 kHz.** At each of the standard's 29 frequencies, from 20 Hz to 12.5 kHz, it is the contour at the level heard less the contour at 83 phon, each taken relative to its level at 1 kHz. The contours come from the standard's equation 1 and its Table 1. Between the frequencies it is interpolated on a log scale. Under 20 Hz it is 20 Hz's, and over 12.5 kHz, where the standard stops, it holds 12.5 kHz's. `VibeLoudnessCompensationISOBoostDB` gives it.
 
-**The target gain is capped** at +12 dB or the attenuation, whichever is smaller. Cuts follow the contour. At 83 dB down the level reaches zero phon. Deeper attenuation uses that contour.
+**The target gain is capped** at +12 dB or the attenuation, whichever is smaller. The uncapped option removes only the +12 dB limit for listening comparisons. Strength scales the correction and its cap in dB. Cuts follow the contour. At 83 dB down the level reaches zero phon. Deeper attenuation uses that contour. Below 20 phon the formula is informative only. At 5 kHz and above we extend the formula past its 80-phon upper limit to keep the 83-phon reference.
 
 ## The fit
 

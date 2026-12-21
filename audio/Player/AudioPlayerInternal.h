@@ -127,7 +127,8 @@ static inline int64_t VibeTrackEndFrameInFile(id<VibePlayableItem> track, AudioF
     BOOL                    _outputIdle;
     float                   _pitch;             // percent; see the trap below
     BOOL                    _loudnessEqualization; // under _stateLock, as _pitch
-    BOOL                    _loudnessCompensation; // under _stateLock
+    double                  _loudnessCompensationStrength; // under _stateLock
+    BOOL                    _loudnessCompensationUncapped; // under _stateLock
     BOOL                    _dither;            // under _stateLock
     // The queue's: the bound output's integer depth, 0 for a float or unread
     // format, and its volume in dB when it has a control. The Mac reads both

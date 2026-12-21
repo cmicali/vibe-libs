@@ -46,12 +46,16 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic) BOOL loudnessEqualization;
 
 // Loudness compensation (audio/LoudnessCompensation): bass and treble added
-// back as the volume falls, by ISO 226:2003. NO by default. The level is the
+// back as the volume falls, by ISO 226:2023. NO by default. The level is the
 // volume's fader in dB plus the device's volume when it has a control. At
 // full volume it touches no sample, and a volume change crossfades over
 // 10 ms. Under bit-perfect output it is out of the path, as pitch is, and the
 // setting is kept for later.
 @property (nonatomic) BOOL loudnessCompensation;
+// Fraction of the capped correction in dB. Setting the switch above selects 0 or 1.
+@property (nonatomic) double loudnessCompensationStrength;
+// Apply strength and the choice of ceiling together. The property setter restores the ceiling.
+- (void)setLoudnessCompensationStrength:(double)strength uncapped:(BOOL)uncapped;
 
 // TPDF dither (audio/Dither) to the bound output's 16- or 24-bit depth, as
 // the last stage. NO by default. macOS only: iOS passes through. A float or

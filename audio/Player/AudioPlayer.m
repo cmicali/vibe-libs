@@ -1500,15 +1500,28 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
 }
 
 - (BOOL)loudnessCompensation {
-    os_unfair_lock_lock(&_stateLock);
-    BOOL enabled = _loudnessCompensation;
-    os_unfair_lock_unlock(&_stateLock);
-    return enabled;
+    return self.loudnessCompensationStrength > 0;
 }
 
-- (void)setLoudnessCompensation:(BOOL)loudnessCompensation {
+- (void)setLoudnessCompensation:(BOOL)enabled {
+    self.loudnessCompensationStrength = enabled ? 1 : 0;
+}
+
+- (double)loudnessCompensationStrength {
     os_unfair_lock_lock(&_stateLock);
-    _loudnessCompensation = loudnessCompensation;
+    double strength = _loudnessCompensationStrength;
+    os_unfair_lock_unlock(&_stateLock);
+    return strength;
+}
+
+- (void)setLoudnessCompensationStrength:(double)strength {
+    [self setLoudnessCompensationStrength:strength uncapped:NO];
+}
+
+- (void)setLoudnessCompensationStrength:(double)strength uncapped:(BOOL)uncapped {
+    os_unfair_lock_lock(&_stateLock);
+    _loudnessCompensationUncapped = uncapped;
+    _loudnessCompensationStrength = isfinite(strength) ? fmin(1, fmax(0, strength)) : 0;
     os_unfair_lock_unlock(&_stateLock);
     dispatch_async(_queue, ^{
         [self applyLoudnessCompensationOnQueue];
