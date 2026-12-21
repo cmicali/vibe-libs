@@ -333,10 +333,6 @@ static const AudioObjectPropertyAddress kVibeHogModeAddress = {
     kAudioDevicePropertyHogMode, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain
 };
 
-static const AudioObjectPropertyAddress kVibeSpeakersAddress = {
-    kAudioDevicePropertyPreferredChannelLayout, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain
-};
-
 + (BOOL)addBoundDeviceListener:(AudioObjectPropertyListenerBlock)listener
                         queue:(dispatch_queue_t)queue
                   forDeviceID:(AudioDeviceID)deviceID {

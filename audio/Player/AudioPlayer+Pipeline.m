@@ -713,16 +713,8 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
 #else
     BOOL allowed = format != nil;
 #endif
-    VibeListeningSettings *settings = self.listening;
     uint32_t channels = VibeMasterBusChannels(_masterBus);
-    if (channels > 2 && settings.channelsChangeSamples) {
-        VibeMutableListeningSettings *speakers = [settings mutableCopy];
-        speakers.crossfeed = VibeCrossfeedOff;
-        speakers.mono = NO;
-        speakers.swapChannels = NO;
-        speakers.balance = 0;
-        settings = [speakers copy];
-    }
+    VibeListeningSettings *settings = channels > 2 ? self.listening.settingsWithoutChannelTools : self.listening;
     VibeListeningStage *listening = atomic_load_explicit(&_masterBus->listening, memory_order_relaxed);
     BOOL fits = listening && VibeListeningStageChannels(listening) == channels
             && VibeListeningStageSampleRate(listening) == format.sampleRate;

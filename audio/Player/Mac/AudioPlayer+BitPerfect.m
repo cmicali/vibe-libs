@@ -63,7 +63,7 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
     }
     AudioStreamBasicDescription source = *file.sourceFormatForOutput.streamDescription;
     double targetRate = VibeBitPerfectTargetRate(source.mSampleRate, source.mChannelsPerFrame, formats, count);
-    if (targetRate == 0 || !VibeBitPerfectChooseFormatForWidth(source, current->mChannelsPerFrame, targetRate, formats, count, chosen)) {
+    if (targetRate == 0 || !VibeBitPerfectChooseFormat(source, current->mChannelsPerFrame, targetRate, formats, count, chosen)) {
         *chosen = *current;
     }
     free(formats);

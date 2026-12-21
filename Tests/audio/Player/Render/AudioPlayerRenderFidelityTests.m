@@ -1412,7 +1412,7 @@ static const NSUInteger kLayer3DecoderDelay = 529;
 
     AudioStreamRangedDescription offered[2] = {VibeRangedPCMFormat(source.mSampleRate, 24, NO), VibeRangedPCMFormat(source.mSampleRate, 32, NO)};
     AudioStreamBasicDescription chosen = {0};
-    XCTAssertTrue(VibeBitPerfectChooseFormat(source, source.mSampleRate, offered, 2, &chosen));
+    XCTAssertTrue(VibeBitPerfectChooseFormat(source, 0, source.mSampleRate, offered, 2, &chosen));
     XCTAssertEqual(chosen.mBitsPerChannel, 32u);
     VibeBitPerfectReport report = {
         .enabled = YES, .eligibleDevice = YES, .hasTrack = YES, .formatConfirmed = YES, .rateExact = YES,
@@ -1516,7 +1516,7 @@ static const NSUInteger kLayer3DecoderDelay = 529;
     XCTAssertEqual(source.mFormatFlags, kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsAlignedHigh);
     AudioStreamRangedDescription offered[2] = {VibeRangedPCMFormat(48000, 16, NO), VibeRangedPCMFormat(48000, 24, NO)};
     AudioStreamBasicDescription chosen = {0};
-    XCTAssertTrue(VibeBitPerfectChooseFormat(source, 48000, offered, 2, &chosen), @"24 in 32: a 24-bit device format qualifies");
+    XCTAssertTrue(VibeBitPerfectChooseFormat(source, 0, 48000, offered, 2, &chosen), @"24 in 32: a 24-bit device format qualifies");
     XCTAssertEqual(chosen.mBitsPerChannel, 24u);
     XCTAssertTrue(VibePhysicalFormatSatisfies(offered[1].mFormat, source, *valid.processingFormat.streamDescription),
                   @"24 in 32: 24 bits and float32 carry every bit");

@@ -276,6 +276,12 @@ VIBE_REALTIME_END
     _installed = YES;
 }
 
+- (void)restart {
+    if (_installed) {
+        atomic_store_explicit(&_meter->session, [_publisher beginSession], memory_order_release);
+    }
+}
+
 - (void)remove {
     if (!_installed) {
         return;

@@ -98,6 +98,21 @@ static VibeListeningSettings *Edited(void (^edit)(VibeMutableListeningSettings *
                    }).neutral);
 }
 
+- (void)testWithoutChannelToolsKeepsOnlyTheEQ {
+    VibeMutableListeningSettings *settings = [[VibeMutableListeningSettings alloc] init];
+    settings.eqEnabled = YES;
+    settings.bands = [VibeListeningSettings graphicBandsWithGains:@[@3]];
+    XCTAssertEqual(settings.settingsWithoutChannelTools, settings, @"nothing to strip returns self");
+    settings.crossfeed = VibeCrossfeedMedium;
+    settings.mono = YES;
+    settings.swapChannels = YES;
+    settings.balance = 0.5;
+    VibeListeningSettings *stripped = settings.settingsWithoutChannelTools;
+    XCTAssertFalse(stripped.channelsChangeSamples);
+    XCTAssertEqualObjects(stripped.bands, settings.bands);
+    XCTAssertTrue(stripped.eqEnabled);
+}
+
 - (void)testAnEQThatChangesNoSampleIsNeutral {
     // Bands while the EQ is off, an EQ of flat bands, and a manual preamp
     // while the EQ is off.

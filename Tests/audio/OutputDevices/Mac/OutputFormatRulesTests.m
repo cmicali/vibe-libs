@@ -184,11 +184,11 @@ static OSStatus ReadTestControls(AudioObjectID device, const AudioObjectProperty
     AudioStreamRangedDescription offers[] = {VibeRangedPCMFormat(48000, 24, NO), VibeRangedPCMFormat(48000, 24, NO)};
     offers[1].mFormat.mChannelsPerFrame = 8;
     for (UInt32 width = 2; width <= 8; width += 6) {
-        XCTAssertTrue(VibeBitPerfectChooseFormatForWidth(source, width, 48000, offers, 2, &chosen));
+        XCTAssertTrue(VibeBitPerfectChooseFormat(source, width, 48000, offers, 2, &chosen));
         XCTAssertEqual(chosen.mChannelsPerFrame, width);
     }
     offers[0].mFormat.mBitsPerChannel = 16;
-    XCTAssertTrue(VibeBitPerfectChooseFormatForWidth(source, 2, 48000, offers, 2, &chosen));
+    XCTAssertTrue(VibeBitPerfectChooseFormat(source, 2, 48000, offers, 2, &chosen));
     XCTAssertEqual(chosen.mChannelsPerFrame, 8u);
 }
 
@@ -387,7 +387,7 @@ static OSStatus ReadBluetoothLevel(AudioObjectID device, const AudioObjectProper
     double rate = VibeBitPerfectTargetRate(48000, 2, list, 2);
     XCTAssertEqual(rate, 96000);
     AudioStreamBasicDescription chosen = {0};
-    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(48000, 24, NO), rate, list, 2, &chosen));
+    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(48000, 24, NO), 0, rate, list, 2, &chosen));
     XCTAssertEqual(chosen.mFormatID, kAudioFormatLinearPCM);
     XCTAssertEqual(VibeBitPerfectTargetRate(48000, 2, list, 1), 0);
 }
@@ -399,7 +399,7 @@ static OSStatus ReadBluetoothLevel(AudioObjectID device, const AudioObjectProper
     double rate = VibeBitPerfectTargetRate(48000, 2, formats, 2);
     XCTAssertEqual(rate, 96000);
     AudioStreamBasicDescription chosen = {0};
-    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(48000, 16, NO), rate, formats, 2, &chosen));
+    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(48000, 16, NO), 0, rate, formats, 2, &chosen));
     XCTAssertEqual(chosen.mChannelsPerFrame, 2u);
     XCTAssertEqual(VibeBitPerfectTargetRate(48000, 2, formats, 1), 0);
     XCTAssertEqual(VibeBitPerfectTargetRate(48000, 1, formats, 2), 48000);
@@ -452,20 +452,20 @@ static OSStatus ReadBluetoothLevel(AudioObjectID device, const AudioObjectProper
     AudioStreamRangedDescription dac[16];
     UInt32 n = (UInt32)USBDACList(dac);
     AudioStreamBasicDescription chosen = {0};
-    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(44100, 16, NO), 44100, dac, n, &chosen));
+    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(44100, 16, NO), 0, 44100, dac, n, &chosen));
     XCTAssertEqual(chosen.mBitsPerChannel, 32u);
     XCTAssertFalse(VibePhysicalFormatIsFloat(chosen));
     XCTAssertEqual(chosen.mSampleRate, 44100);
     XCTAssertTrue(VibePhysicalFormatSatisfies(chosen, VibePCM(44100, 16, NO), Decode(44100)));
-    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(96000, 24, NO), 96000, dac, n, &chosen));
+    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(96000, 24, NO), 0, 96000, dac, n, &chosen));
     XCTAssertEqual(chosen.mBitsPerChannel, 32u);
     XCTAssertEqual(chosen.mSampleRate, 96000);
 
     // USBDACList opens with 44.1 kHz at 16 and 24 bits.
-    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(44100, 16, NO), 44100, dac, 2, &chosen));
+    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(44100, 16, NO), 0, 44100, dac, 2, &chosen));
     XCTAssertEqual(chosen.mBitsPerChannel, 24u);
     XCTAssertFalse(VibePhysicalFormatIsFloat(chosen));
-    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(44100, 16, NO), 44100, dac, 1, &chosen));
+    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(44100, 16, NO), 0, 44100, dac, 1, &chosen));
     XCTAssertEqual(chosen.mBitsPerChannel, 16u, @"16 bits when that is all the device offers");
 }
 
@@ -474,15 +474,15 @@ static OSStatus ReadBluetoothLevel(AudioObjectID device, const AudioObjectProper
     USBDACList(formats); // the first two: 44.1 kHz at 16 and 24 bits
     AudioStreamBasicDescription chosen = {0};
     AudioStreamBasicDescription twenty = Compressed(kAudioFormatAppleLossless, kAppleLosslessFormatFlag_20BitSourceData, 44100);
-    XCTAssertTrue(VibeBitPerfectChooseFormat(twenty, 44100, formats, 2, &chosen));
+    XCTAssertTrue(VibeBitPerfectChooseFormat(twenty, 0, 44100, formats, 2, &chosen));
     XCTAssertEqual(chosen.mBitsPerChannel, 24u);
-    XCTAssertFalse(VibeBitPerfectChooseFormat(twenty, 44100, formats, 1, &chosen), @"16 bits cannot carry 20");
+    XCTAssertFalse(VibeBitPerfectChooseFormat(twenty, 0, 44100, formats, 1, &chosen), @"16 bits cannot carry 20");
     AudioFormatID lossless[] = { kAudioFormatAppleLossless, kAudioFormatFLAC };
     for (NSUInteger i = 0; i < sizeof(lossless) / sizeof(lossless[0]); i++) {
-        XCTAssertTrue(VibeBitPerfectChooseFormat(Compressed(lossless[i], 0, 44100), 44100, formats, 2, &chosen));
+        XCTAssertTrue(VibeBitPerfectChooseFormat(Compressed(lossless[i], 0, 44100), 0, 44100, formats, 2, &chosen));
         XCTAssertEqual(chosen.mBitsPerChannel, 24u);
         // An unknown lossless depth keeps its 24-bit assumption.
-        XCTAssertFalse(VibeBitPerfectChooseFormat(Compressed(lossless[i], 0, 44100), 44100, formats, 1, &chosen));
+        XCTAssertFalse(VibeBitPerfectChooseFormat(Compressed(lossless[i], 0, 44100), 0, 44100, formats, 1, &chosen));
     }
 }
 
@@ -494,20 +494,20 @@ static OSStatus ReadBluetoothLevel(AudioObjectID device, const AudioObjectProper
         VibeRangedPCMFormat(44100, 24, NO), VibeRangedPCMFormat(44100, 32, NO), VibeRangedPCMFormat(44100, 32, YES) };
     for (NSUInteger i = 0; i < sizeof(codecs) / sizeof(codecs[0]); i++) {
         AudioStreamBasicDescription source = Compressed(codecs[i], 0, 44100), chosen = {0};
-        XCTAssertTrue(VibeBitPerfectChooseFormat(source, 44100, formats, 4, &chosen));
+        XCTAssertTrue(VibeBitPerfectChooseFormat(source, 0, 44100, formats, 4, &chosen));
         XCTAssertEqual(chosen.mBitsPerChannel, 32u);
         XCTAssertTrue(VibePhysicalFormatIsFloat(chosen));
         XCTAssertEqual(chosen.mSampleRate, 44100);
 
-        XCTAssertTrue(VibeBitPerfectChooseFormat(source, 44100, formats, 3, &chosen));
+        XCTAssertTrue(VibeBitPerfectChooseFormat(source, 0, 44100, formats, 3, &chosen));
         XCTAssertEqual(chosen.mBitsPerChannel, 32u);
         XCTAssertFalse(VibePhysicalFormatIsFloat(chosen));
 
-        XCTAssertTrue(VibeBitPerfectChooseFormat(source, 44100, formats, 2, &chosen));
+        XCTAssertTrue(VibeBitPerfectChooseFormat(source, 0, 44100, formats, 2, &chosen));
         XCTAssertEqual(chosen.mBitsPerChannel, 24u);
         XCTAssertFalse(VibePhysicalFormatIsFloat(chosen));
 
-        XCTAssertTrue(VibeBitPerfectChooseFormat(source, 44100, formats, 1, &chosen));
+        XCTAssertTrue(VibeBitPerfectChooseFormat(source, 0, 44100, formats, 1, &chosen));
         XCTAssertEqual(chosen.mBitsPerChannel, 16u);
         XCTAssertFalse(VibePhysicalFormatIsFloat(chosen));
     }
@@ -524,7 +524,7 @@ static OSStatus ReadBluetoothLevel(AudioObjectID device, const AudioObjectProper
     AudioStreamBasicDescription chosen = {0};
     // Nothing >= 32 is offered: the rule refuses to go below the source, so the
     // caller falls back to what the device has and reports DepthInsufficient.
-    XCTAssertFalse(VibeBitPerfectChooseFormat(VibePCM(96000, 32, NO), 96000, dac, n, &chosen));
+    XCTAssertFalse(VibeBitPerfectChooseFormat(VibePCM(96000, 32, NO), 0, 96000, dac, n, &chosen));
     XCTAssertFalse(VibePhysicalFormatSatisfies(VibePCM(96000, 24, NO), VibePCM(96000, 32, NO), Decode(96000)));
 }
 
@@ -532,12 +532,12 @@ static OSStatus ReadBluetoothLevel(AudioObjectID device, const AudioObjectProper
     AudioStreamRangedDescription list[20];
     UInt32 n = (UInt32)USBDACList(list);
     AudioStreamBasicDescription chosen = {0};
-    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(44100, 32, YES), 44100, list, n, &chosen));
+    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(44100, 32, YES), 0, 44100, list, n, &chosen));
     XCTAssertFalse(VibePhysicalFormatIsFloat(chosen));
     XCTAssertEqual(chosen.mBitsPerChannel, 32u);
     XCTAssertFalse(VibePhysicalFormatSatisfies(chosen, VibePCM(44100, 32, YES), Decode(44100)));
     list[n++] = VibeRangedPCMFormat(44100, 32, YES);
-    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(44100, 32, YES), 44100, list, n, &chosen));
+    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(44100, 32, YES), 0, 44100, list, n, &chosen));
     XCTAssertTrue(VibePhysicalFormatIsFloat(chosen));
     XCTAssertTrue(VibePhysicalFormatSatisfies(chosen, VibePCM(44100, 32, YES), Decode(44100)));
 }
@@ -546,7 +546,7 @@ static OSStatus ReadBluetoothLevel(AudioObjectID device, const AudioObjectProper
     AudioStreamRangedDescription speakers[8];
     UInt32 n = (UInt32)FloatListForRates(kSpeakerRates, 4, speakers);
     AudioStreamBasicDescription chosen = {0};
-    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(96000, 24, NO), 96000, speakers, n, &chosen));
+    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(96000, 24, NO), 0, 96000, speakers, n, &chosen));
     XCTAssertTrue(VibePhysicalFormatIsFloat(chosen));
     XCTAssertEqual(chosen.mSampleRate, 96000);
 }
@@ -557,7 +557,7 @@ static OSStatus ReadBluetoothLevel(AudioObjectID device, const AudioObjectProper
         VibeRangedPCMFormat(176400, 16, NO), VibeRangedPCMFormat(176400, 24, NO)};
     double rate = VibeBitPerfectTargetRate(source.mSampleRate, source.mChannelsPerFrame, formats, 3);
     XCTAssertEqual(rate, 176400);
-    XCTAssertTrue(VibeBitPerfectChooseFormat(source, rate, formats, 3, &chosen));
+    XCTAssertTrue(VibeBitPerfectChooseFormat(source, 0, rate, formats, 3, &chosen));
     XCTAssertEqual(chosen.mSampleRate, rate);
     XCTAssertEqual(chosen.mBitsPerChannel, 24u);
     XCTAssertFalse(VibePhysicalFormatSatisfies(chosen, source, Decode(rate)));
@@ -567,7 +567,7 @@ static OSStatus ReadBluetoothLevel(AudioObjectID device, const AudioObjectProper
     AudioStreamRangedDescription dac[16];
     UInt32 n = (UInt32)USBDACList(dac);
     AudioStreamBasicDescription chosen = {0};
-    XCTAssertFalse(VibeBitPerfectChooseFormat(VibePCM(88200, 24, NO), 88200, dac, n, &chosen));
+    XCTAssertFalse(VibeBitPerfectChooseFormat(VibePCM(88200, 24, NO), 0, 88200, dac, n, &chosen));
 }
 
 - (void)testFormatChoiceMustCarryEverySourceChannel {
@@ -575,16 +575,16 @@ static OSStatus ReadBluetoothLevel(AudioObjectID device, const AudioObjectProper
     AudioStreamRangedDescription formats[] = { VibeRangedPCMFormat(48000, 16, NO),
         VibeRangedPCMFormat(48000, 24, NO), VibeRangedPCMFormat(48000, 32, YES) };
     formats[0].mFormat.mChannelsPerFrame = 1;
-    XCTAssertTrue(VibeBitPerfectChooseFormat(source, 48000, formats, 3, &chosen));
+    XCTAssertTrue(VibeBitPerfectChooseFormat(source, 0, 48000, formats, 3, &chosen));
     XCTAssertEqual(chosen.mChannelsPerFrame, 2u);
     XCTAssertEqual(chosen.mBitsPerChannel, 24u);
 
     formats[1].mFormat.mChannelsPerFrame = 1;
     formats[2].mFormat.mChannelsPerFrame = 4;
-    XCTAssertTrue(VibeBitPerfectChooseFormat(source, 48000, formats, 3, &chosen));
+    XCTAssertTrue(VibeBitPerfectChooseFormat(source, 0, 48000, formats, 3, &chosen));
     XCTAssertEqual(chosen.mChannelsPerFrame, 4u);
     XCTAssertTrue(VibePhysicalFormatIsFloat(chosen));
-    XCTAssertFalse(VibeBitPerfectChooseFormat(source, 48000, formats, 2, &chosen));
+    XCTAssertFalse(VibeBitPerfectChooseFormat(source, 0, 48000, formats, 2, &chosen));
 }
 
 #pragma mark - Gapless output compatibility
@@ -625,11 +625,11 @@ static OSStatus ReadBluetoothLevel(AudioObjectID device, const AudioObjectProper
     AudioStreamRangedDescription dac[16];
     UInt32 n = (UInt32)USBDACList(dac);
     AudioStreamBasicDescription first = {0}, next = {0}, other = {0};
-    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(44100, 16, NO), 44100, dac, n, &first));
-    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(44100, 24, NO), 44100, dac, n, &next));
+    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(44100, 16, NO), 0, 44100, dac, n, &first));
+    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(44100, 24, NO), 0, 44100, dac, n, &next));
     XCTAssertFalse(VibeBitPerfectOutputNeedsSwitch(first, next, 44100));
     XCTAssertFalse(VibeBitPerfectOutputNeedsSwitch(next, first, 44100));
-    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(48000, 16, NO), 48000, dac, n, &other));
+    XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(48000, 16, NO), 0, 48000, dac, n, &other));
     XCTAssertTrue(VibeBitPerfectOutputNeedsSwitch(first, other, 44100), @"another rate still switches");
 }
 
@@ -641,7 +641,7 @@ static OSStatus ReadBluetoothLevel(AudioObjectID device, const AudioObjectProper
     };
     for (NSUInteger i = 0; i < sizeof(sources) / sizeof(sources[0]); i++) {
         AudioStreamBasicDescription chosen = {0};
-        XCTAssertTrue(VibeBitPerfectChooseFormat(sources[i], 44100, &device, 1, &chosen));
+        XCTAssertTrue(VibeBitPerfectChooseFormat(sources[i], 0, 44100, &device, 1, &chosen));
         XCTAssertFalse(VibeBitPerfectOutputNeedsSwitch(device.mFormat, chosen, 44100));
     }
 }
@@ -654,8 +654,8 @@ static OSStatus ReadBluetoothLevel(AudioObjectID device, const AudioObjectProper
     UInt32 counts[] = {(UInt32)USBDACList(dac), 2}; // every format, then only 44.1 kHz at 16 and 24 bits
     for (int i = 0; i < 2; i++) {
         AudioStreamBasicDescription first = {0}, next = {0};
-        XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(44100, 16, NO), 44100, dac, counts[i], &first));
-        XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(44100, 24, NO), 44100, dac, counts[i], &next));
+        XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(44100, 16, NO), 0, 44100, dac, counts[i], &first));
+        XCTAssertTrue(VibeBitPerfectChooseFormat(VibePCM(44100, 24, NO), 0, 44100, dac, counts[i], &next));
         XCTAssertFalse(VibeBitPerfectOutputNeedsSwitch(first, next, 44100), @"%u formats", (unsigned)counts[i]);
     }
 }

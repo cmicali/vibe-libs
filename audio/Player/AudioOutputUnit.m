@@ -132,8 +132,7 @@ static OSStatus VibeCreateOutputUnit(VibeOutputUnitState *state, AudioUnit *unit
     return status;
 }
 
-@interface AudioOutputUnit () {
-}
+@interface AudioOutputUnit ()
 @property (atomic, copy, readwrite, nullable) NSArray<NSNumber *> *channelMap;
 @property (atomic, readwrite) NSTimeInterval presentationLatency;
 @property (atomic, readwrite) NSTimeInterval bufferLatency;

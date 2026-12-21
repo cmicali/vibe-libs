@@ -80,13 +80,11 @@ static BOOL VibeLayoutFits(const AudioChannelLayout *layout, UInt32 size) {
 
 + (NSArray<NSNumber *> *)surroundMapForDevice:(AudioDeviceID)deviceID {
     if (deviceID == kAudioObjectUnknown) return nil;
-    AudioObjectPropertyAddress address = { kAudioDevicePropertyPreferredChannelLayout,
-            kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain };
     UInt32 size = 0;
-    if (AudioObjectGetPropertyDataSize(deviceID, &address, 0, NULL, &size) != noErr
+    if (AudioObjectGetPropertyDataSize(deviceID, &kVibeSpeakersAddress, 0, NULL, &size) != noErr
             || size < VibeLayoutSize(0) || size > VibeLayoutSize(256)) return nil;
     NSMutableData *data = [NSMutableData dataWithLength:size];
-    if (AudioObjectGetPropertyData(deviceID, &address, 0, NULL, &size, data.mutableBytes) != noErr) return nil;
+    if (AudioObjectGetPropertyData(deviceID, &kVibeSpeakersAddress, 0, NULL, &size, data.mutableBytes) != noErr) return nil;
     const AudioChannelLayout *layout = data.bytes;
     if (!VibeLayoutFits(layout, size)) return nil;
     NSArray *map = [self surroundMapForLayout:layout];
