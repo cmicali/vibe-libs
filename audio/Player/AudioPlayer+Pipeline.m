@@ -77,6 +77,17 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     _outputUnit = unit;
     __weak AudioPlayer *weakSelf = self;
     dispatch_queue_t queue = _queue;
+#if TARGET_OS_OSX
+    __weak AudioOutputUnit *weakUnit = unit;
+    unit.channelMapReadyHandler = ^{
+        dispatch_async(queue, ^{
+            AudioPlayer *player = weakSelf;
+            if (!player || player->_terminating || !player->_bitPerfectWanted
+                    || player->_outputUnit != weakUnit || player->_outputUnit.channelMapPending) return;
+            [player publishBitPerfectReportOnQueue];
+        });
+    };
+#endif
     unit.failureHandler = ^(NSError *error, uint64_t runGeneration, BOOL bindRefused) {
         dispatch_async(queue, ^{
             [weakSelf outputUnitFailedOnQueue:error runGeneration:runGeneration bindRefused:bindRefused];

@@ -10,6 +10,11 @@
 #import "AudioFileFormat.h"
 #import "AudioPlayerInternal.h"
 #import "AudioReferenceFixtures.h"
+#import "../AudioPlayerCodedTestCase.h"
+#import "AudioOutputUnitInternal.h"
+#import "AudioDevice.h"
+#import "CoreAudioUtil.h"
+#import <objc/runtime.h>
 
 @interface AudioPlayerBitPerfectRulesTests : XCTestCase
 @end
@@ -196,4 +201,124 @@ static VibeBitPerfectReport Perfect(void) {
     XCTAssertFalse(VibeCanBindSavedOutputDevice(NO, NO, YES, YES, YES)); // pause fade still audible
 }
 
+@end
+
+#pragma mark - Channel map publication
+
+// The pump plays the file. Only the report sees this device.
+@interface VibeDelayedMapUnit : AudioOutputUnit
+@property (nonatomic) dispatch_semaphore_t releaseMap;
+@property (atomic, copy) NSArray *confirmedMap;
+@end
+
+@implementation VibeDelayedMapUnit
+- (AudioDeviceID)deviceID { return 123; }
+- (NSArray *)channelMap { return self.confirmedMap; }
+- (void)halConfigureFormat:(AVAudioFormat *)format renderProc:(VibeOutputRenderProc)proc refCon:(void *)refCon {
+    dispatch_semaphore_wait(_releaseMap, dispatch_time(DISPATCH_TIME_NOW, VIBE_TEST_GATE_TIMEOUT * NSEC_PER_SEC));
+    self.confirmedMap = self.requestedChannelMap;
+}
+@end
+
+@interface VibeMapPlayer : AudioPlayer
+@property (nonatomic) AudioDevice *testDevice;
+@end
+
+@implementation VibeMapPlayer
+- (AudioDevice *)eligibleRequestedDeviceOnQueue {
+    return self.testDevice;
+}
+@end
+
+@implementation AudioPlayer (VibeMapTest)
+- (void)prepareTestOutput:(VibeDelayedMapUnit *)unit {
+    [self attachOutputUnitOnQueue:unit];
+    _surroundMap = @[@0, @1, @2, @3, @4, @5];
+    _preparedDeviceID = _outputControlsDeviceID = unit.deviceID;
+    _preparedStreamID = _outputControlsStreamID = 124;
+    _preparedFormat = *_masterFormat.streamDescription;
+    _outputLevelListener = ^(UInt32 count, const AudioObjectPropertyAddress *addresses) {};
+    _outputControlsChannels = 6;
+    _outputControlsVolume = 1;
+    _outputControlsBalance = 0.5f;
+}
+
+- (void)configureTestMap:(NSArray *)map onUnit:(VibeDelayedMapUnit *)unit {
+    unit.requestedChannelMap = map;
+    [unit configureFormat:_masterFormat renderProc:VibeMasterBusRender refCon:_masterBus];
+    [self publishBitPerfectReportOnQueue];
+}
+
+- (void)detachTestOutput {
+    _outputUnit = nil;
+    _outputLevelListener = nil;
+    _preparedDeviceID = kAudioObjectUnknown;
+    _preparedStreamID = kAudioObjectUnknown;
+}
+@end
+
+@interface VibeChannelMapStartupTests : AudioPlayerCodedTestCase
+@end
+
+@implementation VibeChannelMapStartupTests
+- (void)testTheConfirmedMapUpdatesThePlayingReportWithoutAnotherTransportEvent {
+    AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
+            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+    VibeMapPlayer *player = [[VibeMapPlayer alloc] initForManualRendering:format enableFX:NO automatic:NO delegate:self];
+    _player = player;
+    [self settleUntil:^BOOL { return [self count:@"init"] == 1; }];
+    [_player setBitPerfectOutput:YES exclusiveOutput:NO enableFX:NO allowAnyDevice:YES];
+    AVAudioPCMBuffer *samples = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:48000];
+    samples.frameLength = samples.frameCapacity;
+    NSURL *url = [_temporary URLByAppendingPathComponent:@"startup.aif"];
+    XCTAssertNotNil(VibeWriteFixture(url, samples, NULL));
+    [self playTrack:[VibeTestTrack withURL:url]];
+
+    VibeDelayedMapUnit *unit = [VibeDelayedMapUnit new];
+    unit.releaseMap = dispatch_semaphore_create(0);
+    Method physical = class_getClassMethod(CoreAudioUtil.class, @selector(readPhysicalFormat:forStream:));
+    Method route = class_getClassMethod(CoreAudioUtil.class,
+            @selector(channelMap:preservesChannels:inStream:physicalChannelCount:speakerMap:));
+    IMP read = imp_implementationWithBlock(^BOOL(id cls, AudioStreamBasicDescription *out, AudioStreamID stream) {
+        *out = *format.streamDescription;
+        return YES;
+    });
+    IMP check = imp_implementationWithBlock(^BOOL(id cls, NSArray *map, UInt32 channels, AudioStreamID stream,
+                                                 UInt32 width, NSArray *expected) {
+        return channels == 6 && width == 6 && [map isEqual:expected];
+    });
+    IMP oldRead = method_setImplementation(physical, read);
+    IMP oldCheck = method_setImplementation(route, check);
+    @try {
+        [player runSyncOnQueue:^{
+            player.testDevice = [[AudioDevice alloc] initWithName:@"Test" uid:@"Test" deviceId:unit.deviceID
+                    isSystemDefault:NO transportType:kAudioDeviceTransportTypeUSB];
+            [player prepareTestOutput:unit];
+            [player configureTestMap:@[@0, @1, @2, @3, @4, @5] onUnit:unit];
+        }];
+        VibeBitPerfectStatus pending = _player.bitPerfectReport.status;
+        dispatch_semaphore_signal(unit.releaseMap);
+        [unit waitUntilIdle];
+        [_player runSyncOnQueue:^{}];
+        XCTAssertEqual(_player.bitPerfectReport.status, VibeBitPerfectStatusActive);
+        XCTAssertEqual(pending, VibeBitPerfectStatusIdle);
+
+        // A replacement must not inherit the previous map's active status.
+        [player runSyncOnQueue:^{ [player configureTestMap:@[@1, @0, @2, @3, @4, @5] onUnit:unit]; }];
+        pending = player.bitPerfectReport.status;
+        dispatch_semaphore_signal(unit.releaseMap);
+        [unit waitUntilIdle];
+        [player runSyncOnQueue:^{}];
+        XCTAssertEqual(pending, VibeBitPerfectStatusIdle);
+        XCTAssertEqual(player.bitPerfectReport.status, VibeBitPerfectStatusChannelConversion);
+    } @finally {
+        dispatch_semaphore_signal(unit.releaseMap);
+        [unit waitUntilIdle];
+        [player runSyncOnQueue:^{ [player detachTestOutput]; }];
+        method_setImplementation(physical, oldRead);
+        method_setImplementation(route, oldCheck);
+        imp_removeBlock(read);
+        imp_removeBlock(check);
+    }
+}
 @end

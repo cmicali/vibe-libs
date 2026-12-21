@@ -12,6 +12,7 @@
 //
 
 #import "AudioVoiceBus.h"
+#import "AudioVarispeed.h"
 
 #import <os/lock.h>
 #include <stdatomic.h>
@@ -20,7 +21,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 enum {
     kVoiceSlots = 8,
-    kMaxBusChannels = 8,
+    kMaxBusChannels = kVibeRenderMaxChannels,
     kDecodeChunkFrames = 4096,
     // A voice goes live with this much buffered: one chunk, so a start costs
     // one decode and one IO cycle. Fills yield after each chunk so voices

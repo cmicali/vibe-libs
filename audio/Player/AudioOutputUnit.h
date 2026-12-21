@@ -94,6 +94,11 @@ typedef OSStatus (*VibeOutputRenderProc)(void * _Nullable refCon, const AudioTim
 - (void)clearCounters;
 
 #if TARGET_OS_OSX
+// A bind or configure can finish after the player has announced playback.
+// The handler runs on the unit's queue once all queued map reads finish.
+@property (nonatomic, readonly) BOOL channelMapPending;
+@property (nonatomic, copy, nullable) dispatch_block_t channelMapReadyHandler;
+
 // Stopped only. Sets kAudioOutputUnitProperty_CurrentDevice on the unit's
 // queue, so it never refuses at once: a refusal fails the next start.
 - (void)bindToDevice:(AudioDeviceID)deviceID;

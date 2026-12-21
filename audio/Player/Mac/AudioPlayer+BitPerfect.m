@@ -419,7 +419,10 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
     report.fileGainScaled = _currentFileGain != kVibeFileGainUnity;
     AudioDevice *device = _bitPerfectWanted ? [self eligibleRequestedDeviceOnQueue] : nil;
     report.eligibleDevice = (device != nil);
-    if (device && (AudioDeviceID)device.deviceId == _preparedDeviceID) {
+    // A pending map says nothing about channel conversion. Stay idle until
+    // the unit publishes the map, then check it against the current file.
+    BOOL pending = device && _outputUnit.channelMapPending;
+    if (!pending && device && (AudioDeviceID)device.deviceId == _preparedDeviceID) {
 #if VIBE_VERBOSE_LOGGING
         readDevice = YES;
 #endif
@@ -436,23 +439,12 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
         NSArray<NSNumber *> *channelMap = _outputUnit.channelMap;
         AVAudioFormat *mixerFormat = [self masterBusFormatOnQueue];
         BOOL surround = mixerFormat.channelCount == 6;
+        NSArray<NSNumber *> *speakerMap = surround ? _surroundMap : nil;
         if (surround) {
-            // The control reads cover the first sourceChannels outputs in
-            // the prepared stream. Prove that exact set, even if reordered.
             AVAudioChannelLayout *layout = file.processingFormat.channelLayout;
             BOOL known = channels == 2 || (channels == 6 && layout.channelCount == 6
                     && [CoreAudioUtil surroundMapForLayout:layout.layout] != nil);
-            if (known && [channelMap isEqual:_surroundMap]) {
-                NSMutableArray *ordered = [NSMutableArray arrayWithCapacity:channelMap.count];
-                unsigned next = 0;
-                for (NSNumber *speaker in channelMap) {
-                    [ordered addObject:speaker.unsignedIntValue < channels ? @(next++) : @(-1)];
-                }
-                channelMap = ordered;
-            }
-            else {
-                channelMap = nil;
-            }
+            if (!known || !speakerMap) channelMap = nil;
         }
         BOOL readControls = !controlsCached;
         BOOL readOwner = NO;
@@ -469,7 +461,7 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
                                                       channels:channels inStream:stream forDeviceID:prepared];
             }
             mapPreserves = channels > 0 && [CoreAudioUtil channelMap:channelMap preservesChannels:channels inStream:stream
-                                                physicalChannelCount:devicePhysical.mChannelsPerFrame];
+                                                physicalChannelCount:devicePhysical.mChannelsPerFrame speakerMap:speakerMap];
         } within:kDeviceReadWaitSeconds late:nil];
         // A read that timed out is still writing its results: none is looked at.
         BOOL readFormat = answered && formatRead;
@@ -538,7 +530,7 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
     }
 #endif
     os_unfair_lock_lock(&_stateLock);
-    report.hasTrack = _bitPerfectWanted && _state == VibePlayerStatePlaying;
+    report.hasTrack = _bitPerfectWanted && !pending && _state == VibePlayerStatePlaying;
     report.status = VibeBitPerfectFold(report);
     BOOL changed = !VibeBitPerfectReportsEqual(_bitPerfectReport, report);
     _bitPerfectReport = report;

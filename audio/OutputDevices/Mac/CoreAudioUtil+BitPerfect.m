@@ -25,12 +25,25 @@ BOOL VibeReadStartingChannel(AudioStreamID stream, UInt32 *firstChannel) {
 
 + (BOOL)channelMap:(NSArray<NSNumber *> *)map preservesChannels:(UInt32)channels
           inStream:(AudioStreamID)stream physicalChannelCount:(UInt32)physicalChannels {
+    return [self channelMap:map preservesChannels:channels inStream:stream physicalChannelCount:physicalChannels
+                speakerMap:nil];
+}
+
++ (BOOL)channelMap:(NSArray<NSNumber *> *)map preservesChannels:(UInt32)channels
+          inStream:(AudioStreamID)stream physicalChannelCount:(UInt32)physicalChannels
+       speakerMap:(NSArray<NSNumber *> *)speakerMap {
+    if (speakerMap && ![map isEqual:speakerMap]) return NO;
     if (map.count == 0 || channels == 0) return NO;
     UInt32 firstChannel = 0;
     if (!VibeReadStartingChannel(stream, &firstChannel)) return NO;
     SInt32 *entries = calloc(map.count, sizeof(SInt32));
     if (!entries) return NO;
-    for (NSUInteger i = 0; i < map.count; i++) entries[i] = map[i].intValue;
+    SInt32 next = 0;
+    for (NSUInteger i = 0; i < map.count; i++) {
+        SInt32 speaker = map[i].intValue;
+        // On a verified 5.1 map, stereo drives only the two front speakers.
+        entries[i] = speakerMap ? ((UInt32)speaker < channels ? next++ : -1) : speaker;
+    }
     BOOL preserves = VibeBitPerfectChannelMapPreservesSource(entries, (UInt32)map.count, channels,
                                                             firstChannel, physicalChannels);
     free(entries);

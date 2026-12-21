@@ -96,6 +96,11 @@ NS_ASSUME_NONNULL_BEGIN
 // prepared stream in order, with every unused output silent.
 + (BOOL)channelMap:(nullable NSArray<NSNumber *> *)map preservesChannels:(UInt32)channels
           inStream:(AudioStreamID)stream physicalChannelCount:(UInt32)physicalChannels;
+// A known speaker permutation may reorder those outputs. The same set of
+// channels must still be covered by the prepared stream's control reads.
++ (BOOL)channelMap:(nullable NSArray<NSNumber *> *)map preservesChannels:(UInt32)channels
+          inStream:(AudioStreamID)stream physicalChannelCount:(UInt32)physicalChannels
+       speakerMap:(nullable NSArray<NSNumber *> *)speakerMap;
 
 // Optional output controls. Missing controls mean unity volume, centered
 // balance (0.5), or unmuted; a failed read of a present control returns NO.

@@ -15,6 +15,11 @@ static size_t VibeLayoutSize(UInt32 count) {
     return offsetof(AudioChannelLayout, mChannelDescriptions) + count * sizeof(AudioChannelDescription);
 }
 
+static BOOL VibeLayoutFits(const AudioChannelLayout *layout, UInt32 size) {
+    return size >= VibeLayoutSize(0) && layout->mNumberChannelDescriptions <= 256
+            && size >= VibeLayoutSize(layout->mNumberChannelDescriptions);
+}
+
 @implementation CoreAudioUtil
 
 + (NSArray<NSNumber *> *)surroundMapForLayout:(const AudioChannelLayout *)layout {
@@ -30,8 +35,7 @@ static size_t VibeLayoutSize(UInt32 count) {
         expanded = [NSMutableData dataWithLength:size];
         if (AudioFormatGetProperty(property, sizeof(value), &value, &size, expanded.mutableBytes) != noErr) return nil;
         layout = expanded.bytes;
-        if (size < VibeLayoutSize(0) || layout->mNumberChannelDescriptions > 256
-                || size < VibeLayoutSize(layout->mNumberChannelDescriptions)) return nil;
+        if (!VibeLayoutFits(layout, size)) return nil;
     }
     UInt32 count = layout->mNumberChannelDescriptions;
     if (count < 6 || count > 256) return nil;
@@ -73,11 +77,9 @@ static size_t VibeLayoutSize(UInt32 count) {
     if (AudioObjectGetPropertyDataSize(deviceID, &address, 0, NULL, &size) != noErr
             || size < VibeLayoutSize(0) || size > VibeLayoutSize(256)) return nil;
     NSMutableData *data = [NSMutableData dataWithLength:size];
-    if (AudioObjectGetPropertyData(deviceID, &address, 0, NULL, &size, data.mutableBytes) != noErr
-            || size < VibeLayoutSize(0)) return nil;
+    if (AudioObjectGetPropertyData(deviceID, &address, 0, NULL, &size, data.mutableBytes) != noErr) return nil;
     const AudioChannelLayout *layout = data.bytes;
-    if (layout->mNumberChannelDescriptions > 256
-            || size < VibeLayoutSize(layout->mNumberChannelDescriptions)) return nil;
+    if (!VibeLayoutFits(layout, size)) return nil;
     NSArray *map = [self surroundMapForLayout:layout];
     if (!map) return nil;
     UInt32 channels = 0;

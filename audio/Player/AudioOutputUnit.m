@@ -173,6 +173,7 @@ static const UInt32 kVibeLatencySelectorCount = sizeof(kVibeLatencySelectors) / 
     // Player-queue confined: the state the queued HAL work is headed for.
 #if TARGET_OS_OSX
     AudioDeviceID _deviceID;
+    _Atomic uint32_t _pendingChannelMaps;
 #endif
     AVAudioFormat *_format;
     BOOL _running;
@@ -366,10 +367,31 @@ static double VibeMillisecondsSinceUptime(uint64_t began) {
 #pragma mark Player-queue API
 
 #if TARGET_OS_OSX
+- (BOOL)channelMapPending {
+    return atomic_load(&_pendingChannelMaps) != 0;
+}
+#endif
+
+- (void)enqueueFormatChange:(dispatch_block_t)change {
+#if TARGET_OS_OSX
+    dispatch_block_t ready = self.channelMapReadyHandler;
+    atomic_fetch_add(&_pendingChannelMaps, 1);
+    dispatch_async(_halQueue, ^{
+        // A failed read must not leave the previous route looking verified.
+        self.channelMap = nil;
+        change();
+        if (atomic_fetch_sub(&self->_pendingChannelMaps, 1) == 1 && ready) ready();
+    });
+#else
+    dispatch_async(_halQueue, change);
+#endif
+}
+
+#if TARGET_OS_OSX
 - (void)bindToDevice:(AudioDeviceID)deviceID {
     NSParameterAssert(!_running);
     _deviceID = deviceID;
-    dispatch_async(_halQueue, ^{ [self halBindToDevice:deviceID]; });
+    [self enqueueFormatChange:^{ [self halBindToDevice:deviceID]; }];
 }
 
 - (void)forgetDevice {
@@ -386,10 +408,10 @@ static double VibeMillisecondsSinceUptime(uint64_t began) {
     NSParameterAssert(format.commonFormat == AVAudioPCMFormatFloat32 && !format.interleaved && format.channelCount > 0);
     _format = format;
     NSArray *map = self.requestedChannelMap;
-    dispatch_async(_halQueue, ^{
+    [self enqueueFormatChange:^{
         self->_halSpeakerMap = map;
         [self halConfigureFormat:format renderProc:renderProc refCon:refCon];
-    });
+    }];
 }
 
 - (void)start {
