@@ -10,6 +10,7 @@
 #import "CoreAudioUtil.h"
 #import "HelperMacros.h"
 #import "OutputFormatRules.h"
+#import "SpeakerFallbackRules.h"
 #import "VibeMacros.h"
 #import <AudioToolbox/AudioToolbox.h>
 
@@ -124,6 +125,7 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
     }
     [self followOutputDeviceRateOnQueue];
     [[AudioDeviceManager sharedInstance] addObserver:self];
+    _boundRoute = [AudioDeviceManager.sharedInstance outputDeviceForId:deviceID];
     // First-use HAL discovery stays off the player queue: the output starts
     // on System Output, and the async snapshot applies the saved preference.
     [self resolvePendingSavedOutputDeviceOnQueue];
@@ -204,6 +206,15 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
             [self abandonBitPerfectForVanishedDeviceOnQueue];
             [self retainVanishedOutputDeviceIntentOnQueue];
             [self setOutputDeviceOnQueue:-1];
+        }
+        else {
+            AudioDeviceID bound = self->_boundRoute ? (AudioDeviceID)self->_boundRoute.deviceId
+                    : self->_outputUnit.deviceID;
+            AudioDevice *route = [AudioDeviceManager.sharedInstance outputDeviceForId:bound];
+            if (route) {
+                [self checkSpeakerFallbackOnQueue:route userSelected:NO];
+                self->_boundRoute = route;
+            }
         }
         [self resolvePendingSavedOutputDeviceOnQueue];
     });
@@ -588,7 +599,7 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
     _bitPerfectWanted = bitPerfectOutput;
     BOOL previousExclusive = _exclusiveOutputWanted;
     _exclusiveOutputWanted = exclusiveOutput;
-    BOOL didBind = [self setOutputDeviceOnQueue:outputDeviceID];
+    BOOL didBind = [self setOutputDeviceOnQueue:outputDeviceID userSelected:YES];
     if (self.currentlyRequestedAudioDeviceId != outputDeviceID) {
         _bitPerfectWanted = previousBitPerfect;
         _exclusiveOutputWanted = previousExclusive;
@@ -721,15 +732,28 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
     return YES;
 }
 
+- (void)checkSpeakerFallbackOnQueue:(AudioDevice *)route userSelected:(BOOL)userSelected {
+    if (_boundRoute && VibeShouldPauseForSpeakerFallback(_boundRoute.isBuiltInSpeaker,
+                                                         route.isBuiltInSpeaker, userSelected)) {
+        [self parkPlaybackForMissingOutputDeviceOnQueue];
+    }
+}
+
 - (BOOL)setOutputDeviceOnQueue:(NSInteger)outputDeviceID {
+    return [self setOutputDeviceOnQueue:outputDeviceID userSelected:NO];
+}
+
+- (BOOL)setOutputDeviceOnQueue:(NSInteger)outputDeviceID userSelected:(BOOL)userSelected {
     if (_terminating) return NO;
 
     LogDebug(@"setOutputDevice: %@", @(outputDeviceID));
 
     AudioDeviceID newDeviceID = kAudioObjectUnknown;
+    AudioDevice *destination = nil;
     NSArray<AudioDevice *> *devices = nil;
     if (outputDeviceID >= 0) {
         newDeviceID = (AudioDeviceID)outputDeviceID;
+        destination = [AudioDeviceManager.sharedInstance outputDeviceForId:newDeviceID];
     }
     else {
         // TRAP: the default comes from the manager's snapshot, which it
@@ -738,6 +762,7 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
         devices = AudioDeviceManager.sharedInstance.cachedOutputDevices;
         for (AudioDevice *device in devices) {
             if (device.isSystemDefault) {
+                destination = device;
                 newDeviceID = (AudioDeviceID)device.deviceId;
                 break;
             }
@@ -780,6 +805,7 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
         return NO;
     }
 
+    [self checkSpeakerFallbackOnQueue:destination userSelected:userSelected];
     AudioDeviceID currentDeviceID = [self activeOutputDeviceID];
 
     LogWarn(@"AudioPlayer: rebind current: %@ new: %@%@", @(currentDeviceID), @(newDeviceID),
@@ -801,12 +827,12 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
         }
     }
 
+    _boundRoute = destination;
     self.currentlyRequestedAudioDeviceId = outputDeviceID;
     if (outputDeviceID >= 0) {
-        AudioDevice *committed = [[AudioDeviceManager sharedInstance] outputDeviceForId:newDeviceID];
-        _boundDeviceUID = committed.uid;
-        _boundDeviceModelUID = committed.modelUID;
-        _boundDeviceName = committed.name;
+        _boundDeviceUID = destination.uid;
+        _boundDeviceModelUID = destination.modelUID;
+        _boundDeviceName = destination.name;
     }
     else {
         // A vanished preference lives in the pending slot now.

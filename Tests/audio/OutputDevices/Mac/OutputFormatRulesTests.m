@@ -1,6 +1,8 @@
 #import <XCTest/XCTest.h>
 
 #import "OutputFormatRules.h"
+#import "SpeakerFallbackRules.h"
+#import "AudioDevice.h"
 #import "CoreAudioUtilInternal.h"
 
 static AudioStreamBasicDescription VibePCM(double rate, UInt32 bits, BOOL isFloat) {
@@ -88,6 +90,29 @@ static OSStatus ReadTestLevel(AudioObjectID device, const AudioObjectPropertyAdd
 }
 
 @implementation OutputFormatRulesTests
+
+- (void)testSpeakerFallback {
+    XCTAssertTrue(VibeShouldPauseForSpeakerFallback(NO, YES, NO));
+    XCTAssertFalse(VibeShouldPauseForSpeakerFallback(NO, NO, NO));
+    XCTAssertFalse(VibeShouldPauseForSpeakerFallback(YES, NO, NO)); // Plugging in headphones.
+    XCTAssertFalse(VibeShouldPauseForSpeakerFallback(YES, YES, NO));
+    for (NSNumber *from in @[@NO, @YES]) {
+        for (NSNumber *to in @[@NO, @YES]) {
+            XCTAssertFalse(VibeShouldPauseForSpeakerFallback(from.boolValue, to.boolValue, YES));
+        }
+    }
+}
+
+- (void)testSpeakerIdentityIgnoresTheName {
+    AudioDevice *(^device)(UInt32, UInt32) = ^(UInt32 transport, UInt32 source) {
+        return [[AudioDevice alloc] initWithName:@"A" uid:@"a" modelUID:@"" deviceId:1
+                                isSystemDefault:YES transportType:transport outputDataSource:source];
+    };
+    XCTAssertTrue(device(kAudioDeviceTransportTypeBuiltIn, 'ispk').isBuiltInSpeaker);
+    XCTAssertFalse(device(kAudioDeviceTransportTypeBuiltIn, 'hdpn').isBuiltInSpeaker);
+    XCTAssertFalse(device(kAudioDeviceTransportTypeBuiltIn, 0).isBuiltInSpeaker);
+    XCTAssertFalse(device(kAudioDeviceTransportTypeUSB, 'ispk').isBuiltInSpeaker);
+}
 
 // A Bluetooth output with no main level. Its channel dB reads stay at
 // maximum while the scalar and the driver's conversion follow system volume.

@@ -19,6 +19,14 @@ NS_ASSUME_NONNULL_BEGIN
              isSystemDefault:(BOOL)isSystemDefault
                transportType:(UInt32)transportType;
 
+- (instancetype)initWithName:(NSString *)name
+                         uid:(NSString *)uid
+                    modelUID:(NSString *)modelUID
+                    deviceId:(NSInteger)deviceId
+             isSystemDefault:(BOOL)isSystemDefault
+               transportType:(UInt32)transportType
+            outputDataSource:(UInt32)outputDataSource;
+
 // No model identifier; for the host-less suite's fixtures.
 - (instancetype)initWithName:(NSString *)name
                          uid:(NSString *)uid
@@ -38,9 +46,13 @@ NS_ASSUME_NONNULL_BEGIN
 @property (readonly)       BOOL isSystemDefault;
 // kAudioDeviceTransportType*, or kAudioDeviceTransportTypeUnknown when the
 // read failed. An optional refinement: it never decides whether the device
-// is listed, only whether bit-perfect output may drive it (OutputFormatRules.h).
+// is listed.
 // Identity stays deviceId alone.
 @property (readonly)       UInt32 transportType;
+// Zero when the device reports no output source.
+@property (readonly)       UInt32 outputDataSource;
+
+@property (readonly)       BOOL isBuiltInSpeaker;
 
 @end
 
