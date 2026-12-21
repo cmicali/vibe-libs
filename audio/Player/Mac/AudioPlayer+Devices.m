@@ -36,7 +36,7 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
         if (known) device[@"uid"] = known.uid;
         device[@"channels"] = @(_outputUnit.format.channelCount);
         NSArray *map = _outputUnit.channelMap;
-        if (_surroundMap && [map isEqual:_surroundMap]) device[@"speakerLayout"] = @"surround51";
+        if (_surroundMap && [map isEqual:_surroundMap]) device[@"speakerLayout"] = kVibeSpeakerLayoutSurround51;
         if (map) device[@"channelMap"] = map;
         device[@"latencySeconds"] = @(_outputUnit.presentationLatency); // the device's own: its latency, safety offset and stream latency
         device[@"preparedForBitPerfect"] = @(_preparedDeviceID == deviceID);

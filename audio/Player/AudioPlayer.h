@@ -24,6 +24,10 @@ NS_ASSUME_NONNULL_BEGIN
 @class AudioFX;
 @class AudioLoadingConfiguration;
 
+// An audio path stage's speakerLayout when it plays to 5.1 speakers
+// (audioPathSnapshot). A stage with no named layout has no speakerLayout.
+extern NSString *const kVibeSpeakerLayoutSurround51;
+
 @interface AudioPlayer : NSObject
 
 @property (nullable, weak) id <AudioPlayerDelegate> delegate;

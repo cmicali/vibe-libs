@@ -41,6 +41,8 @@ static const NSTimeInterval kBufferingGraceSeconds = 0.25;
 // Marks _queue, so runSyncOnQueue: can tell it is already on this player's.
 static void *const kAudioPlayerQueueKey = (void *)&kAudioPlayerQueueKey;
 
+NSString *const kVibeSpeakerLayoutSurround51 = @"surround51";
+
 VibeAudioFileOpener const VibePlayerFileOpener =
         ^AudioFileHandle *(NSURL *url, BOOL (^interrupted)(void), NSError **error) {
     return [[AudioFileHandle alloc] initForReading:url interleaved:NO interrupted:interrupted error:error];
