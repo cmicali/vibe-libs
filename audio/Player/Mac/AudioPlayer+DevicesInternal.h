@@ -48,6 +48,7 @@ static const NSTimeInterval kDeviceReadWaitSeconds = 0.5;
     // The bound device's output volume and its stream's physical format,
     // watched in every mode for dither's depth and loudness compensation's
     // level. One block on the device's output controls and on the stream.
+    NSArray<NSNumber *>    *_surroundMap;
     AudioObjectPropertyListenerBlock _outputFactsListener;
     AudioDeviceID           _outputFactsDeviceID;
     AudioStreamID           _outputFactsStreamID;

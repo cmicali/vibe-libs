@@ -220,6 +220,7 @@ static inline AudioTimeStamp VibeStampRead(const VibeVoiceStamp *field) {
     AVAudioPCMBuffer *readBuffer;    // the file's processing format
     AVAudioPCMBuffer *mixBuffer;     // the bus's channels at the file's rate, what a resampler takes after the mix
     AVAudioPCMBuffer *stageBuffer;   // the bus format, what the ring takes; one per slot for the bus's life
+    BOOL routesOnly;                 // a permutation or silent extra outputs need no dither
     BOOL chunkConverted;             // conversion of the samples now in stageBuffer
     NSData *mixMap;                  // Float32[source channels][bus channels], when channel counts or layouts differ
     NSError *failure;               // decoder writes, queue reads under _tableLock

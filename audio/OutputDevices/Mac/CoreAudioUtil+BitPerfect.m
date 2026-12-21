@@ -305,6 +305,10 @@ static const AudioObjectPropertyAddress kVibeHogModeAddress = {
     kAudioDevicePropertyHogMode, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain
 };
 
+static const AudioObjectPropertyAddress kVibeSpeakersAddress = {
+    kAudioDevicePropertyPreferredChannelLayout, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain
+};
+
 + (BOOL)addBoundDeviceListener:(AudioObjectPropertyListenerBlock)listener
                         queue:(dispatch_queue_t)queue
                   forDeviceID:(AudioDeviceID)deviceID {
@@ -318,6 +322,10 @@ static const AudioObjectPropertyAddress kVibeHogModeAddress = {
             AudioObjectRemovePropertyListenerBlock(deviceID, &kVibeNominalRateAddress, queue, listener);
         }
     }
+    if (status == noErr) {
+        // Optional on stereo devices.
+        AudioObjectAddPropertyListenerBlock(deviceID, &kVibeSpeakersAddress, queue, listener);
+    }
     if (status != noErr) {
         LogWarn(@"CoreAudioUtil: bound device listener on %u failed (OSStatus %d)", deviceID, (int)status);
     }
@@ -328,6 +336,7 @@ static const AudioObjectPropertyAddress kVibeHogModeAddress = {
                            queue:(dispatch_queue_t)queue
                      forDeviceID:(AudioDeviceID)deviceID {
     OSStatus rate = AudioObjectRemovePropertyListenerBlock(deviceID, &kVibeNominalRateAddress, queue, listener);
+    AudioObjectRemovePropertyListenerBlock(deviceID, &kVibeSpeakersAddress, queue, listener);
     OSStatus hog = AudioObjectRemovePropertyListenerBlock(deviceID, &kVibeHogModeAddress, queue, listener);
     return (rate == noErr || rate == kAudioHardwareBadObjectError)
             && (hog == noErr || hog == kAudioHardwareBadObjectError);

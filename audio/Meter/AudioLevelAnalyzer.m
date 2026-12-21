@@ -8,7 +8,7 @@
 
 #import <Accelerate/Accelerate.h>
 
-enum { kMaximumAnalyzedChannels = 2 };
+enum { kMaximumAnalyzedChannels = kVibeMaximumAnalyzedChannels };
 enum { kMaximumFFTSize = 8192, kLog2MaximumFFTSize = 13 };
 
 struct VibeAudioLevelAnalyzer {
@@ -50,9 +50,9 @@ VibeAudioLevelAnalyzer *VibeAudioLevelAnalyzerCreate(
                 && normalizationMode != VibeAudioLevelNormalizationModeBalancedSpectrum)) {
         return NULL;
     }
-    // Window + two input lanes + windowed + the real FFT's three half-sized
+    // Window + input lanes + windowed + the real FFT's three half-sized
     // arrays. One checked allocation keeps every render-thread pointer stable.
-    size_t floatCount = kMaximumFFTSize * 4 + (kMaximumFFTSize / 2) * 3;
+    size_t floatCount = kMaximumFFTSize * (2 + kMaximumAnalyzedChannels) + (kMaximumFFTSize / 2) * 3;
     if (floatCount > (SIZE_MAX - sizeof(VibeAudioLevelAnalyzer)) / sizeof(float)) {
         return NULL;
     }

@@ -5,7 +5,7 @@ Live band levels from inside a render, only while someone looks. It depends on `
 | File | Owns |
 | --- | --- |
 | `AudioLevelMeter.{h,m}` | the meter: the render's entry `VibeLevelMeterRender`, its ~100 ms publication cadence, the lifetime of one publisher session, `remove`, and the signal probe |
-| `AudioLevelAnalyzer.{h,m}` | the preallocated FFT, window accumulation, stereo-power combination, and the mode's summary across windows. No publication or view knowledge |
+| `AudioLevelAnalyzer.{h,m}` | the preallocated FFT, window accumulation, power averaged across up to eight channels, and the mode's summary across windows. No publication or view knowledge |
 | `AudioLevelPublisher.{h,m}` | the coherent snapshot that lives as long as its host, session validity, and the monotonic sequence a display reads |
 | `AudioLevelPublisherInternal.h` | the narrow meter-session writer API and the publisher's state. Display clients never import it |
 | `AudioLevelMath.h` | tested numeric decisions: cadence, band edges, energy scaling, normalization, and level mapping |

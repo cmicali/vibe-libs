@@ -149,7 +149,8 @@ static OSStatus VibeMasterBusRenderSlice(VibeMasterBus *master, const AudioTimeS
     }
     // Both stages run before the meter, so a level display shows what is heard.
     VibeListeningStage *listening = atomic_load_explicit(&master->listening, memory_order_seq_cst);
-    float *buffers[2] = { list->mBuffers[0].mData, list->mBuffers[channels - 1].mData };
+    float *buffers[kVibeRenderMaxChannels];
+    for (uint32_t c = 0; c < channels; c++) buffers[c] = list->mBuffers[c].mData;
     BOOL hasListening = listening && VibeListeningStageChannels(listening) == channels;
     if (hasListening) {
         processed |= VibeListeningStageRender(listening, buffers, frames);
@@ -205,7 +206,7 @@ OSStatus VibeMasterBusRender(void *context, const AudioTimeStamp *hostStamp, UIn
     OSStatus status = noErr;
     uint32_t channels = VibeMasterBusChannels(master);
     BOOL usable = atomic_load_explicit(&master->gate, memory_order_seq_cst) && data && frames > 0
-            && channels > 0 && data->mNumberBuffers >= channels;
+            && channels > 0 && channels <= kVibeRenderMaxChannels && data->mNumberBuffers >= channels;
     for (UInt32 c = 0; usable && c < channels; c++) {
         usable = data->mBuffers[c].mData != NULL;
     }

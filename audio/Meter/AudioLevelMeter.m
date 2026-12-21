@@ -14,8 +14,7 @@
 
 _Static_assert(__atomic_always_lock_free(sizeof(double), 0), "Signal snapshots require lock-free 64-bit atomics");
 
-// The analyzer keeps at most the stereo pair.
-enum { kMeterChannels = 2 };
+enum { kMeterChannels = kVibeMaximumAnalyzedChannels };
 
 struct VibeLevelMeter {
     VibeAudioLevelAnalyzer *analyzer;
@@ -167,7 +166,8 @@ void VibeLevelMeterRender(VibeLevelMeter *meter, float * _Nonnull const * _Nonnu
     while (consumed < frames) {
         uint32_t room = meter->target - meter->fill;
         uint32_t take = frames - consumed < room ? frames - consumed : room;
-        float *slice[kMeterChannels] = { channels[0] + consumed, channels[analyzed - 1] + consumed };
+        float *slice[kMeterChannels];
+        for (UInt32 c = 0; c < analyzed; c++) slice[c] = channels[c] + consumed;
         VibeAudioLevelAnalyzerConsume(meter->analyzer, slice, analyzed, take);
         meter->fill += take;
         consumed += take;

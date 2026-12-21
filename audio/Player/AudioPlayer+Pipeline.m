@@ -153,7 +153,7 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
             }
         });
     }
-    atomic_store_explicit(&_masterBus->channels, format.channelCount < 2 ? 1 : 2, memory_order_relaxed);
+    atomic_store_explicit(&_masterBus->channels, format.channelCount, memory_order_relaxed);
     mach_timebase_info_data_t timebase = {0};
     mach_timebase_info(&timebase);
     atomic_store_explicit(&_masterBus->hostTicksPerFrame, 1e9 * timebase.denom / ((double)timebase.numer * format.sampleRate),
@@ -170,7 +170,7 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
 }
 
 - (BOOL)fxWantedOnQueue {
-    return _fxEnabled && ![self bitPerfectOnQueue];
+    return _fxEnabled && _masterFormat.channelCount == 2 && ![self bitPerfectOnQueue];
 }
 
 // The chain is in the render only while it is connected: the pointer is
@@ -694,6 +694,14 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
 #endif
     VibeListeningSettings *settings = self.listening;
     uint32_t channels = VibeMasterBusChannels(_masterBus);
+    if (channels > 2 && settings.channelsChangeSamples) {
+        VibeMutableListeningSettings *speakers = [settings mutableCopy];
+        speakers.crossfeed = VibeCrossfeedOff;
+        speakers.mono = NO;
+        speakers.swapChannels = NO;
+        speakers.balance = 0;
+        settings = [speakers copy];
+    }
     VibeListeningStage *listening = atomic_load_explicit(&_masterBus->listening, memory_order_relaxed);
     BOOL fits = listening && VibeListeningStageChannels(listening) == channels
             && VibeListeningStageSampleRate(listening) == format.sampleRate;

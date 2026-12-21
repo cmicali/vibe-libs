@@ -81,6 +81,8 @@ typedef OSStatus (*VibeOutputRenderProc)(void * _Nullable refCon, const AudioTim
 // after the last bind or configure; nil before one, or when unreadable. For
 // the bit-perfect report, which must not wait on the unit's queue.
 @property (atomic, copy, readonly, nullable) NSArray<NSNumber *> *channelMap;
+// On the player queue, before configuring the stopped unit. nil uses the default map.
+@property (nonatomic, copy, nullable) NSArray<NSNumber *> *requestedChannelMap;
 // IO cycles the proc could not render, so silence was written. Cumulative.
 @property (nonatomic, readonly) uint64_t dropouts;
 // The callback's cost over the cycles the gate was open, in microseconds.

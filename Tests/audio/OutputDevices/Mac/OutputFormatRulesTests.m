@@ -91,6 +91,27 @@ static OSStatus ReadTestLevel(AudioObjectID device, const AudioObjectPropertyAdd
 
 @implementation OutputFormatRulesTests
 
+- (void)testSurroundRoutesByLabelAndRefusesAmbiguousSpeakers {
+    AudioChannelLayout layout = { .mChannelLayoutTag = kAudioChannelLayoutTag_MPEG_5_1_B };
+    XCTAssertEqualObjects([CoreAudioUtil surroundMapForLayout:&layout], (@[@0,@1,@4,@5,@2,@3]));
+    layout.mChannelLayoutTag = kAudioChannelLayoutTag_UseChannelBitmap;
+    layout.mChannelBitmap = 0x3f;
+    XCTAssertEqualObjects([CoreAudioUtil surroundMapForLayout:&layout], (@[@0,@1,@2,@3,@4,@5]));
+    layout.mChannelLayoutTag = kAudioChannelLayoutTag_DiscreteInOrder | 6;
+    XCTAssertNil([CoreAudioUtil surroundMapForLayout:&layout]);
+
+    AudioChannelLayout *device = calloc(1, offsetof(AudioChannelLayout, mChannelDescriptions) + 8 * sizeof(AudioChannelDescription));
+    device->mNumberChannelDescriptions = 8;
+    AudioChannelLabel labels[] = { kAudioChannelLabel_Unused, kAudioChannelLabel_Right, kAudioChannelLabel_Left,
+        kAudioChannelLabel_LFEScreen, kAudioChannelLabel_Center, kAudioChannelLabel_Unused,
+        kAudioChannelLabel_RightSurround, kAudioChannelLabel_LeftSurround };
+    for (unsigned i = 0; i < 8; i++) device->mChannelDescriptions[i].mChannelLabel = labels[i];
+    XCTAssertEqualObjects([CoreAudioUtil surroundMapForLayout:device], (@[@-1,@1,@0,@3,@2,@-1,@5,@4]));
+    device->mChannelDescriptions[0].mChannelLabel = kAudioChannelLabel_Left;
+    XCTAssertNil([CoreAudioUtil surroundMapForLayout:device]);
+    free(device);
+}
+
 - (void)testSpeakerFallback {
     XCTAssertTrue(VibeShouldPauseForSpeakerFallback(NO, YES, NO));
     XCTAssertFalse(VibeShouldPauseForSpeakerFallback(NO, NO, NO));

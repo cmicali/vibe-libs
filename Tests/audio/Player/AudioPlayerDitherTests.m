@@ -24,6 +24,58 @@
 
 @implementation AudioPlayerDitherTests
 
+- (void)startSurroundPlayer {
+    AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
+            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+    _player = [[AudioPlayer alloc] initForManualRendering:format enableFX:YES automatic:NO delegate:self];
+    [self settleUntil:^BOOL { return [self count:@"init"] == 1; }];
+}
+
+- (void)testSixSpeakersKeepTheirSamplesAcrossFileOrders {
+    [self startSurroundPlayer];
+    [_player debugSetOutputBits:24 deviceVolumeDecibels:0];
+    for (NSNumber *tag in @[@(kAudioChannelLayoutTag_MPEG_5_1_A), @(kAudioChannelLayoutTag_MPEG_5_1_B)]) {
+        AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
+                channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:tag.unsignedIntValue]];
+        AVAudioPCMBuffer *input = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:16384];
+        input.frameLength = input.frameCapacity;
+        unsigned orderB[] = {0, 1, 4, 5, 2, 3};
+        for (unsigned c = 0; c < 6; c++) {
+            unsigned speaker = tag.unsignedIntValue == kAudioChannelLayoutTag_MPEG_5_1_A ? c : orderB[c];
+            for (unsigned f = 0; f < input.frameLength; f++) {
+                input.floatChannelData[c][f] = f % 6 == speaker ? 0.25f : 0;
+            }
+        }
+        NSURL *url = [_temporary URLByAppendingPathComponent:[tag.stringValue stringByAppendingString:@".aif"]];
+        NSError *error = nil;
+        XCTAssertNotNil(VibeWriteFixture(url, input, &error), @"%@", error);
+        [self playTrack:[VibeTestTrack withURL:url]];
+        AVAudioPCMBuffer *out = [_player debugRenderFrames:8192 error:&error];
+        XCTAssertEqual(out.format.channelCount, 6u, @"%@", error);
+        for (unsigned f = 4096; f < out.frameLength; f++) {
+            for (unsigned c = 0; c < 6; c++) {
+                if (out.floatChannelData[c][f] != (f % 6 == c ? 0.25f : 0)) {
+                    XCTFail(@"%@ speaker %u frame %u played %g", tag, c, f, out.floatChannelData[c][f]);
+                    return;
+                }
+            }
+        }
+    }
+}
+
+- (void)testStereoUsesOnlyTheFrontPairOnSurround {
+    [self startSurroundPlayer];
+    [self playTrack:[VibeTestTrack withURL:_files[1]]];
+    NSError *error = nil;
+    AVAudioPCMBuffer *out = [_player debugRenderFrames:4096 error:&error];
+    XCTAssertEqual(out.format.channelCount, 6u, @"%@", error);
+    XCTAssertEqual(out.floatChannelData[0][2048], VibeCodedSample(1, 2048));
+    XCTAssertEqual(out.floatChannelData[1][2048], -VibeCodedSample(1, 2048));
+    for (unsigned c = 2; c < 6; c++) {
+        XCTAssertEqual(memcmp(out.floatChannelData[c], (float[4096]){0}, 4096 * sizeof(float)), 0);
+    }
+}
+
 - (void)makePlayerWithBitPerfect:(BOOL)bitPerfect {
     [self makePlayer];
     [_player setBitPerfectOutput:bitPerfect exclusiveOutput:NO enableFX:NO allowAnyDevice:NO];

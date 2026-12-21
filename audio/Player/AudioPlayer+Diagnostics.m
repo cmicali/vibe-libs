@@ -7,6 +7,9 @@
 #import "AudioPlayerInternal.h"
 #import "AudioFileFormat.h"
 #import "AudioFX.h"
+#if TARGET_OS_OSX
+#import "CoreAudioUtil.h"
+#endif
 #import "VibeMacros.h"
 #include <mach/mach_time.h>
 #if DEBUG
@@ -68,6 +71,12 @@ static NSString *VibeSampleFormatName(AVAudioFormat *format) {
                                 || asbd->mFormatID == kAudioFormatAppleLossless || asbd->mFormatID == kVibeAudioFormatMonkeysAudio);
         source[@"sampleRate"] = @(file.fileFormat.sampleRate);
         source[@"channels"] = @(file.fileFormat.channelCount);
+#if TARGET_OS_OSX
+        AVAudioChannelLayout *layout = file.processingFormat.channelLayout;
+        if (layout.channelCount == 6 && [CoreAudioUtil surroundMapForLayout:layout.layout]) {
+            source[@"speakerLayout"] = @"5.1";
+        }
+#endif
         if (file.dsdSampleRate > 0) {
             // The handle converts the DSD to the PCM the facts state.
             if (!wavpack) source[@"codec"] = VibeAudioFileFormatDSD;

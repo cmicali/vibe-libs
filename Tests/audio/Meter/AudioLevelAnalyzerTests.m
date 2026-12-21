@@ -654,6 +654,20 @@ static NSUInteger VibeTestAnalyze(VibeAudioLevelAnalyzer *analyzer, float *const
     VibeAudioLevelAnalyzerDestroy(fresh);
 }
 
+- (void)testSurroundOnlyToneReachesTheMeter {
+    VibeAudioLevelAnalyzer *analyzer = VibeAudioLevelAnalyzerCreate(48000, VibeAudioLevelNormalizationModeSharedSpectrum);
+    NSUInteger frames = VibeAudioLevelAnalyzerFFTSize(analyzer);
+    NSMutableData *tone = [NSMutableData dataWithLength:frames * sizeof(float)];
+    NSMutableData *silent = [NSMutableData dataWithLength:frames * sizeof(float)];
+    VibeTestFillTone(tone.mutableBytes, frames, 48000, 220, 0.5f);
+    float *zero = silent.mutableBytes;
+    float *channels[] = {zero, zero, zero, zero, zero, tone.mutableBytes};
+    float levels[kLevelBandCount] = {0};
+    XCTAssertEqual(VibeTestAnalyze(analyzer, channels, 6, frames, levels), 1u);
+    XCTAssertGreaterThan(levels[VibeTestStrongestBand(levels)], 0);
+    VibeAudioLevelAnalyzerDestroy(analyzer);
+}
+
 - (void)testAntiphaseStereoMatchesInPhaseStereo {
     const double sampleRate = 48000.0;
     VibeAudioLevelAnalyzer *inPhase = VibeAudioLevelAnalyzerCreate(

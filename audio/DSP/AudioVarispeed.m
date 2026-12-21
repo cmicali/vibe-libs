@@ -114,7 +114,7 @@ struct VibeVarispeed {
     // The history ring, of source frames: what the direct path plays while
     // an engage is prepared, then the source pulled ahead while the converter
     // is in the chain. Written only then.
-    float *ring[2];
+    float *ring[kVibeRenderMaxChannels];
     uint8_t *marks;
     uint32_t mask;
     uint64_t written;
@@ -130,11 +130,12 @@ struct VibeVarispeed {
 };
 
 VibeVarispeed *VibeVarispeedCreate(uint32_t channels, uint32_t maxFrames) {
+    if (!channels || channels > kVibeRenderMaxChannels) return NULL;
     VibeVarispeed *stage = calloc(1, sizeof(VibeVarispeed));
     if (!stage) {
         return NULL;
     }
-    stage->channels = channels < 2 ? 1 : 2;
+    stage->channels = channels;
     stage->history = (uint32_t)ceil(kVarispeedZeroCrossings * kVarispeedMaxRatio);
     atomic_init(&stage->ratio, 1.0);
     // The widest slice at the widest ratio, and the kernel's reach either side.
@@ -143,15 +144,15 @@ VibeVarispeed *VibeVarispeedCreate(uint32_t channels, uint32_t maxFrames) {
     while (capacity < reach) {
         capacity <<= 1;
     }
-    stage->ring[0] = calloc(capacity, 2 * sizeof(float) + 1);
+    stage->ring[0] = calloc(capacity, channels * sizeof(float) + 1);
     if (!stage->ring[0]) {
         free(stage);
         return NULL;
     }
     // TRAP: vDSP_vclr, not memset: clang drops a memset(0) after calloc (audio/Player's voice bus's pre-touch).
-    vDSP_vclr(stage->ring[0], 1, (vDSP_Length)capacity * 2);
-    stage->ring[1] = stage->ring[0] + capacity;
-    stage->marks = (uint8_t *)(stage->ring[1] + capacity);
+    vDSP_vclr(stage->ring[0], 1, (vDSP_Length)capacity * channels);
+    for (uint32_t c = 1; c < channels; c++) stage->ring[c] = stage->ring[c - 1] + capacity;
+    stage->marks = (uint8_t *)(stage->ring[channels - 1] + capacity);
     for (uint32_t i = 0; i < capacity; i += 4096) ((volatile uint8_t *)stage->marks)[i] = 0;
     stage->mask = capacity - 1;
     return stage;
@@ -284,10 +285,9 @@ static inline simd_double2 VibeVarispeedTaps(const double *r0, uint32_t taps, si
 // four rows around it, dotted with the ring around its position, which may
 // wrap. A mono stage reads its one channel twice, into its one buffer.
 static void VibeVarispeedConvert(VibeVarispeed *stage, const VibeVarispeedTable *table, double from, double to, UInt32 frames,
-                                 float *const out[2]) CA_REALTIME_API {
+                                 float *const *out) CA_REALTIME_API {
     double slope = (to - from) / frames;
     uint32_t half = table->half, taps = 2 * half, capacity = stage->mask + 1;
-    const float *left = stage->ring[0], *right = stage->ring[stage->channels - 1];
     uint64_t at = stage->index;
     double past = stage->fraction;
     for (UInt32 n = 0; n < frames; n++) {
@@ -297,10 +297,15 @@ static void VibeVarispeedConvert(VibeVarispeed *stage, const VibeVarispeedTable 
         simd_double4 cubic = { -mu * m1 * m2 * (1.0 / 6), p1 * m1 * m2 * 0.5, -p1 * mu * m2 * 0.5, p1 * mu * m1 * (1.0 / 6) };
         uint32_t start = (uint32_t)(at - half + 1) & stage->mask;
         uint32_t first = taps < capacity - start ? taps : capacity - start;
-        simd_double2 sum = VibeVarispeedTaps(row, taps, cubic, first, left + start, right + start)
-                + VibeVarispeedTaps(row + first, taps, cubic, taps - first, left, right);
-        out[0][n] = (float)sum.x;
-        out[1][n] = (float)sum.y;
+        // Every pair shares the same sample position and filter phase.
+        for (uint32_t c = 0; c < stage->channels; c += 2) {
+            uint32_t other = c + 1 < stage->channels ? c + 1 : c;
+            const float *left = stage->ring[c], *right = stage->ring[other];
+            simd_double2 sum = VibeVarispeedTaps(row, taps, cubic, first, left + start, right + start)
+                    + VibeVarispeedTaps(row + first, taps, cubic, taps - first, left, right);
+            out[c][n] = (float)sum.x;
+            out[other][n] = (float)sum.y;
+        }
         past += from + slope * (n + 1);
         uint64_t whole = (uint64_t)past;
         at += whole;
@@ -312,7 +317,7 @@ static void VibeVarispeedConvert(VibeVarispeed *stage, const VibeVarispeedTable 
 
 // `frames` between the ring from frame `at` and `outside`, into the ring or
 // out of it. The ring holds more than a slice.
-static void VibeVarispeedRingCopy(VibeVarispeed *stage, uint64_t at, float *const outside[2], UInt32 frames,
+static void VibeVarispeedRingCopy(VibeVarispeed *stage, uint64_t at, float *const *outside, UInt32 frames,
                                   BOOL intoRing, uint8_t *marks) CA_REALTIME_API {
     uint32_t capacity = stage->mask + 1, start = (uint32_t)at & stage->mask;
     UInt32 first = frames < capacity - start ? frames : capacity - start;
@@ -344,7 +349,10 @@ static OSStatus VibeVarispeedPull(VibeVarispeed *stage, VibeVarispeedMarkedInput
         uint32_t at = (uint32_t)stage->written & stage->mask;
         UInt32 count = until - stage->written < capacity - at ? (UInt32)(until - stage->written) : capacity - at;
         UInt32 bytes = count * (UInt32)sizeof(float);
-        VibeStereoBufferList span = { stage->channels, {{ 1, bytes, stage->ring[0] + at }, { 1, bytes, stage->ring[1] + at }} };
+        VibeStereoBufferList span = { stage->channels, {{0}} };
+        for (uint32_t c = 0; c < stage->channels; c++) {
+            span.mBuffers[c] = (AudioBuffer){ 1, bytes, stage->ring[c] + at };
+        }
         OSStatus pulled = input(context, stamp, count, (AudioBufferList *)&span, stage->marks + at);
         if (pulled != noErr) {
             status = pulled;
@@ -362,7 +370,7 @@ static OSStatus VibeVarispeedPull(VibeVarispeed *stage, VibeVarispeedMarkedInput
 // fold back. Up, a ratio the table has not caught up with waits for the next
 // slice. The source is pulled into the ring first, as far as the slice reads.
 static OSStatus VibeVarispeedConvertSlice(VibeVarispeed *stage, VibeVarispeedMarkedInputProc input, void *context,
-                                          const AudioTimeStamp *stamp, UInt32 frames, float *const out[2]) CA_REALTIME_API {
+                                          const AudioTimeStamp *stamp, UInt32 frames, float *const *out) CA_REALTIME_API {
     VibeVarispeedTable *table = atomic_load_explicit(&stage->table, memory_order_acquire);
     double from = stage->applied, to = atomic_load_explicit(&stage->ratio, memory_order_relaxed);
     if (table->stretch < from) {
@@ -401,9 +409,11 @@ OSStatus VibeVarispeedRender(VibeVarispeed *stage, VibeVarispeedInputProc input,
 OSStatus VibeVarispeedRenderMarked(VibeVarispeed *stage, VibeVarispeedMarkedInputProc input, void *context, const AudioTimeStamp *stamp,
                              UInt32 frames, AudioBufferList *out, uint8_t * _Nullable marks) CA_REALTIME_API {
     // The caller checked the buffers; the analyzer cannot see that.
-    float *channels[2] = { out->mBuffers[0].mData, out->mBuffers[stage->channels - 1].mData };
-    if (!channels[0] || !channels[1]) {
-        return noErr;
+    if (out->mNumberBuffers < stage->channels) return kAudio_ParamError;
+    float *channels[kVibeRenderMaxChannels];
+    for (uint32_t c = 0; c < stage->channels; c++) {
+        channels[c] = out->mBuffers[c].mData;
+        if (!channels[c]) return noErr;
     }
     BOOL wanted = atomic_load_explicit(&stage->wanted, memory_order_seq_cst) != 0;
     if (!wanted && atomic_load_explicit(&stage->engaged, memory_order_relaxed)) {

@@ -34,7 +34,10 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
         device[@"deviceId"] = @((NSInteger)deviceID);
         if (known) device[@"name"] = known.name;
         if (known) device[@"uid"] = known.uid;
-        device[@"channels"] = @(_outputUnit.format.channelCount); // what reaches the device: the unit's stereo pair on its channel map
+        device[@"channels"] = @(_outputUnit.format.channelCount);
+        NSArray *map = _outputUnit.channelMap;
+        if (_surroundMap && [map isEqual:_surroundMap]) device[@"speakerLayout"] = @"5.1";
+        if (map) device[@"channelMap"] = map;
         device[@"latencySeconds"] = @(_outputUnit.presentationLatency); // the device's own: its latency, safety offset and stream latency
         device[@"preparedForBitPerfect"] = @(_preparedDeviceID == deviceID);
         device[@"exclusive"] = @(_hoggedDeviceID == deviceID);
@@ -153,11 +156,17 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
     if (!_outputUnit) {
         return NO;
     }
-    if (_masterFormat.sampleRate == rate && _outputUnit.format.sampleRate == rate) {
+    NSArray *map = _surroundMap;
+    if (_masterFormat.sampleRate == rate && _outputUnit.format.sampleRate == rate
+            && _outputUnit.format.channelCount == (map ? 6 : 2)
+            && (map == _outputUnit.requestedChannelMap || [map isEqual:_outputUnit.requestedChannelMap])) {
         return YES;
     }
     [self stopOutputOnQueue];
-    AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate channels:2];
+    _outputUnit.requestedChannelMap = map;
+    AVAudioFormat *format = map ? [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate
+            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]]
+            : [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate channels:2];
     [_outputUnit configureFormat:format renderProc:VibeMasterBusRender refCon:_masterBus];
     [self setMasterBusFormatOnQueue:format];
     // TRAP: the segment stays at the old rate for the caller to reconcile,
@@ -331,6 +340,8 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
         LogError(@"AudioPlayer: not binding the output unit to device %u, which is gone", deviceID);
         return NO;
     }
+    // Binding a different device can reset AUHAL's channel map even at the same rate.
+    if (_surroundMap) _outputUnit.requestedChannelMap = nil;
     [_outputUnit bindToDevice:deviceID];
     [self watchBoundDeviceOnQueue:deviceID];
     return YES;
@@ -348,12 +359,14 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
     AudioObjectPropertyListenerBlock listener = [^(UInt32 count, const AudioObjectPropertyAddress *addresses) {
         __block Float64 rate = 0;
         __block BOOL alive = NO, held = NO;
+        __block NSArray *map = nil;
         dispatch_block_t follow = ^{
-            if (alive) [weakSelf followBoundDevice:deviceID toRate:rate heldElsewhere:held];
+            if (alive) [weakSelf followBoundDevice:deviceID toRate:rate heldElsewhere:held speakers:map];
         };
         if ([CoreAudioUtil performBoundedRead:^{
             alive = [CoreAudioUtil readNominalSampleRate:&rate forDeviceID:deviceID]
                     && ![CoreAudioUtil deviceIsConfirmedDead:deviceID];
+            if (alive) map = [CoreAudioUtil surroundMapForDevice:deviceID];
             held = alive && [CoreAudioUtil deviceIsHeldByAnotherProcess:deviceID];
         } within:0 late:follow]) {
             follow();
@@ -469,21 +482,27 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
     AudioDeviceID deviceID = _outputUnit.deviceID;
     __block Float64 rate = 0;
     __block BOOL read = NO, held = NO;
+    __block NSArray *map = nil;
     __weak AudioPlayer *weakSelf = self;
     if (![CoreAudioUtil performBoundedRead:^{
             read = [CoreAudioUtil readNominalSampleRate:&rate forDeviceID:deviceID];
+            map = [CoreAudioUtil surroundMapForDevice:deviceID];
             held = [CoreAudioUtil deviceIsHeldByAnotherProcess:deviceID];
         }
                                     within:kDeviceReadWaitSeconds
-                                      late:^{ [weakSelf followBoundDevice:deviceID toRate:(read ? rate : 0) heldElsewhere:held]; }]) {
+                                      late:^{ [weakSelf followBoundDevice:deviceID toRate:(read ? rate : 0) heldElsewhere:held speakers:map]; }]) {
+        [self adoptSpeakerMapOnQueue:nil rate:_masterFormat.sampleRate];
         LogWarn(@"AudioPlayer: device %u did not report its rate within %.0f ms; the pipeline stays at %.0f Hz",
                 deviceID, kDeviceReadWaitSeconds * 1000, _masterFormat.sampleRate);
         return;
     }
     _boundDeviceHeldElsewhere = held;
-    if (read && rate > 0) {
-        [self applyOutputRateOnQueue:rate];
-    }
+    [self adoptSpeakerMapOnQueue:map rate:read && rate > 0 ? rate : _masterFormat.sampleRate];
+}
+
+- (void)adoptSpeakerMapOnQueue:(NSArray *)map rate:(double)rate {
+    _surroundMap = map;
+    if (rate > 0) [self applyOutputRateOnQueue:rate];
 }
 
 // Any thread: a rate and hog owner read off the player queue, for the device
@@ -493,7 +512,7 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
 // over a frozen position for as long as the other app holds the device. It
 // parks rather than waiting it out: audio must not restart on its own when
 // the other app lets go.
-- (void)followBoundDevice:(AudioDeviceID)deviceID toRate:(Float64)rate heldElsewhere:(BOOL)held {
+- (void)followBoundDevice:(AudioDeviceID)deviceID toRate:(Float64)rate heldElsewhere:(BOOL)held speakers:(NSArray *)map {
     dispatch_async(_queue, ^{
         if (self->_terminating || self->_outputUnit.deviceID != deviceID) {
             return;
@@ -510,7 +529,8 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
                 [self stopOutputOnQueue]; // a Loading settlement's start then refuses
             }
         }
-        if (rate <= 0 || self->_preparedDeviceID == deviceID || rate == [self masterBusFormatOnQueue].sampleRate) {
+        BOOL sameSpeakers = map == self->_surroundMap || [map isEqual:self->_surroundMap];
+        if (sameSpeakers && (rate <= 0 || self->_preparedDeviceID == deviceID || rate == [self masterBusFormatOnQueue].sampleRate)) {
             return;
         }
         LogInfo(@"AudioPlayer: device %u moved to %.0f Hz under the pipeline; rebinding", deviceID, rate);

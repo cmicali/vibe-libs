@@ -184,7 +184,7 @@ static inline int64_t VibeTrackEndFrameInFile(id<VibePlayableItem> track, AudioF
 
     // ---- The render pipeline (AudioPlayer+Pipeline.m).
     VibeMasterBus           *_masterBus;        // what the audio thread reads; allocated in init, freed at dealloc
-    AVAudioFormat           *_masterFormat;     // the pipeline's format: stereo at the output's rate
+    AVAudioFormat           *_masterFormat;     // the pipeline's output rate and speaker layout
     AudioVoiceBus           *_voiceBus;         // the source segment; nil until the first settlement
     BOOL                    _fxEnabled;         // the saved preference; bit-perfect outranks it
     uint64_t                _outputIdleStopGeneration;

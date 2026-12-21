@@ -9,6 +9,9 @@
 
 #import "AudioVoiceBusInternal.h"
 #import "AudioFileHandle.h"
+#if TARGET_OS_OSX
+#import "CoreAudioUtil.h"
+#endif
 #import "VibeMacros.h"
 
 #import <Accelerate/Accelerate.h>
@@ -47,11 +50,31 @@ static AVAudioChannelLayout *VibeAssumedLayout(AVAudioFormat *format) {
 // the standard matrix between the two layouts, as the mixer applies it — a
 // fold across widths, a permutation across orders; mono into every channel;
 // otherwise the first channels.
-static NSData *VibeMixMap(AVAudioFormat *source, AVAudioFormat *target) {
+static NSData *VibeMixMap(AVAudioFormat *source, AVAudioFormat *target, BOOL *routesOnly) {
     uint32_t inputs = source.channelCount, outputs = target.channelCount;
     NSMutableData *map = [NSMutableData dataWithLength:inputs * outputs * sizeof(Float32)];
     float *m = map.mutableBytes;
     AVAudioChannelLayout *from = VibeAssumedLayout(source), *to = VibeAssumedLayout(target);
+#if TARGET_OS_OSX
+    if (outputs == 6 && to.layoutTag == kAudioChannelLayoutTag_MPEG_5_1_A) {
+        NSArray<NSNumber *> *order = inputs == 6 && from ? [CoreAudioUtil surroundMapForLayout:from.layout] : nil;
+        *routesOnly = inputs <= 2 || order.count == 6;
+        if (order.count == 6) {
+            for (uint32_t i = 0; i < inputs; i++) m[i * outputs + order[i].unsignedIntValue] = 1;
+        }
+        else {
+            // Keep mono and stereo on the front pair. Unknown layouts follow
+            // the existing stereo fallback instead of guessing six speakers.
+            NSData *fold = VibeMixMap(source, [[AVAudioFormat alloc] initStandardFormatWithSampleRate:source.sampleRate channels:2], routesOnly);
+            const float *pair = fold.bytes;
+            for (uint32_t i = 0; i < inputs; i++) {
+                m[i * outputs] = pair[i * 2];
+                m[i * outputs + 1] = pair[i * 2 + 1];
+            }
+        }
+        return map;
+    }
+#endif
     UInt32 size = (UInt32)map.length;
     if (inputs != 1 && from && to) {
         const AudioChannelLayout *layouts[2] = { from.layout, to.layout };
@@ -102,6 +125,7 @@ static void VibeApplyMixMap(const float *map, AVAudioPCMBuffer *source, AVAudioP
     record->readBuffer = nil;
     record->mixBuffer = nil;
     record->mixMap = nil;
+    record->routesOnly = NO;
     record->stream = VibeStreamReading;
     record->dsdSpliceFrame = [file dsdSpliceFrameBeforeEnd:record->endFrame];
     record->dsdSuccessorPositioned = NO;
@@ -112,7 +136,7 @@ static void VibeApplyMixMap(const float *map, AVAudioPCMBuffer *source, AVAudioP
     }
     AVAudioFormat *fed = source; // what the resampler takes
     if (!VibeChannelsMatch(source, _format)) {
-        record->mixMap = VibeMixMap(source, _format);
+        record->mixMap = VibeMixMap(source, _format, &record->routesOnly);
         record->readBuffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:source frameCapacity:kDecodeChunkFrames];
         if (source.sampleRate == _format.sampleRate) {
             [self setConversion:[self conversionFrom:source record:record] forRecord:record];
@@ -136,7 +160,7 @@ static void VibeApplyMixMap(const float *map, AVAudioPCMBuffer *source, AVAudioP
     NSMutableDictionary *conversion = [@{
         @"fromSampleRate": @(source.sampleRate), @"toSampleRate": @(_format.sampleRate),
         @"fromChannels": @(source.channelCount), @"toChannels": @(_format.channelCount),
-        @"mixed": @(record->mixMap != nil), @"resampled": @(source.sampleRate != _format.sampleRate),
+        @"mixed": @(record->mixMap != nil && !record->routesOnly), @"resampled": @(source.sampleRate != _format.sampleRate),
     } mutableCopy];
     if (record->resampler) {
         conversion[@"algorithm"] = @"r8brain-free-src";
@@ -611,7 +635,7 @@ static BOOL VibeAllowReadsForSlot(AudioFileHandle *file, VibeVoiceSlot *slot) {
         record->stream = VibeStreamFlushing;
     }
     BOOL final = NO;
-    record->chunkConverted = record->resampler != NULL || record->mixMap != nil;
+    record->chunkConverted = record->resampler != NULL || (record->mixMap != nil && !record->routesOnly);
     uint32_t frames = [self produceChunkForSlot:slot final:&final];
     if (record->readInterrupted) {
         record->readInterrupted = NO;

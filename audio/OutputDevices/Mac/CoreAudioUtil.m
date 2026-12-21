@@ -11,7 +11,79 @@
 // Timed-out reads still running; while there is one, a bounded read does not wait.
 static _Atomic int VibeOverdueReads;
 
+static size_t VibeLayoutSize(UInt32 count) {
+    return offsetof(AudioChannelLayout, mChannelDescriptions) + count * sizeof(AudioChannelDescription);
+}
+
 @implementation CoreAudioUtil
+
++ (NSArray<NSNumber *> *)surroundMapForLayout:(const AudioChannelLayout *)layout {
+    NSMutableData *expanded = nil;
+    if (layout->mChannelLayoutTag != kAudioChannelLayoutTag_UseChannelDescriptions) {
+        BOOL bitmap = layout->mChannelLayoutTag == kAudioChannelLayoutTag_UseChannelBitmap;
+        AudioFormatPropertyID property = bitmap ? kAudioFormatProperty_ChannelLayoutForBitmap
+                                                : kAudioFormatProperty_ChannelLayoutForTag;
+        UInt32 value = bitmap ? layout->mChannelBitmap : layout->mChannelLayoutTag;
+        UInt32 size = 0;
+        if (AudioFormatGetPropertyInfo(property, sizeof(value), &value, &size) != noErr
+                || size > VibeLayoutSize(256)) return nil;
+        expanded = [NSMutableData dataWithLength:size];
+        if (AudioFormatGetProperty(property, sizeof(value), &value, &size, expanded.mutableBytes) != noErr) return nil;
+        layout = expanded.bytes;
+        if (size < VibeLayoutSize(0) || layout->mNumberChannelDescriptions > 256
+                || size < VibeLayoutSize(layout->mNumberChannelDescriptions)) return nil;
+    }
+    UInt32 count = layout->mNumberChannelDescriptions;
+    if (count < 6 || count > 256) return nil;
+    NSMutableArray *map = [NSMutableArray arrayWithCapacity:count];
+    unsigned seen = 0;
+    for (UInt32 i = 0; i < count; i++) {
+        int channel;
+        switch (layout->mChannelDescriptions[i].mChannelLabel) {
+            case kAudioChannelLabel_Left: channel = 0; break;
+            case kAudioChannelLabel_Right: channel = 1; break;
+            case kAudioChannelLabel_Center: channel = 2; break;
+            case kAudioChannelLabel_LFEScreen: channel = 3; break;
+            case kAudioChannelLabel_LeftSurround:
+            case kAudioChannelLabel_LeftSurroundDirect: channel = 4; break;
+            case kAudioChannelLabel_RightSurround:
+            case kAudioChannelLabel_RightSurroundDirect: channel = 5; break;
+            case kAudioChannelLabel_Discrete:
+            case kAudioChannelLabel_Unused:
+            case kAudioChannelLabel_Unknown: channel = -1; break;
+            default:
+                if ((layout->mChannelDescriptions[i].mChannelLabel & 0xffff0000) != kAudioChannelLabel_Discrete_0) return nil;
+                channel = -1; // discrete, unassigned hardware output
+                break;
+        }
+        if (channel >= 0) {
+            if (seen & (1u << channel)) return nil;
+            seen |= 1u << channel;
+        }
+        [map addObject:@(channel)];
+    }
+    return seen == 63 ? [map copy] : nil;
+}
+
++ (NSArray<NSNumber *> *)surroundMapForDevice:(AudioDeviceID)deviceID {
+    if (deviceID == kAudioObjectUnknown) return nil;
+    AudioObjectPropertyAddress address = { kAudioDevicePropertyPreferredChannelLayout,
+            kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain };
+    UInt32 size = 0;
+    if (AudioObjectGetPropertyDataSize(deviceID, &address, 0, NULL, &size) != noErr
+            || size < VibeLayoutSize(0) || size > VibeLayoutSize(256)) return nil;
+    NSMutableData *data = [NSMutableData dataWithLength:size];
+    if (AudioObjectGetPropertyData(deviceID, &address, 0, NULL, &size, data.mutableBytes) != noErr
+            || size < VibeLayoutSize(0)) return nil;
+    const AudioChannelLayout *layout = data.bytes;
+    if (layout->mNumberChannelDescriptions > 256
+            || size < VibeLayoutSize(layout->mNumberChannelDescriptions)) return nil;
+    NSArray *map = [self surroundMapForLayout:layout];
+    if (!map) return nil;
+    UInt32 channels = 0;
+    if (![self readOutputChannelCount:&channels forDeviceID:deviceID] || channels != map.count) return nil;
+    return map;
+}
 
 + (BOOL)performBoundedRead:(dispatch_block_t)read within:(NSTimeInterval)seconds late:(dispatch_block_t)late {
     static dispatch_queue_t queue;
@@ -195,7 +267,14 @@ BOOL VibeWriteDeviceProperty(AudioObjectID object, AudioObjectPropertySelector s
     if (!hasOutputChannels) {
         return NO;
     }
-    *hasOutputChannels = NO;
+    UInt32 count = 0;
+    BOOL read = [self readOutputChannelCount:&count forDeviceID:deviceID];
+    *hasOutputChannels = read && count > 0;
+    return read;
+}
+
++ (BOOL)readOutputChannelCount:(UInt32 *)count forDeviceID:(AudioDeviceID)deviceID {
+    *count = 0;
     if (deviceID == kAudioObjectUnknown) {
         return NO;
     }
@@ -216,16 +295,16 @@ BOOL VibeWriteDeviceProperty(AudioObjectID object, AudioObjectPropertySelector s
         return NO;
     }
     OSStatus status = AudioObjectGetPropertyData(deviceID, &addr, 0, NULL, &size, bufferList);
-    if (status == noErr) {
-        for (UInt32 i = 0; i < bufferList->mNumberBuffers; i++) {
-            if (bufferList->mBuffers[i].mNumberChannels > 0) {
-                *hasOutputChannels = YES;
-                break;
-            }
-        }
+    size_t header = offsetof(AudioBufferList, mBuffers);
+    BOOL valid = status == noErr && size >= header && bufferList->mNumberBuffers <= (size - header) / sizeof(AudioBuffer);
+    uint64_t total = 0;
+    if (valid) {
+        for (UInt32 i = 0; i < bufferList->mNumberBuffers; i++) total += bufferList->mBuffers[i].mNumberChannels;
     }
     free(bufferList);
-    return status == noErr;
+    if (!valid || total > UINT32_MAX) return NO;
+    *count = (UInt32)total;
+    return YES;
 }
 
 @end

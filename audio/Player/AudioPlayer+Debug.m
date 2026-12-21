@@ -174,8 +174,9 @@ static BOOL VibeDebugSilentOutput;
     __block BOOL followed = NO;
     [self runSyncOnQueue:^{
         AVAudioFormat *current = [self masterBusFormatOnQueue];
-        AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate
-                                                                             channels:current ? current.channelCount : 2];
+        AVAudioFormat *format = current.channelLayout
+                ? [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate channelLayout:current.channelLayout]
+                : [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate channels:current ? current.channelCount : 2];
         followed = [self followOutputFormatOnQueue:format];
     }];
     return followed;
@@ -272,9 +273,11 @@ static NSString *VibeAudioLevelNormalizationModeName(VibeAudioLevelNormalization
     VibeMasterBus *master = _masterBus;
     UInt32 count = (UInt32)MIN(frames, (NSUInteger)kVibeMasterBusMaxFrames);
     uint32_t channels = VibeMasterBusChannels(master);
-    float *storage = calloc((size_t)count * 2 + 1, sizeof(float));
+    float *storage = calloc((size_t)count * channels + 1, sizeof(float));
+    if (!storage) return;
     UInt32 bytes = count * (UInt32)sizeof(float);
-    VibeStereoBufferList list = { channels, {{ 1, bytes, storage }, { 1, bytes, storage + count }} };
+    VibeStereoBufferList list = { channels, {{0}} };
+    for (uint32_t c = 0; c < channels; c++) list.mBuffers[c] = (AudioBuffer){ 1, bytes, storage + count * c };
     VibeMasterBusRender(master, NULL, count, (AudioBufferList *)&list);
     free(storage);
 }

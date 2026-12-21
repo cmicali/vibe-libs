@@ -434,6 +434,26 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
         AudioDeviceID prepared = _preparedDeviceID;
         AudioStreamID stream = _preparedStreamID;
         NSArray<NSNumber *> *channelMap = _outputUnit.channelMap;
+        AVAudioFormat *mixerFormat = [self masterBusFormatOnQueue];
+        BOOL surround = mixerFormat.channelCount == 6;
+        if (surround) {
+            // The control reads cover the first sourceChannels outputs in
+            // the prepared stream. Prove that exact set, even if reordered.
+            AVAudioChannelLayout *layout = file.processingFormat.channelLayout;
+            BOOL known = channels == 2 || (channels == 6 && layout.channelCount == 6
+                    && [CoreAudioUtil surroundMapForLayout:layout.layout] != nil);
+            if (known && [channelMap isEqual:_surroundMap]) {
+                NSMutableArray *ordered = [NSMutableArray arrayWithCapacity:channelMap.count];
+                unsigned next = 0;
+                for (NSNumber *speaker in channelMap) {
+                    [ordered addObject:speaker.unsignedIntValue < channels ? @(next++) : @(-1)];
+                }
+                channelMap = ordered;
+            }
+            else {
+                channelMap = nil;
+            }
+        }
         BOOL readControls = !controlsCached;
         BOOL readOwner = NO;
         readOwner = _hoggedDeviceID == prepared;
@@ -454,7 +474,6 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
         // A read that timed out is still writing its results: none is looked at.
         BOOL readFormat = answered && formatRead;
         AudioStreamBasicDescription physical = readFormat ? devicePhysical : (AudioStreamBasicDescription){0};
-        AVAudioFormat *mixerFormat = [self masterBusFormatOnQueue];
         AVAudioFormat *unitFormat = _outputUnit.format;
         report.sampleRate = physical.mSampleRate;
         report.bitsPerChannel = physical.mBitsPerChannel;
@@ -497,12 +516,11 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
         }
         if (file) {
             AudioStreamBasicDescription source = *file.sourceFormatForOutput.streamDescription;
-            // Keep the bus one-to-one; wider hardware is transparent only
-            // when the AU's actual map preserves the prepared stream's pair.
+            // A stereo file on the surround bus leaves four silent channels.
             report.channelsMatch = channels > 0
                     && file.processingFormat.channelCount == channels
-                    && mixerFormat.channelCount == channels
-                    && unitFormat.channelCount == channels
+                    && (mixerFormat.channelCount == channels || (surround && channels == 2))
+                    && unitFormat.channelCount == mixerFormat.channelCount
                     && answered && mapPreserves;
             report.rateExact = (physical.mSampleRate == source.mSampleRate);
             report.depthOK = VibePhysicalFormatSatisfies(physical, source,

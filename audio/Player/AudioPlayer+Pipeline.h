@@ -76,7 +76,7 @@ NS_ASSUME_NONNULL_BEGIN
 // go through AudioPlayer+Devices instead.
 - (BOOL)followOutputFormatOnQueue:(AVAudioFormat *)format;
 
-// The pipeline's format: stereo float32 at the output's rate.
+// The pipeline's format: float32 at the output's rate and speaker layout.
 - (AVAudioFormat *)masterBusFormatOnQueue;
 - (void)setMasterBusFormatOnQueue:(AVAudioFormat *)format;
 - (NSDictionary<NSString *, id> *)pipelineRenderSnapshotOnQueueIncludingCurves:(BOOL)includeCurves;

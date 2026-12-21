@@ -13,6 +13,11 @@ NS_ASSUME_NONNULL_BEGIN
 // device-change notifications live in AudioDeviceManager.
 @interface CoreAudioUtil : NSObject
 
+// Each entry names the canonical 5.1 channel (L R C LFE Ls Rs) at that
+// position, or -1 for an unused output. Missing or ambiguous speakers give nil.
++ (nullable NSArray<NSNumber *> *)surroundMapForLayout:(const AudioChannelLayout *)layout;
++ (nullable NSArray<NSNumber *> *)surroundMapForDevice:(AudioDeviceID)deviceID;
+
 // Convenience for device-switch paths which must act on the current answer.
 // Returns kAudioObjectUnknown for either no default or a read failure; snapshot
 // code must use the tri-state form below instead.

@@ -132,7 +132,9 @@ static OSStatus VibeCreateOutputUnit(VibeOutputUnitState *state, AudioUnit *unit
     return status;
 }
 
-@interface AudioOutputUnit ()
+@interface AudioOutputUnit () {
+    NSArray<NSNumber *> *_halSpeakerMap;
+}
 @property (atomic, copy, readwrite, nullable) NSArray<NSNumber *> *channelMap;
 @property (atomic, readwrite) NSTimeInterval presentationLatency;
 @property (atomic, readwrite) NSTimeInterval bufferLatency;
@@ -383,7 +385,11 @@ static double VibeMillisecondsSinceUptime(uint64_t began) {
     NSParameterAssert(!_running);
     NSParameterAssert(format.commonFormat == AVAudioPCMFormatFloat32 && !format.interleaved && format.channelCount > 0);
     _format = format;
-    dispatch_async(_halQueue, ^{ [self halConfigureFormat:format renderProc:renderProc refCon:refCon]; });
+    NSArray *map = self.requestedChannelMap;
+    dispatch_async(_halQueue, ^{
+        self->_halSpeakerMap = map;
+        [self halConfigureFormat:format renderProc:renderProc refCon:refCon];
+    });
 }
 
 - (void)start {
@@ -495,7 +501,9 @@ static double VibeMillisecondsSinceUptime(uint64_t began) {
 }
 #endif
 
-- (void)halConfigureFormat:(AVAudioFormat *)format renderProc:(VibeOutputRenderProc)renderProc refCon:(void *)refCon {
+- (void)halConfigureFormat:(AVAudioFormat *)format renderProc:(VibeOutputRenderProc)renderProc
+                    refCon:(void *)refCon {
+    NSArray<NSNumber *> *map = _halSpeakerMap;
     if (atomic_load_explicit(&_dead, memory_order_seq_cst)) {
         return;
     }
@@ -525,6 +533,14 @@ static double VibeMillisecondsSinceUptime(uint64_t began) {
         status = AudioUnitSetProperty(_unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0,
                                       &description, sizeof(description));
     }
+#if TARGET_OS_OSX
+    if (status == noErr && map) {
+        NSMutableData *entries = [NSMutableData dataWithLength:map.count * sizeof(SInt32)];
+        for (NSUInteger i = 0; i < map.count; i++) ((SInt32 *)entries.mutableBytes)[i] = map[i].intValue;
+        status = AudioUnitSetProperty(_unit, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Input, 0,
+                                      entries.bytes, (UInt32)entries.length);
+    }
+#endif
     if (status == noErr) {
         VibeOutputUnitStateInitialize(_state, format.channelCount, renderProc, refCon);
         status = AudioUnitInitialize(_unit);
@@ -536,6 +552,11 @@ static double VibeMillisecondsSinceUptime(uint64_t began) {
     }
     _initialized = YES;
     [self halReadChannelMap];
+    if (map && ![self.channelMap isEqual:map]) {
+        // Never start six channels into an unverified speaker assignment.
+        _configureStatus = kAudioUnitErr_InvalidPropertyValue;
+        LogError(@"AudioOutputUnit: the device did not keep its speaker assignments");
+    }
     [self halReadLatencies];
 }
 
