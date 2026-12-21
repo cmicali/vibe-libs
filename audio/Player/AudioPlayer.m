@@ -1499,14 +1499,6 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
     });
 }
 
-- (BOOL)loudnessCompensation {
-    return self.loudnessCompensationStrength > 0;
-}
-
-- (void)setLoudnessCompensation:(BOOL)enabled {
-    [self setLoudnessCompensationStrength:enabled ? 1 : 0];
-}
-
 - (double)loudnessCompensationStrength {
     os_unfair_lock_lock(&_stateLock);
     double strength = _loudnessCompensationStrength;

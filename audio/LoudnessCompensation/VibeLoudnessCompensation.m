@@ -459,10 +459,6 @@ void VibeLoudnessCompensationFree(VibeLoudnessCompensation *stage) {
     free(stage);
 }
 
-BOOL VibeLoudnessCompensationSetAttenuation(VibeLoudnessCompensation *stage, double attenuationDB) {
-    return VibeLoudnessCompensationSetCurve(stage, attenuationDB, attenuationDB, 1);
-}
-
 static void VibeFitBank(VibeListeningBiquad *bands, double rate, double cut, double strength) {
     double gains[kVibeLoudnessCompensationBands];
     VibeFitGains(VibeHeldAttenuation(cut), strength, rate, gains);
@@ -549,15 +545,11 @@ static BOOL VibePublishCurve(VibeLoudnessCompensation *stage, double attenuation
     return YES;
 }
 
-BOOL VibeLoudnessCompensationSetCurve(VibeLoudnessCompensation *stage, double attenuationDB, double appCutDB,
-                                      double strength) {
-    return VibePublishCurve(stage, attenuationDB, appCutDB, strength, -1);
-}
-
-BOOL VibeLoudnessCompensationSetPlayerVolume(VibeLoudnessCompensation *stage, float faderGain, double deviceCutDB,
+BOOL VibeLoudnessCompensationSetPlayerVolume(VibeLoudnessCompensation *stage, double faderGain, double deviceCutDB,
                                              double strength) {
     double appCut = faderGain > 0 ? -20.0 * log10(faderGain) : kVibeLoudnessCompensationMaxAttenuationDB;
-    float paired = deviceCutDB > 0 && strength > 0 ? faderGain : -1;
+    deviceCutDB = isfinite(deviceCutDB) && deviceCutDB > 0 ? deviceCutDB : 0;
+    float paired = deviceCutDB > 0 && strength > 0 ? (float)faderGain : -1;
     return VibePublishCurve(stage, appCut + deviceCutDB, appCut, strength, paired);
 }
 

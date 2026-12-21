@@ -174,7 +174,7 @@
 // At full volume the stage is never built, and the file plays exactly.
 - (void)testCompensationAtFullVolumeLeavesTheFileExact {
     [self makePlayerWithBitPerfect:NO];
-    _player.loudnessCompensation = YES;
+    _player.loudnessCompensationStrength = 1;
     [self playTrack:[VibeTestTrack withURL:_files[1]]];
     [self render:8192];
     [self assertFile:1 gain:1 from:kCodedDeclickFrames count:8192 - kCodedDeclickFrames
@@ -194,14 +194,14 @@
 // Bit-perfect output leaves the stage out and keeps the setting.
 - (void)testTheAttenuationSumsBothVolumesAndBitPerfectLeavesItOut {
     [self makePlayerWithBitPerfect:YES];
-    _player.loudnessCompensation = YES;
+    _player.loudnessCompensationStrength = 1;
     _player.volume = 0.5f;
     [_player debugSetOutputBits:24 deviceVolumeDecibels:-10];
     [self playTrack:[VibeTestTrack withURL:_files[1]]];
     [self render:4096];
     NSDictionary *counts = _player.debugRenderCounts;
     XCTAssertEqualObjects(counts[@"loudnessCompensation"], @NO, @"bit-perfect output hosted the stage");
-    XCTAssertTrue(_player.loudnessCompensation, @"the setting is kept for later");
+    XCTAssertEqual(_player.loudnessCompensationStrength, 1, @"the setting is kept for later");
 
     [_player setBitPerfectOutput:NO exclusiveOutput:NO enableFX:NO allowAnyDevice:NO];
     [_player runSyncOnQueue:^{}];
@@ -211,7 +211,7 @@
     XCTAssertEqualWithAccuracy([counts[@"loudnessCompensationAttenuation"] doubleValue], -60 * log10(0.5) + 10, 1e-9);
     XCTAssertGreaterThan([counts[@"loudnessCompensationBassBoost"] doubleValue], 5);
 
-    _player.loudnessCompensation = NO;
+    _player.loudnessCompensationStrength = 0;
     [_player runSyncOnQueue:^{}];
     counts = _player.debugRenderCounts;
     XCTAssertEqualObjects(counts[@"loudnessCompensationAttenuation"], @0, @"off is no attenuation");
@@ -224,7 +224,7 @@
 // of the bass boost would jump by a large part of the signal.
 - (void)testAVolumeChangeDoesNotClick {
     [self makePlayerWithBitPerfect:NO];
-    _player.loudnessCompensation = YES;
+    _player.loudnessCompensationStrength = 1;
     _player.volume = 0.6f;
     [self playTrack:[VibeTestTrack withURL:_files[1]]];
     [self render:4800];
@@ -260,7 +260,7 @@
     for (NSNumber *depth in @[@0, @16, @24]) {
         [self makePlayerWithBitPerfect:NO];
         _player.dither = YES;
-        _player.loudnessCompensation = YES;
+        _player.loudnessCompensationStrength = 1;
         _player.volume = volume;
         [_player debugSetOutputBits:depth.unsignedIntValue deviceVolumeDecibels:deviceCut];
         [self playTrack:[VibeTestTrack withURL:url]];
@@ -317,7 +317,7 @@
 - (void)playBassAtLowAppVolume:(double)bassAmplitude kick:(BOOL)kick {
     NSURL *url = [self bassTrack:bassAmplitude kick:kick];
     [self makePlayerWithBitPerfect:NO];
-    _player.loudnessCompensation = YES;
+    _player.loudnessCompensationStrength = 1;
     _player.volume = pow(10, -20.0 / 60);
     [_player debugSetOutputBits:0 deviceVolumeDecibels:0];
     [self playTrack:[VibeTestTrack withURL:url]];
@@ -337,7 +337,7 @@
 
 - (void)testRaisingAppVolumeWithDeviceCutDoesNotLimitOrDuckTheTone {
     [self makePlayerWithBitPerfect:NO];
-    _player.loudnessCompensation = YES;
+    _player.loudnessCompensationStrength = 1;
     _player.volume = 0.5f;
     [_player debugSetOutputBits:0 deviceVolumeDecibels:-40];
     [self playTrack:[VibeTestTrack withURL:[self bassTrack:0.9 kick:NO]]];
@@ -398,7 +398,7 @@
 
 - (void)testAChangedVolumeWhilePausedReportsTheNewCurve {
     [self makePlayerWithBitPerfect:NO];
-    _player.loudnessCompensation = YES;
+    _player.loudnessCompensationStrength = 1;
     _player.volume = 0.5f;
     [self playTrack:[VibeTestTrack withURL:_files[1]]];
     [self render:2048];
@@ -415,7 +415,7 @@
     for (NSNumber *on in @[@YES, @NO]) {
         [self makePlayerWithBitPerfect:NO];
         _player.dither = YES;
-        _player.loudnessCompensation = on.boolValue;
+        _player.loudnessCompensationStrength = on.boolValue ? 1 : 0;
         _player.volume = 0.1f;
         [_player debugSetOutputBits:16 deviceVolumeDecibels:0];
         [self playTrack:[VibeTestTrack withURL:url]];
@@ -484,7 +484,7 @@
 
 - (void)testVolumeBurstQueuesOneRefreshAndAppliesTheLastValue {
     [self makePlayerWithBitPerfect:NO];
-    _player.loudnessCompensation = YES;
+    _player.loudnessCompensationStrength = 1;
     [self playTrack:[VibeTestTrack withURL:_files[1]]];
     Method method = class_getInstanceMethod(AudioPlayer.class, @selector(applyLoudnessCompensationOnQueue));
     IMP original = method_getImplementation(method);
@@ -511,7 +511,7 @@
 - (void)testBindingReadsAfterSubscriptionAndClearsFactsWhileADeviceIsPending {
     [self makePlayerWithBitPerfect:NO];
     _player.dither = YES;
-    _player.loudnessCompensation = YES;
+    _player.loudnessCompensationStrength = 1;
     [self playTrack:[VibeTestTrack withURL:_files[1]]];
     __block _Atomic UInt32 depth = 16;
     dispatch_semaphore_t release = dispatch_semaphore_create(0);
@@ -630,7 +630,7 @@
     settings.bands = @[[VibeEQBand bandWithType:VibeEQBandTypePeak frequency:12000 gainDB:6 q:1]];
     _player.listening = settings;
     _player.dither = YES;
-    _player.loudnessCompensation = YES;
+    _player.loudnessCompensationStrength = 1;
     _player.volume = 0.5f;
     [_player debugSetOutputBits:16 deviceVolumeDecibels:0];
     [self playTrack:[VibeTestTrack withURL:_files[1]]];

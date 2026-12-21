@@ -918,7 +918,7 @@ static NSArray<NSNumber *> *VibePathResponse(double rate, double (^gainDB)(doubl
     }
     NSDictionary *compensationStage = @{
         @"stage": @"loudnessCompensation", @"present": @(compensation != NULL),
-        @"enabled": @(self.loudnessCompensation),
+        @"enabled": @(self.loudnessCompensationStrength > 0),
         @"engaged": @(compensation && VibeLoudnessCompensationEngaged(compensation)),
         @"attenuationDB": @(compensation ? VibeLoudnessCompensationAttenuationDB(compensation) : 0),
         @"headroomDB": @(compensation ? VibeLoudnessCompensationHeadroomDB(compensation) : 0),

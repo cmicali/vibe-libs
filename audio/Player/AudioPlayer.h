@@ -46,12 +46,11 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic) BOOL loudnessEqualization;
 
 // Loudness compensation (audio/LoudnessCompensation): bass and treble added
-// back as the volume falls, by ISO 226:2023. NO by default. The level is the
+// back as the volume falls, by ISO 226:2023. The level is the
 // volume's fader in dB plus the device's volume when it has a control. At
 // full volume it touches no sample. Bit-perfect output holds the setting.
-// The switch selects full strength (YES) or off (NO).
-@property (nonatomic) BOOL loudnessCompensation;
-// Fraction of the correction and its 12 dB ceiling, from 0 to 1.
+// The strength is the fraction of the correction and its 12 dB ceiling, from
+// 0 (off, the default) to 1.
 @property (nonatomic) double loudnessCompensationStrength;
 
 // TPDF dither (audio/Dither) to the bound output's 16- or 24-bit depth, as

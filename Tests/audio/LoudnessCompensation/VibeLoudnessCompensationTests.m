@@ -18,6 +18,15 @@
 #pragma mark - The oracle: ISO 226:2023, from the test's own copy of its table
 
 enum { kISOCount = 29 };
+// A total cut, of which the app's fader supplies appCut and the device the rest.
+static BOOL SetCut(VibeLoudnessCompensation *stage, double cut, double appCut, double strength) {
+    return VibeLoudnessCompensationSetPlayerVolume(stage, pow(10, -appCut / 20), cut - appCut, strength);
+}
+
+static BOOL SetAppCut(VibeLoudnessCompensation *stage, double cut) {
+    return SetCut(stage, cut, cut, 1);
+}
+
 static const double kHz[kISOCount] = {
     20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600,
     2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500,
@@ -79,7 +88,7 @@ static NSData *RenderedImpulse(VibeLoudnessCompensation *stage, uint32_t length)
 
 static NSData *CurveImpulse(double attenuation, double rate, uint32_t length, double strength) {
     VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(1, rate);
-    VibeLoudnessCompensationSetCurve(stage, attenuation, attenuation, strength);
+    SetCut(stage, attenuation, attenuation, strength);
     NSData *response = RenderedImpulse(stage, length);
     VibeLoudnessCompensationFree(stage);
     return response;
@@ -134,7 +143,7 @@ static double PeakDB(NSData *response) {
         for (int level = 1; level <= 3; level++) {
             // The curve holds past 63 dB. Sweep to it, then check 83 once.
             for (int cut = 0; cut <= 83; cut = cut < 63 ? cut + 1 : cut + 20) @autoreleasepool {
-                XCTAssertTrue(VibeLoudnessCompensationSetCurve(stage, cut, 0, level / 3.0));
+                XCTAssertTrue(SetCut(stage, cut, 0, level / 3.0));
                 NSData *response = RenderedImpulse(stage, length);
                 vDSP_vspdp(response.bytes, 1, real, 1, length);
                 vDSP_vclrD(imag, 1, length);
@@ -180,7 +189,7 @@ static double PeakDB(NSData *response) {
         double strength = level / 3.0;
         // The curve holds past 63 dB. Sweep to it, then check 83 once.
         for (int cut = 0; cut <= 83; cut = cut < 63 ? cut + 1 : cut + 20) {
-            VibeLoudnessCompensationSetCurve(stage, cut, 0, strength);
+            SetCut(stage, cut, 0, strength);
             double h = VibeLoudnessCompensationHeadroomDB(stage);
             XCTAssertLessThanOrEqual(h, 12 * strength);
             XCTAssertEqual(VibeLoudnessCompensationAttenuationDB(stage), cut + h);
@@ -195,7 +204,7 @@ static double PeakDB(NSData *response) {
     for (int mode = 0; mode <= 3; mode++) {
         double strength = mode / 3.0;
         VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(1, 48000);
-        VibeLoudnessCompensationSetCurve(stage, 45, 0, strength);
+        SetCut(stage, 45, 0, strength);
         double cut = VibeLoudnessCompensationAttenuationDB(stage);
         double h = VibeLoudnessCompensationHeadroomDB(stage);
         XCTAssertEqualWithAccuracy(cut, mode ? 45 + h : 0, 0.001);
@@ -214,7 +223,7 @@ static double PeakDB(NSData *response) {
         VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(1, rate.doubleValue);
         for (NSNumber *cut in @[@8, @45]) {
             for (NSNumber *app in @[@0, @6]) {
-                VibeLoudnessCompensationSetCurve(stage, cut.doubleValue, app.doubleValue, 1);
+                SetCut(stage, cut.doubleValue, app.doubleValue, 1);
                 double h = VibeLoudnessCompensationHeadroomDB(stage);
                 NSData *impulse = RenderedImpulse(stage, 65536);
                 for (int i = 0; i < kISOCount; i++) {
@@ -236,7 +245,7 @@ static double PeakDB(NSData *response) {
 - (void)testReferenceKeepsKicksFromDuckingTheTone {
     enum { rate = 48000, frames = 2 * rate };
     VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(2, rate);
-    VibeLoudnessCompensationSetCurve(stage, 45, 0, 1);
+    SetCut(stage, 45, 0, 1);
     double h = VibeLoudnessCompensationHeadroomDB(stage);
     XCTAssertEqual(VibeLoudnessCompensationAttenuationDB(stage), 45 + h);
     XCTAssertGreaterThan(h, 10);
@@ -265,7 +274,7 @@ static double PeakDB(NSData *response) {
     VibeLoudnessCompensationFree(stage);
 
     stage = VibeLoudnessCompensationCreate(2, rate);
-    VibeLoudnessCompensationSetCurve(stage, 45, 45, 1);
+    SetCut(stage, 45, 45, 1);
     XCTAssertEqual(VibeLoudnessCompensationHeadroomDB(stage), 0);
     float *app = appData.mutableBytes, *planes[] = {app, app + frames};
     VibeLoudnessCompensationRender(stage, planes, frames);
@@ -297,7 +306,7 @@ static double PeakDB(NSData *response) {
         VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(1, rate.doubleValue);
         for (NSNumber *cut in @[@30, @45, @63, @83, @96]) {
             double db = cut.doubleValue;
-            XCTAssertTrue(VibeLoudnessCompensationSetCurve(stage, db, db, 1));
+            XCTAssertTrue(SetCut(stage, db, db, 1));
             XCTAssertEqual(VibeLoudnessCompensationAttenuationDB(stage), db);
             for (int i = 0; i < kISOCount; i++) {
                 double target = Expected(i, db);
@@ -403,18 +412,18 @@ static void RenderStereo(VibeLoudnessCompensation *stage, NSMutableData *left, N
     XCTAssertEqual(VibeLoudnessCompensationRenders(stage), 0u);
     XCTAssertEqual(VibeLoudnessCompensationBassBoostDB(stage), 0);
 
-    VibeLoudnessCompensationSetAttenuation(stage, 0);
+    SetAppCut(stage, 0);
     RenderStereo(stage, left, right, 512);
     XCTAssertEqualObjects(left, leftBefore, @"no attenuation published");
 
     // Down, then back up to full: after the 10 ms fade, the input again.
-    VibeLoudnessCompensationSetAttenuation(stage, 30);
+    SetAppCut(stage, 30);
     left = Noise(4800, 3);
     right = Noise(4800, 4);
     RenderStereo(stage, left, right, 512);
     XCTAssertTrue(VibeLoudnessCompensationEngaged(stage));
     XCTAssertGreaterThan(VibeLoudnessCompensationBassBoostDB(stage), 5);
-    VibeLoudnessCompensationSetAttenuation(stage, 0);
+    SetAppCut(stage, 0);
     XCTAssertEqual(VibeLoudnessCompensationBassBoostDB(stage), 0);
     left = Noise(480, 5);
     right = Noise(480, 6);
@@ -436,12 +445,12 @@ static void RenderStereo(VibeLoudnessCompensation *stage, NSMutableData *left, N
 - (void)testItReportsTheBassBoostItPlays {
     VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(2, 44100);
     for (NSNumber *a in @[@10, @20, @40]) {
-        VibeLoudnessCompensationSetAttenuation(stage, a.doubleValue);
+        SetAppCut(stage, a.doubleValue);
         XCTAssertEqualWithAccuracy(VibeLoudnessCompensationBassBoostDB(stage),
                                    VibeLoudnessCompensationResponseDB(50, a.doubleValue, 44100), 1e-9);
         XCTAssertEqualWithAccuracy(VibeLoudnessCompensationAttenuationDB(stage), a.doubleValue, 0);
     }
-    VibeLoudnessCompensationSetAttenuation(stage, 75);
+    SetAppCut(stage, 75);
     XCTAssertEqual(VibeLoudnessCompensationAttenuationDB(stage), 75, @"reports the cut even below 20 phon");
     VibeLoudnessCompensationFree(stage);
 }
@@ -466,7 +475,7 @@ static void RenderStereo(VibeLoudnessCompensation *stage, NSMutableData *left, N
     }
     for (int offset = 0; offset < kFrames; offset += kSlice) {
         double a = fmin(40, 40.0 * offset / 48000);
-        VibeLoudnessCompensationSetCurve(stage, a, device ? 0 : a, 1);
+        SetCut(stage, a, device ? 0 : a, 1);
         float *slice = samples + offset;
         VibeLoudnessCompensationRender(stage, &slice, kSlice);
     }
@@ -488,11 +497,11 @@ static void RenderStereo(VibeLoudnessCompensation *stage, NSMutableData *left, N
 
 - (void)testPeakReductionIsLinkedAndReleasesToExactUnity {
     VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(2, 48000);
-    VibeLoudnessCompensationSetAttenuation(stage, 20);
+    SetAppCut(stage, 20);
     float left[128], right[128], *planes[] = {left, right};
     double peak = 0;
     for (int block = 0; block < 150; block++) {
-        if (block == 50) VibeLoudnessCompensationSetAttenuation(stage, 0);
+        if (block == 50) SetAppCut(stage, 0);
         for (int i = 0; i < 128; i++) {
             left[i] = 0.9f * sin((block * 128 + i) * 2 * M_PI * 50 / 48000);
             right[i] = 0.5f * left[i];
@@ -523,7 +532,7 @@ static void RenderStereo(VibeLoudnessCompensation *stage, NSMutableData *left, N
             VibeLoudnessCompensationRender(stage, buffers, 128);
         } while (!atomic_load(&done));
     });
-    for (int i = 0; i < 900; i++) XCTAssertTrue(VibeLoudnessCompensationSetAttenuation(stage, i % 84));
+    for (int i = 0; i < 900; i++) XCTAssertTrue(SetAppCut(stage, i % 84));
     atomic_store(&done, YES);
     dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
     XCTAssertGreaterThan(VibeLoudnessCompensationRenders(stage), 0u);
@@ -543,7 +552,7 @@ static void RenderStereo(VibeLoudnessCompensation *stage, NSMutableData *left, N
         uint64_t worst = 0;
         for (int step = 1; step <= 332; step++) {
             uint64_t start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
-            BOOL published = VibeLoudnessCompensationSetAttenuation(stage, step * 0.25);
+            BOOL published = SetAppCut(stage, step * 0.25);
             uint64_t elapsed = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start;
             worst = MAX(worst, elapsed);
             XCTAssertTrue(published);
@@ -558,7 +567,7 @@ static void RenderStereo(VibeLoudnessCompensation *stage, NSMutableData *left, N
     VibeLoudnessCompensation *stage = VibeLoudnessCompensationCreate(8, 48000);
     XCTAssertEqual(VibeLoudnessCompensationChannels(stage), 8u);
     XCTAssertEqual(VibeLoudnessCompensationSampleRate(stage), 48000);
-    VibeLoudnessCompensationSetAttenuation(stage, 25);
+    SetAppCut(stage, 25);
     float *buffers[8];
     NSMutableArray *datas = [NSMutableArray array];
     for (int c = 0; c < 8; c++) {

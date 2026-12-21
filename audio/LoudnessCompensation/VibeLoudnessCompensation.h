@@ -51,19 +51,14 @@ VibeLoudnessCompensation *_Nullable VibeLoudnessCompensationCreate(uint32_t chan
 // With no render inside it.
 void VibeLoudnessCompensationFree(VibeLoudnessCompensation *_Nullable stage);
 
-// SetAttenuation is for a cut made entirely by the app, at full strength.
-// The setters publish on one thread and reclaim retired
-// programs. On allocation failure they return NO and keep the last program.
-BOOL VibeLoudnessCompensationSetAttenuation(VibeLoudnessCompensation *stage, double attenuationDB);
-// attenuationDB is the combined app and device cut before headroom. appCutDB
-// is the part supplied by the app fader. Nonpositive or nonfinite cuts count
-// as zero. Strength scales the correction in dB from 0 to 1. The curve is
-// fitted at the listening cut, which includes the headroom.
-BOOL VibeLoudnessCompensationSetCurve(VibeLoudnessCompensation *stage, double attenuationDB, double appCutDB,
-                                      double strength);
-// The player supplies its fader's linear gain (0 to 1) and the device cut in
-// dB. With a device cut the fader target travels with the filters.
-BOOL VibeLoudnessCompensationSetPlayerVolume(VibeLoudnessCompensation *stage, float faderGain, double deviceCutDB,
+// The host supplies its fader's linear gain (0 to 1) and the device's cut in
+// dB. A nonpositive or nonfinite device cut counts as zero. Strength scales
+// the correction in dB from 0 to 1. The curve is fitted at the listening
+// cut, which includes the headroom. With a device cut the fader target
+// travels with the filters. Publish on one thread, which also reclaims
+// retired programs. On allocation failure it returns NO and keeps the last
+// program.
+BOOL VibeLoudnessCompensationSetPlayerVolume(VibeLoudnessCompensation *stage, double faderGain, double deviceCutDB,
                                              double strength);
 // Read the fixed input cut on the publishing queue.
 double VibeLoudnessCompensationHeadroomDB(const VibeLoudnessCompensation *stage);
