@@ -563,7 +563,7 @@
     AudioPlayer *target = _player;
     Method drives = class_getInstanceMethod(AudioPlayer.class, @selector(drivesOutputDeviceOnQueue));
     Method create = class_getInstanceMethod(AudioPlayer.class, NSSelectorFromString(@"createOutputUnitOnQueue"));
-    Method configure = class_getInstanceMethod(AudioOutputUnit.class, @selector(halConfigureFormat:renderProc:refCon:));
+    Method configure = class_getInstanceMethod(AudioOutputUnit.class, @selector(halConfigureFormat:renderProc:refCon:speakerMap:));
     Method halStart = class_getInstanceMethod(AudioOutputUnit.class, @selector(halStartUnit));
     __block IMP originalDrives, originalCreate;
     IMP driveReplacement = imp_implementationWithBlock(^BOOL(AudioPlayer *receiver) {
@@ -575,7 +575,7 @@
         ((void (*)(id, SEL, id))[receiver methodForSelector:attach])(receiver, attach, [[AudioOutputUnit alloc] init]);
         return YES;
     });
-    IMP configureReplacement = imp_implementationWithBlock(^(id receiver, AVAudioFormat *format, void *proc, void *refCon) {});
+    IMP configureReplacement = imp_implementationWithBlock(^(id receiver, AVAudioFormat *format, void *proc, void *refCon, NSArray *map) {});
     IMP startReplacement = imp_implementationWithBlock(^OSStatus(id receiver) { return start(); });
     originalDrives = method_setImplementation(drives, driveReplacement);
     originalCreate = method_setImplementation(create, createReplacement);

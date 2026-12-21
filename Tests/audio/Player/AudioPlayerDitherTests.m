@@ -63,6 +63,59 @@
     }
 }
 
+- (void)testPartialSpeakerLayoutsAndStereoFolds {
+    AVAudioFormat *bus = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
+            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+    NSDictionary *cases = @{
+        @(kAudioChannelLayoutTag_Mono): @[@0],
+        @(kAudioChannelLayoutTag_Quadraphonic): @[@0,@1,@4,@5],
+        @(kAudioChannelLayoutTag_MPEG_5_0_B): @[@0,@1,@4,@5,@2],
+        @(kAudioChannelLayoutTag_MPEG_7_1_C): @[],
+        @(kAudioChannelLayoutTag_DiscreteInOrder | 6): @[],
+        @(kAudioChannelLayoutTag_StereoHeadphones): @[],
+    };
+    for (NSNumber *tag in cases) {
+        AVAudioFormat *source = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
+                channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:tag.unsignedIntValue]];
+        NSArray *order = cases[tag];
+        BOOL routes = NO;
+        NSData *map = VibeMixMap(source, bus, &routes);
+        XCTAssertEqual(routes, order.count > 0, @"%@", tag);
+        const float *matrix = map.bytes;
+        for (UInt32 i = 0; i < source.channelCount; i++) {
+            for (UInt32 j = 0; j < 6; j++) {
+                if (!routes && j < 2) continue;
+                BOOL used = routes && (source.channelCount == 1 ? j < 2 : j == [order[i] unsignedIntValue]);
+                XCTAssertEqual(matrix[i * 6 + j], used ? 1 : 0, @"%@ %u to %u", tag, i, j);
+            }
+        }
+    }
+    XCTAssertNil([CoreAudioUtil surroundSourceOrder:NULL channels:6]);
+}
+
+- (void)checkSurroundBoundaries:(BOOL)bitPerfect {
+    [self startSurroundPlayer];
+    [_player setBitPerfectOutput:bitPerfect exclusiveOutput:NO enableFX:NO allowAnyDevice:YES];
+    AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
+            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+    AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:kCodedFrames];
+    buffer.frameLength = kCodedFrames;
+    NSURL *file = [_temporary URLByAppendingPathComponent:@"boundary.aif"];
+    XCTAssertNotNil(VibeWriteFixture(file, buffer, NULL));
+    NSArray *files = @[_files[1], file, _files[2]];
+    for (NSUInteger i = 0; i < 2; i++) {
+        [self playTrack:[VibeTestTrack withURL:files[i]]];
+        [_player prefetchTrack:[VibeTestTrack withURL:files[i + 1]]];
+        [self settleUntil:^BOOL { return [self onQueue:@"prefetchedFile"] != nil; }];
+        XCTAssertEqual(_player.gaplessArmed, !bitPerfect);
+        [_player prefetchTrack:nil];
+        [_player runSyncOnQueue:^{}];
+    }
+}
+
+- (void)testStereoAndSurroundSpliceOnTheSharedBus { [self checkSurroundBoundaries:NO]; }
+- (void)testBitPerfectSettlesBothWidthChanges { [self checkSurroundBoundaries:YES]; }
+
 - (void)testStereoUsesOnlyTheFrontPairOnSurround {
     [self startSurroundPlayer];
     [self playTrack:[VibeTestTrack withURL:_files[1]]];

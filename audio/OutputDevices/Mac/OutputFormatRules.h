@@ -195,7 +195,7 @@ static inline BOOL VibeBitPerfectOutputNeedsSwitch(AudioStreamBasicDescription c
 // carries a float decode unchanged. Only formats wide enough for all source
 // channels qualify. Returns NO when none is usable at `rate`. The caller
 // compares the choice against what the device has before writing.
-static inline BOOL VibeBitPerfectChooseFormat(AudioStreamBasicDescription source,
+static inline BOOL VibeBitPerfectChooseFormatForWidth(AudioStreamBasicDescription source, UInt32 currentChannels,
                                               double rate,
                                               const AudioStreamRangedDescription *formats,
                                               UInt32 count,
@@ -216,7 +216,9 @@ static inline BOOL VibeBitPerfectChooseFormat(AudioStreamBasicDescription source
             continue;
         }
         AudioStreamBasicDescription *pick = isFloat ? &floatPick : &integerPick;
-        if (candidate.mBitsPerChannel > pick->mBitsPerChannel) {
+        if (candidate.mBitsPerChannel > pick->mBitsPerChannel
+                || (candidate.mBitsPerChannel == pick->mBitsPerChannel
+                    && candidate.mChannelsPerFrame == currentChannels && pick->mChannelsPerFrame != currentChannels)) {
             *pick = candidate;
         }
     }
@@ -226,4 +228,10 @@ static inline BOOL VibeBitPerfectChooseFormat(AudioStreamBasicDescription source
     }
     *chosen = haveFloat && (preferFloat || !haveInteger) ? floatPick : integerPick;
     return YES;
+}
+
+static inline BOOL VibeBitPerfectChooseFormat(AudioStreamBasicDescription source, double rate,
+                                              const AudioStreamRangedDescription *formats, UInt32 count,
+                                              AudioStreamBasicDescription *chosen) {
+    return VibeBitPerfectChooseFormatForWidth(source, 0, rate, formats, count, chosen);
 }

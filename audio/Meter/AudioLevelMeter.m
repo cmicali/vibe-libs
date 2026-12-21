@@ -218,7 +218,7 @@ VIBE_REALTIME_END
     _meter = meter;
     meter->sampleRate = format.sampleRate;
     meter->target = VibeLevelPublicationFrameCount(format.sampleRate);
-    meter->analyzer = VibeAudioLevelAnalyzerCreate(format.sampleRate, normalizationMode);
+    meter->analyzer = VibeAudioLevelAnalyzerCreateForChannels(format.sampleRate, normalizationMode, format.channelCount);
     if (!meter->analyzer) {
         LogError(@"AudioLevelMeter: analyzer allocation failed, no levels");
         return nil;

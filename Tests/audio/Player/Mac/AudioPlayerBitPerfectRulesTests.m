@@ -208,23 +208,39 @@ static VibeBitPerfectReport Perfect(void) {
 // The pump plays the file. Only the report sees this device.
 @interface VibeDelayedMapUnit : AudioOutputUnit
 @property (nonatomic) dispatch_semaphore_t releaseMap;
+@property (nonatomic) BOOL refuse;
+@property (nonatomic) NSArray *resetMap;
 @property (atomic, copy) NSArray *confirmedMap;
 @end
 
 @implementation VibeDelayedMapUnit
 - (AudioDeviceID)deviceID { return 123; }
 - (NSArray *)channelMap { return self.confirmedMap; }
-- (void)halConfigureFormat:(AVAudioFormat *)format renderProc:(VibeOutputRenderProc)proc refCon:(void *)refCon {
-    dispatch_semaphore_wait(_releaseMap, dispatch_time(DISPATCH_TIME_NOW, VIBE_TEST_GATE_TIMEOUT * NSEC_PER_SEC));
-    self.confirmedMap = self.requestedChannelMap;
+- (void)halConfigureFormat:(AVAudioFormat *)format renderProc:(VibeOutputRenderProc)proc refCon:(void *)refCon speakerMap:(NSArray *)map {
+    if (_releaseMap) dispatch_semaphore_wait(_releaseMap, dispatch_time(DISPATCH_TIME_NOW, VIBE_TEST_GATE_TIMEOUT * NSEC_PER_SEC));
+    self.confirmedMap = self.refuse ? nil : map;
+}
+- (void)halReadChannelMap {
+    self.confirmedMap = self.resetMap;
 }
 @end
 
+@interface AudioPlayer (MapTestEdges)
+- (void)adoptSpeakerMapOnQueue:(nullable NSArray *)map rate:(double)rate;
+- (void)followBoundDevice:(AudioDeviceID)deviceID toRate:(Float64)rate heldElsewhere:(BOOL)held speakers:(NSArray *)map;
+@end
+
 @interface VibeMapPlayer : AudioPlayer
+@property (nonatomic) NSArray *speakers;
+@property (nonatomic) NSUInteger reads;
 @property (nonatomic) AudioDevice *testDevice;
 @end
 
 @implementation VibeMapPlayer
+- (void)followOutputDeviceRateOnQueue {
+    self.reads++;
+    [self adoptSpeakerMapOnQueue:self.speakers rate:kCodedRate];
+}
 - (AudioDevice *)eligibleRequestedDeviceOnQueue {
     return self.testDevice;
 }
@@ -239,6 +255,7 @@ static VibeBitPerfectReport Perfect(void) {
     _preparedFormat = *_masterFormat.streamDescription;
     _outputLevelListener = ^(UInt32 count, const AudioObjectPropertyAddress *addresses) {};
     _outputControlsChannels = 6;
+    _outputControlElements = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(1, 6)];
     _outputControlsVolume = 1;
     _outputControlsBalance = 0.5f;
 }
@@ -261,6 +278,59 @@ static VibeBitPerfectReport Perfect(void) {
 @end
 
 @implementation VibeChannelMapStartupTests
+
+- (void)testSameRateWriteReadsTheResetMap {
+    VibeDelayedMapUnit *unit = [VibeDelayedMapUnit new];
+    unit.confirmedMap = @[@0,@1];
+    unit.resetMap = @[@1,@0];
+    [unit refreshChannelMap];
+    [unit waitUntilIdle];
+    XCTAssertEqualObjects(unit.channelMap, unit.resetMap);
+    XCTAssertFalse(unit.channelMapPending);
+}
+
+- (void)testPlayingSpeakerChangeRebindsAndARefusalRestoresStereo {
+    AVAudioFormat *pair = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate channels:2];
+    VibeMapPlayer *player = [[VibeMapPlayer alloc] initForManualRendering:pair enableFX:YES automatic:NO delegate:self];
+    _player = player;
+    [self settleUntil:^BOOL { return [self count:@"init"] == 1; }];
+    [self playTrack:[VibeTestTrack withURL:_files[1]]];
+    VibeDelayedMapUnit *unit = [VibeDelayedMapUnit new];
+    [player runSyncOnQueue:^{
+        [player attachOutputUnitOnQueue:unit];
+        XCTAssertTrue([player fxWantedOnQueue]);
+    }];
+    @try {
+        for (NSArray *map in @[@[@0,@1,@2,@3,@4,@5], @[@0,@1,@4,@5,@2,@3], @[@-1,@-1,@0,@1,@2,@3,@4,@5]]) {
+            [player runSyncOnQueue:^{ player.speakers = map; }];
+            [player followBoundDevice:unit.deviceID toRate:kCodedRate heldElsewhere:NO speakers:map];
+            [player runSyncOnQueue:^{}];
+            [unit waitUntilIdle];
+            [player runSyncOnQueue:^{
+                XCTAssertEqualObjects(unit.channelMap, map);
+                XCTAssertTrue(player.bitPerfectReport.stereoToolsUnavailable);
+                XCTAssertFalse([player fxWantedOnQueue]);
+            }];
+        }
+        unit.refuse = YES;
+        [player runSyncOnQueue:^{ player.speakers = @[@1,@0,@2,@3,@4,@5]; }];
+        [player followBoundDevice:unit.deviceID toRate:kCodedRate heldElsewhere:NO speakers:player.speakers];
+        [player runSyncOnQueue:^{}];
+        [unit waitUntilIdle];
+        [player runSyncOnQueue:^{
+            XCTAssertEqual(unit.format.channelCount, 2u);
+            XCTAssertFalse(player.bitPerfectReport.stereoToolsUnavailable);
+            XCTAssertTrue([player fxWantedOnQueue]);
+            XCTAssertEqual(player.reads, 5u);
+        }];
+        XCTAssertTrue(player.isPlaying);
+        XCTAssertNil(_error);
+    } @finally {
+        [unit waitUntilIdle];
+        [player runSyncOnQueue:^{ [player detachTestOutput]; }];
+    }
+}
+
 - (void)testTheConfirmedMapUpdatesThePlayingReportWithoutAnotherTransportEvent {
     AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
             channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
@@ -278,14 +348,13 @@ static VibeBitPerfectReport Perfect(void) {
     unit.releaseMap = dispatch_semaphore_create(0);
     Method physical = class_getClassMethod(CoreAudioUtil.class, @selector(readPhysicalFormat:forStream:));
     Method route = class_getClassMethod(CoreAudioUtil.class,
-            @selector(channelMap:preservesChannels:inStream:physicalChannelCount:speakerMap:));
+            @selector(firstChannelOfStream:));
     IMP read = imp_implementationWithBlock(^BOOL(id cls, AudioStreamBasicDescription *out, AudioStreamID stream) {
         *out = *format.streamDescription;
         return YES;
     });
-    IMP check = imp_implementationWithBlock(^BOOL(id cls, NSArray *map, UInt32 channels, AudioStreamID stream,
-                                                 UInt32 width, NSArray *expected) {
-        return channels == 6 && width == 6 && [map isEqual:expected];
+    IMP check = imp_implementationWithBlock(^UInt32(id cls, AudioStreamID stream) {
+        return 1;
     });
     IMP oldRead = method_setImplementation(physical, read);
     IMP oldCheck = method_setImplementation(route, check);

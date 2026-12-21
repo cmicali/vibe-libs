@@ -280,9 +280,9 @@ static int32_t VibeGate(AudioOutputUnit *unit) {
         dispatch_semaphore_t entered = dispatch_semaphore_create(0), release = dispatch_semaphore_create(0);
         NSMutableArray<NSNumber *> *configured = [NSMutableArray array];
         NSMutableArray<NSNumber *> *started = [NSMutableArray array];
-        Method configure = class_getInstanceMethod(AudioOutputUnit.class, @selector(halConfigureFormat:renderProc:refCon:));
+        Method configure = class_getInstanceMethod(AudioOutputUnit.class, @selector(halConfigureFormat:renderProc:refCon:speakerMap:));
         IMP replacement = imp_implementationWithBlock(^(AudioOutputUnit *receiver, AVAudioFormat *format,
-                                                        VibeOutputRenderProc proc, void *refCon) {
+                                                        VibeOutputRenderProc proc, void *refCon, NSArray *map) {
             if (configured.count == 0) {
                 dispatch_semaphore_signal(entered);
                 dispatch_semaphore_wait(release, dispatch_time(DISPATCH_TIME_NOW, VIBE_TEST_GATE_TIMEOUT * NSEC_PER_SEC));

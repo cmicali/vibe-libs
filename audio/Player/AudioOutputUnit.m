@@ -133,7 +133,6 @@ static OSStatus VibeCreateOutputUnit(VibeOutputUnitState *state, AudioUnit *unit
 }
 
 @interface AudioOutputUnit () {
-    NSArray<NSNumber *> *_halSpeakerMap;
 }
 @property (atomic, copy, readwrite, nullable) NSArray<NSNumber *> *channelMap;
 @property (atomic, readwrite) NSTimeInterval presentationLatency;
@@ -394,6 +393,14 @@ static double VibeMillisecondsSinceUptime(uint64_t began) {
     [self enqueueFormatChange:^{ [self halBindToDevice:deviceID]; }];
 }
 
+- (void)refreshChannelMap {
+    NSArray *map = self.requestedChannelMap;
+    [self enqueueFormatChange:^{
+        [self halReadChannelMap];
+        if (map && ![self.channelMap isEqual:map]) self->_configureStatus = kAudioUnitErr_InvalidPropertyValue;
+    }];
+}
+
 - (void)forgetDevice {
     _deviceID = kAudioObjectUnknown;
     dispatch_async(_halQueue, ^{
@@ -409,8 +416,7 @@ static double VibeMillisecondsSinceUptime(uint64_t began) {
     _format = format;
     NSArray *map = self.requestedChannelMap;
     [self enqueueFormatChange:^{
-        self->_halSpeakerMap = map;
-        [self halConfigureFormat:format renderProc:renderProc refCon:refCon];
+        [self halConfigureFormat:format renderProc:renderProc refCon:refCon speakerMap:map];
     }];
 }
 
@@ -524,8 +530,7 @@ static double VibeMillisecondsSinceUptime(uint64_t began) {
 #endif
 
 - (void)halConfigureFormat:(AVAudioFormat *)format renderProc:(VibeOutputRenderProc)renderProc
-                    refCon:(void *)refCon {
-    NSArray<NSNumber *> *map = _halSpeakerMap;
+                    refCon:(void *)refCon speakerMap:(NSArray<NSNumber *> *)map {
     if (atomic_load_explicit(&_dead, memory_order_seq_cst)) {
         return;
     }
@@ -577,7 +582,6 @@ static double VibeMillisecondsSinceUptime(uint64_t began) {
     if (map && ![self.channelMap isEqual:map]) {
         // Never start six channels into an unverified speaker assignment.
         _configureStatus = kAudioUnitErr_InvalidPropertyValue;
-        LogError(@"AudioOutputUnit: the device did not keep its speaker assignments");
     }
     [self halReadLatencies];
 }

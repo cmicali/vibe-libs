@@ -82,8 +82,15 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     unit.channelMapReadyHandler = ^{
         dispatch_async(queue, ^{
             AudioPlayer *player = weakSelf;
-            if (!player || player->_terminating || !player->_bitPerfectWanted
-                    || player->_outputUnit != weakUnit || player->_outputUnit.channelMapPending) return;
+            AudioOutputUnit *current = weakUnit;
+            if (!player || player->_terminating || !current || player->_outputUnit != current || current.channelMapPending) return;
+            NSArray *map = player->_surroundMap;
+            if (map && [current.requestedChannelMap isEqual:map] && ![current.channelMap isEqual:map]) {
+                // Reuse the rebind path to retain the current play intent and position.
+                LogWarn(@"AudioPlayer: device %u refused its speaker map, using stereo", current.deviceID);
+                player->_refusedSurroundMap = map;
+                [player configureOutputDeviceOnQueue:kAudioObjectUnknown];
+            }
             [player publishBitPerfectReportOnQueue];
         });
     };
@@ -170,7 +177,10 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     atomic_store_explicit(&_masterBus->hostTicksPerFrame, 1e9 * timebase.denom / ((double)timebase.numer * format.sampleRate),
                           memory_order_relaxed);
     [self reconcileFXOnQueue];
-    if (_levelMeter && _levelMeter.sampleRate != format.sampleRate) {
+#if TARGET_OS_OSX
+    if (old.channelCount != format.channelCount) [self publishBitPerfectReportOnQueue];
+#endif
+    if (_levelMeter && (_levelMeter.sampleRate != format.sampleRate || old.channelCount != format.channelCount)) {
         [self dropLevelMeterOnQueue];
         [self applyLevelMeterOnQueue];
     }

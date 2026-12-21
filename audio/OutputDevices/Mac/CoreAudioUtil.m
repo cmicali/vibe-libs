@@ -23,6 +23,18 @@ static BOOL VibeLayoutFits(const AudioChannelLayout *layout, UInt32 size) {
 @implementation CoreAudioUtil
 
 + (NSArray<NSNumber *> *)surroundMapForLayout:(const AudioChannelLayout *)layout {
+    return [self speakerOrder:layout sourceChannels:0];
+}
+
++ (NSArray<NSNumber *> *)surroundSourceOrder:(const AudioChannelLayout *)layout channels:(UInt32)channels {
+    if (!layout || channels == 0 || channels > 6) return nil;
+    if (channels == 1) return layout->mChannelLayoutTag == kAudioChannelLayoutTag_Mono ? @[@0, @1] : nil;
+    if (channels == 2) return layout->mChannelLayoutTag == kAudioChannelLayoutTag_Stereo ? @[@0, @1] : nil;
+    return [self speakerOrder:layout sourceChannels:channels];
+}
+
+// Zero asks for a complete device layout. A file may use a subset of speakers.
++ (NSArray<NSNumber *> *)speakerOrder:(const AudioChannelLayout *)layout sourceChannels:(UInt32)channels {
     NSMutableData *expanded = nil;
     if (layout->mChannelLayoutTag != kAudioChannelLayoutTag_UseChannelDescriptions) {
         BOOL bitmap = layout->mChannelLayoutTag == kAudioChannelLayoutTag_UseChannelBitmap;
@@ -38,7 +50,7 @@ static BOOL VibeLayoutFits(const AudioChannelLayout *layout, UInt32 size) {
         if (!VibeLayoutFits(layout, size)) return nil;
     }
     UInt32 count = layout->mNumberChannelDescriptions;
-    if (count < 6 || count > 256) return nil;
+    if (channels ? count != channels : (count < 6 || count > 256)) return nil;
     NSMutableArray *map = [NSMutableArray arrayWithCapacity:count];
     unsigned seen = 0;
     for (UInt32 i = 0; i < count; i++) {
@@ -52,12 +64,9 @@ static BOOL VibeLayoutFits(const AudioChannelLayout *layout, UInt32 size) {
             case kAudioChannelLabel_LeftSurroundDirect: channel = 4; break;
             case kAudioChannelLabel_RightSurround:
             case kAudioChannelLabel_RightSurroundDirect: channel = 5; break;
-            case kAudioChannelLabel_Discrete:
-            case kAudioChannelLabel_Unused:
-            case kAudioChannelLabel_Unknown: channel = -1; break;
             default:
-                if ((layout->mChannelDescriptions[i].mChannelLabel & 0xffff0000) != kAudioChannelLabel_Discrete_0) return nil;
-                channel = -1; // discrete, unassigned hardware output
+                if (channels) return nil;
+                channel = -1;
                 break;
         }
         if (channel >= 0) {
@@ -66,7 +75,7 @@ static BOOL VibeLayoutFits(const AudioChannelLayout *layout, UInt32 size) {
         }
         [map addObject:@(channel)];
     }
-    return seen == 63 ? [map copy] : nil;
+    return channels || seen == 63 ? [map copy] : nil;
 }
 
 + (NSArray<NSNumber *> *)surroundMapForDevice:(AudioDeviceID)deviceID {

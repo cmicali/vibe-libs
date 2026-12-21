@@ -112,6 +112,48 @@ static OSStatus ReadTestLevel(AudioObjectID device, const AudioObjectPropertyAdd
     free(device);
 }
 
+- (void)testSurroundUsesOnlyTheMappedDeviceControls {
+    NSArray *all = @[@0,@1,@2,@3,@4,@5];
+    for (NSArray<NSNumber *> *map in @[@[@-1,@-1,@0,@1,@2,@3,@4,@5], @[@-1,@1,@0,@3,@2,@-1,@5,@4],
+                            @[@2,@3,@4,@5,@0,@1]]) {
+        for (NSArray *source in @[all, @[@0,@1]]) {
+            NSIndexSet *outputs = [CoreAudioUtil outputsForMap:map speakerMap:map sourceOrder:source];
+            XCTAssertEqual(outputs.count, source.count);
+            XCTAssertTrue([CoreAudioUtil outputs:outputs fitStreamStartingAt:1 width:(UInt32)map.count]);
+            XCTAssertFalse([CoreAudioUtil outputs:outputs fitStreamStartingAt:1 width:(UInt32)outputs.lastIndex - 1]);
+            XCTAssertFalse([CoreAudioUtil outputs:outputs fitStreamStartingAt:(UInt32)outputs.firstIndex + 1 width:8]);
+            if (map[0].intValue < 0 && map[1].intValue < 0) {
+                XCTAssertTrue([CoreAudioUtil outputs:outputs fitStreamStartingAt:3 width:6]);
+            }
+            for (NSUInteger i = 0; i < map.count; i++) {
+                XCTAssertEqual([outputs containsIndex:i + 1], [source containsObject:map[i]]);
+            }
+            NSMutableArray *wrong = map.mutableCopy;
+            [wrong exchangeObjectAtIndex:[map indexOfObject:@0] withObjectAtIndex:[map indexOfObject:@1]];
+            XCTAssertNil([CoreAudioUtil outputsForMap:wrong speakerMap:map sourceOrder:source]);
+        }
+    }
+}
+
+- (void)testSevenPointOneUsesSideSurroundsAndLeavesTheRearPairSilent {
+    AudioChannelLayout layout = {.mChannelLayoutTag = kAudioChannelLayoutTag_MPEG_7_1_C};
+    XCTAssertEqualObjects([CoreAudioUtil surroundMapForLayout:&layout], (@[@0,@1,@2,@3,@4,@5,@-1,@-1]));
+    XCTAssertNil([CoreAudioUtil surroundSourceOrder:&layout channels:8]);
+}
+
+- (void)testEqualDepthKeepsTheCurrentDeviceWidth {
+    AudioStreamBasicDescription source = VibePCM(48000, 16, NO), chosen = {0};
+    AudioStreamRangedDescription offers[] = {VibeRangedPCMFormat(48000, 24, NO), VibeRangedPCMFormat(48000, 24, NO)};
+    offers[1].mFormat.mChannelsPerFrame = 8;
+    for (UInt32 width = 2; width <= 8; width += 6) {
+        XCTAssertTrue(VibeBitPerfectChooseFormatForWidth(source, width, 48000, offers, 2, &chosen));
+        XCTAssertEqual(chosen.mChannelsPerFrame, width);
+    }
+    offers[0].mFormat.mBitsPerChannel = 16;
+    XCTAssertTrue(VibeBitPerfectChooseFormatForWidth(source, 2, 48000, offers, 2, &chosen));
+    XCTAssertEqual(chosen.mChannelsPerFrame, 8u);
+}
+
 - (void)testSpeakerFallback {
     XCTAssertTrue(VibeShouldPauseForSpeakerFallback(NO, YES, NO));
     XCTAssertFalse(VibeShouldPauseForSpeakerFallback(NO, NO, NO));

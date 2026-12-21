@@ -31,7 +31,7 @@ static OSStatus VibeTestRampInput(void *context, const AudioTimeStamp *stamp, UI
     for (UInt32 c = 0; c < into->mNumberBuffers; c++) {
         float *out = into->mBuffers[c].mData;
         for (UInt32 n = 0; n < frames; n++) {
-            out[n] = (float)((double)((*next + n) % kPeriod) * kStep);
+            out[n] = (float)((double)((*next + n) % kPeriod) * kStep) + (into->mNumberBuffers == 6 ? c * 0.125f : 0);
         }
     }
     *next += frames;
@@ -92,7 +92,14 @@ static double VibeTestStep(double previous, double current) {
         for (uint32_t c = 0; c < channels; c++) out.mBuffers[c].mDataByteSize = count * (UInt32)sizeof(float);
         XCTAssertEqual(VibeVarispeedRender(stage, VibeTestRampInput, &source, &stamp, count, (AudioBufferList *)&out), noErr);
         for (uint32_t c = 1; c < channels; c++) {
-            XCTAssertEqual(memcmp(left, out.mBuffers[c].mData, count * sizeof(float)), 0, @"channel %u", c);
+            float *samples = out.mBuffers[c].mData;
+            float offset = channels == 6 ? c * 0.125f : 0;
+            for (UInt32 n = 0; n < count; n++) {
+                if (!(fabsf(samples[n] - left[n] - offset) < 0.00001f)) {
+                    XCTFail(@"channel %u lost its offset at frame %u", c, n);
+                    break;
+                }
+            }
         }
         for (UInt32 n = 0; n < count && failures < 5; n++) {
             double position = left[n] / kStep, step = VibeTestStep(previous, position);

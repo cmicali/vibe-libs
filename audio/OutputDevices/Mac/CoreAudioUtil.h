@@ -16,6 +16,7 @@ NS_ASSUME_NONNULL_BEGIN
 // Each entry names the canonical 5.1 channel (L R C LFE Ls Rs) at that
 // position, or -1 for an unused output. Missing or ambiguous speakers give nil.
 + (nullable NSArray<NSNumber *> *)surroundMapForLayout:(const AudioChannelLayout *)layout;
++ (nullable NSArray<NSNumber *> *)surroundSourceOrder:(const AudioChannelLayout * _Nullable)layout channels:(UInt32)channels;
 + (nullable NSArray<NSNumber *> *)surroundMapForDevice:(AudioDeviceID)deviceID;
 
 // Convenience for device-switch paths which must act on the current answer.
@@ -96,11 +97,14 @@ NS_ASSUME_NONNULL_BEGIN
 // prepared stream in order, with every unused output silent.
 + (BOOL)channelMap:(nullable NSArray<NSNumber *> *)map preservesChannels:(UInt32)channels
           inStream:(AudioStreamID)stream physicalChannelCount:(UInt32)physicalChannels;
-// A known speaker permutation may reorder those outputs. The same set of
-// channels must still be covered by the prepared stream's control reads.
-+ (BOOL)channelMap:(nullable NSArray<NSNumber *> *)map preservesChannels:(UInt32)channels
-          inStream:(AudioStreamID)stream physicalChannelCount:(UInt32)physicalChannels
-       speakerMap:(nullable NSArray<NSNumber *> *)speakerMap;
+// One-based device elements that carry the file. nil means the map cannot be verified.
++ (nullable NSIndexSet *)outputsForMap:(nullable NSArray<NSNumber *> *)map
+                           speakerMap:(nullable NSArray<NSNumber *> *)expected
+                          sourceOrder:(nullable NSArray<NSNumber *> *)order;
++ (UInt32)firstChannelOfStream:(AudioStreamID)stream;
++ (BOOL)outputs:(nullable NSIndexSet *)outputs fitStreamStartingAt:(UInt32)first width:(UInt32)width;
++ (BOOL)readOutputVolume:(Float32 *)volume balance:(Float32 *)balance mute:(BOOL *)muted
+                 outputs:(NSIndexSet *)outputs forDeviceID:(AudioDeviceID)deviceID;
 
 // Optional output controls. Missing controls mean unity volume, centered
 // balance (0.5), or unmuted; a failed read of a present control returns NO.

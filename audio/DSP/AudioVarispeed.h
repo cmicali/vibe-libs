@@ -32,6 +32,7 @@ typedef struct VibeVarispeed VibeVarispeed;
 typedef struct VibeVarispeedTable VibeVarispeedTable;
 
 // The master mixer and pitch stage use the same stack buffer list.
+// VibeStereoBufferList holds up to eight channels, including a 5.1 bus.
 enum { kVibeRenderMaxChannels = 8 };
 typedef struct {
     UInt32 mNumberBuffers;

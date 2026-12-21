@@ -104,6 +104,7 @@ typedef OSStatus (*VibeOutputRenderProc)(void * _Nullable refCon, const AudioTim
 - (void)bindToDevice:(AudioDeviceID)deviceID;
 // The bind is known not to have landed: the next bind is never a no-op.
 - (void)forgetDevice;
+- (void)refreshChannelMap;
 #endif
 
 // Stopped only: uninitialize, set the input stream format, remember the

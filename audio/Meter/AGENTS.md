@@ -5,7 +5,7 @@ Live band levels from inside a render, only while someone looks. It depends on `
 | File | Owns |
 | --- | --- |
 | `AudioLevelMeter.{h,m}` | the meter: the render's entry `VibeLevelMeterRender`, its ~100 ms publication cadence, the lifetime of one publisher session, `remove`, and the signal probe |
-| `AudioLevelAnalyzer.{h,m}` | the preallocated FFT, window accumulation, power averaged across up to eight channels, and the mode's summary across windows. No publication or view knowledge |
+| `AudioLevelAnalyzer.{h,m}` | the preallocated FFT, window accumulation, power averaged across up to eight channels with silent surround lanes skipped, and the mode's summary across windows. No publication or view knowledge |
 | `AudioLevelPublisher.{h,m}` | the coherent snapshot that lives as long as its host, session validity, and the monotonic sequence a display reads |
 | `AudioLevelPublisherInternal.h` | the narrow meter-session writer API and the publisher's state. Display clients never import it |
 | `AudioLevelMath.h` | tested numeric decisions: cadence, band edges, energy scaling, normalization, and level mapping |
@@ -16,7 +16,7 @@ Live band levels from inside a render, only while someone looks. It depends on `
 
 **A host makes one `AudioLevelPublisher` for its life, and an `AudioLevelMeter` for a rate and a mode.** The meter is a plain C struct (`VibeLevelMeter`) the render feeds through `VibeLevelMeterRender`. `install` begins a publisher session, and `remove` ends it. `copyLevels:count:sequence:` reads the latest coherent five-level snapshot without a queue or an allocation. The sequence tells a new result from a repeated read. An ended session's snapshot is unavailable at once.
 
-**A meter's rate and mode are fixed for its life.** A host replaces the meter when either changes. It frees the old one only once the render was seen outside it. `audio/Player` keeps a meter across demand changes and installs and removes it as levels are wanted (`audio/Player/AGENTS.md`).
+**A meter's rate, channel count, and mode are fixed for its life.** A host replaces the meter when any of them changes. It frees the old one only once the render was seen outside it. `audio/Player` keeps a meter across demand changes and installs and removes it as levels are wanted (`audio/Player/AGENTS.md`).
 
 **TRAP: a new session restarts the accumulator and the analyzer**, its partial window and references included (`AudioLevelMeter.m`). A host may keep a meter across sessions, so the previous track's audio would otherwise open the next session's bars. **TRAP: the render reads the session once, at the callback's entry**, and both restarts on it and publishes into it. A callback that began before a remove-and-reinstall then publishes into the ended session, and the publisher drops it. Read again at publication, it would label the old session's audio as the new one's.
 

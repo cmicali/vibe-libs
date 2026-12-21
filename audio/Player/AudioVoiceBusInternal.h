@@ -19,6 +19,8 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+NSData *VibeMixMap(AVAudioFormat *source, AVAudioFormat *target, BOOL *routesOnly);
+
 enum {
     kVoiceSlots = 8,
     kMaxBusChannels = kVibeRenderMaxChannels,

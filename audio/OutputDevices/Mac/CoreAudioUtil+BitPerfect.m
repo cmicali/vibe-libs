@@ -25,29 +25,37 @@ BOOL VibeReadStartingChannel(AudioStreamID stream, UInt32 *firstChannel) {
 
 + (BOOL)channelMap:(NSArray<NSNumber *> *)map preservesChannels:(UInt32)channels
           inStream:(AudioStreamID)stream physicalChannelCount:(UInt32)physicalChannels {
-    return [self channelMap:map preservesChannels:channels inStream:stream physicalChannelCount:physicalChannels
-                speakerMap:nil];
-}
-
-+ (BOOL)channelMap:(NSArray<NSNumber *> *)map preservesChannels:(UInt32)channels
-          inStream:(AudioStreamID)stream physicalChannelCount:(UInt32)physicalChannels
-       speakerMap:(NSArray<NSNumber *> *)speakerMap {
-    if (speakerMap && ![map isEqual:speakerMap]) return NO;
     if (map.count == 0 || channels == 0) return NO;
     UInt32 firstChannel = 0;
     if (!VibeReadStartingChannel(stream, &firstChannel)) return NO;
     SInt32 *entries = calloc(map.count, sizeof(SInt32));
     if (!entries) return NO;
-    SInt32 next = 0;
-    for (NSUInteger i = 0; i < map.count; i++) {
-        SInt32 speaker = map[i].intValue;
-        // On a verified 5.1 map, stereo drives only the two front speakers.
-        entries[i] = speakerMap ? ((UInt32)speaker < channels ? next++ : -1) : speaker;
-    }
+    for (NSUInteger i = 0; i < map.count; i++) entries[i] = map[i].intValue;
     BOOL preserves = VibeBitPerfectChannelMapPreservesSource(entries, (UInt32)map.count, channels,
                                                             firstChannel, physicalChannels);
     free(entries);
     return preserves;
+}
+
++ (NSIndexSet *)outputsForMap:(NSArray<NSNumber *> *)map speakerMap:(NSArray<NSNumber *> *)expected
+                  sourceOrder:(NSArray<NSNumber *> *)order {
+    if (!order.count || ![map isEqual:expected]) return nil;
+    NSMutableIndexSet *outputs = [NSMutableIndexSet indexSet];
+    for (NSNumber *speaker in order) {
+        NSUInteger index = [map indexOfObject:speaker];
+        if (index == NSNotFound) return nil;
+        [outputs addIndex:index + 1];
+    }
+    return outputs.count == order.count ? outputs : nil;
+}
+
++ (UInt32)firstChannelOfStream:(AudioStreamID)stream {
+    UInt32 first = 0;
+    return VibeReadStartingChannel(stream, &first) ? first : 0;
+}
+
++ (BOOL)outputs:(NSIndexSet *)outputs fitStreamStartingAt:(UInt32)first width:(UInt32)width {
+    return first && outputs.count && outputs.firstIndex >= first && outputs.lastIndex - first < width;
 }
 
 + (BOOL)deviceIsConfirmedDead:(AudioDeviceID)deviceID {
@@ -169,6 +177,20 @@ static BOOL VibeReadOutputControl(AudioDeviceID deviceID, AudioObjectPropertySel
 + (BOOL)readOutputVolume:(Float32 *)volume balance:(Float32 *)balance mute:(BOOL *)muted
                channels:(UInt32)channels inStream:(AudioStreamID)stream
             forDeviceID:(AudioDeviceID)deviceID {
+    UInt32 first = 1;
+    if (channels && (!VibeReadStartingChannel(stream, &first) || channels > UINT32_MAX - first)) return NO;
+    return [self readOutputVolume:volume balance:balance mute:muted
+                          outputs:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(first, channels)]
+                  checkSpeakerPan:NO forDeviceID:deviceID];
+}
+
++ (BOOL)readOutputVolume:(Float32 *)volume balance:(Float32 *)balance mute:(BOOL *)muted
+                 outputs:(NSIndexSet *)outputs forDeviceID:(AudioDeviceID)deviceID {
+    return [self readOutputVolume:volume balance:balance mute:muted outputs:outputs checkSpeakerPan:YES forDeviceID:deviceID];
+}
+
++ (BOOL)readOutputVolume:(Float32 *)volume balance:(Float32 *)balance mute:(BOOL *)muted
+                 outputs:(NSIndexSet *)outputs checkSpeakerPan:(BOOL)checkSpeakerPan forDeviceID:(AudioDeviceID)deviceID {
     *volume = 1.0f;
     *balance = 0.5f;
     Float32 pan = 0.5f;
@@ -181,22 +203,18 @@ static BOOL VibeReadOutputControl(AudioDeviceID deviceID, AudioObjectPropertySel
                                   kAudioObjectPropertyElementMain, &pan, sizeof(pan));
     BOOL validVolume = isfinite(*volume) && *volume >= 0 && *volume <= 1;
     *muted = NO;
-    UInt32 firstChannel = 0;
-    if (channels && (!VibeReadStartingChannel(stream, &firstChannel)
-            || channels > UINT32_MAX - firstChannel)) {
-        read = NO;
-        channels = 0;
-    }
-    // Virtual volume/balance cover the preferred layout, which need not be
-    // this stream. Check its actual channels and the driver's main controls.
-    for (UInt32 channel = 0; channel <= channels; channel++) {
-        UInt32 element = channel ? firstChannel + channel - 1 : kAudioObjectPropertyElementMain;
+    // Check main once and then only the device elements that carry this file.
+    for (NSUInteger index = 0; index != NSNotFound; index = [outputs indexGreaterThanIndex:index]) {
+        UInt32 element = (UInt32)index;
         Float32 scalar = 1;
         mute = 0;
         read &= VibeReadOutputControl(deviceID, kAudioDevicePropertyVolumeScalar,
                                       element, &scalar, sizeof(scalar));
         read &= VibeReadOutputControl(deviceID, kAudioDevicePropertyMute,
                                       element, &mute, sizeof(mute));
+        if (checkSpeakerPan && element && pan == 0.5f) {
+            read &= VibeReadOutputControl(deviceID, kAudioDevicePropertyStereoPan, element, &pan, sizeof(pan));
+        }
         BOOL validScalar = isfinite(scalar) && scalar >= 0 && scalar <= 1;
         validVolume &= validScalar;
         if (validScalar) *volume = MIN(*volume, scalar);

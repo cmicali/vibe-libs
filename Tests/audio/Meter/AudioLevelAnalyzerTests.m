@@ -654,8 +654,27 @@ static NSUInteger VibeTestAnalyze(VibeAudioLevelAnalyzer *analyzer, float *const
     VibeAudioLevelAnalyzerDestroy(fresh);
 }
 
+- (void)testSilentSurroundLanesKeepStereoLevels {
+    for (int mode = 0; mode < 3; mode++) {
+        VibeAudioLevelAnalyzer *pair = VibeAudioLevelAnalyzerCreate(48000, mode);
+        VibeAudioLevelAnalyzer *bus = VibeAudioLevelAnalyzerCreateForChannels(48000, mode, 6);
+        NSUInteger frames = VibeAudioLevelAnalyzerFFTSize(bus);
+        float *tone = calloc(frames, sizeof(float)), *zero = calloc(frames, sizeof(float));
+        VibeTestFillTone(tone, frames, 48000, 220, 0.5f);
+        float *channels[] = {tone, tone, zero, zero, zero, zero};
+        float left[kLevelBandCount], right[kLevelBandCount];
+        XCTAssertEqual(VibeTestAnalyze(pair, channels, 2, frames, left), 1u);
+        XCTAssertEqual(VibeTestAnalyze(bus, channels, 6, frames, right), 1u);
+        XCTAssertEqual(memcmp(left, right, sizeof(left)), 0);
+        free(tone);
+        free(zero);
+        VibeAudioLevelAnalyzerDestroy(pair);
+        VibeAudioLevelAnalyzerDestroy(bus);
+    }
+}
+
 - (void)testSurroundOnlyToneReachesTheMeter {
-    VibeAudioLevelAnalyzer *analyzer = VibeAudioLevelAnalyzerCreate(48000, VibeAudioLevelNormalizationModeSharedSpectrum);
+    VibeAudioLevelAnalyzer *analyzer = VibeAudioLevelAnalyzerCreateForChannels(48000, VibeAudioLevelNormalizationModeSharedSpectrum, 6);
     NSUInteger frames = VibeAudioLevelAnalyzerFFTSize(analyzer);
     NSMutableData *tone = [NSMutableData dataWithLength:frames * sizeof(float)];
     NSMutableData *silent = [NSMutableData dataWithLength:frames * sizeof(float)];

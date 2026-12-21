@@ -17,6 +17,8 @@ NS_ASSUME_NONNULL_BEGIN
 // is immutable.
 VibeAudioLevelAnalyzer * _Nullable VibeAudioLevelAnalyzerCreate(
         double sampleRate, VibeAudioLevelNormalizationMode normalizationMode);
+VibeAudioLevelAnalyzer * _Nullable VibeAudioLevelAnalyzerCreateForChannels(
+        double sampleRate, VibeAudioLevelNormalizationMode normalizationMode, NSUInteger channels);
 void VibeAudioLevelAnalyzerDestroy(VibeAudioLevelAnalyzer * _Nullable analyzer);
 
 // Rebinds window length, fixed-Hz bins and references to a rate; for create

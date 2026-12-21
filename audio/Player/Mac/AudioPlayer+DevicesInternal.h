@@ -45,10 +45,12 @@ static const NSTimeInterval kDeviceReadWaitSeconds = 0.5;
     AudioObjectPropertyListenerBlock _boundDeviceListener;
     AudioDeviceID           _boundDeviceListenerDeviceID;
     BOOL                    _boundDeviceHeldElsewhere;
+    // Keep a refused layout until the device or its speaker assignment changes.
+    NSArray<NSNumber *>    *_surroundMap;
+    NSArray<NSNumber *>    *_refusedSurroundMap;
     // The bound device's output volume and its stream's physical format,
     // watched in every mode for dither's depth and loudness compensation's
     // level. One block on the device's output controls and on the stream.
-    NSArray<NSNumber *>    *_surroundMap;
     AudioObjectPropertyListenerBlock _outputFactsListener;
     AudioDeviceID           _outputFactsDeviceID;
     AudioStreamID           _outputFactsStreamID;
@@ -101,6 +103,7 @@ static const NSTimeInterval kDeviceReadWaitSeconds = 0.5;
     AudioDeviceID           _outputControlsDeviceID;
     AudioStreamID           _outputControlsStreamID;
     UInt32                  _outputControlsChannels;
+    NSIndexSet             *_outputControlElements;
     Float32                 _outputControlsVolume;
     Float32                 _outputControlsBalance;
     BOOL                    _outputControlsMuted;

@@ -60,6 +60,7 @@ typedef struct {
     BOOL hasTrack;
     BOOL rateExact;
     BOOL formatConfirmed;   // the bound device has the requested format; its gain reads succeeded
+    BOOL stereoToolsUnavailable; // The bus bypasses DJ FX and stereo channel tools.
     BOOL channelsMatch;     // unchanged source channels, verified output routing
     BOOL depthOK;
     BOOL muted;
@@ -74,7 +75,7 @@ static inline BOOL VibeBitPerfectReportsEqual(VibeBitPerfectReport a, VibeBitPer
             && a.softwareVolume == b.softwareVolume && a.balance == b.balance
             && a.playerVolume == b.playerVolume && a.fileGainScaled == b.fileGainScaled && a.enabled == b.enabled
             && a.eligibleDevice == b.eligibleDevice && a.hasTrack == b.hasTrack
-            && a.rateExact == b.rateExact
+            && a.stereoToolsUnavailable == b.stereoToolsUnavailable && a.rateExact == b.rateExact
             && a.formatConfirmed == b.formatConfirmed && a.channelsMatch == b.channelsMatch
             && a.depthOK == b.depthOK && a.muted == b.muted
             && a.hogWanted == b.hogWanted && a.exclusive == b.exclusive;

@@ -63,7 +63,7 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
     }
     AudioStreamBasicDescription source = *file.sourceFormatForOutput.streamDescription;
     double targetRate = VibeBitPerfectTargetRate(source.mSampleRate, source.mChannelsPerFrame, formats, count);
-    if (targetRate == 0 || !VibeBitPerfectChooseFormat(source, targetRate, formats, count, chosen)) {
+    if (targetRate == 0 || !VibeBitPerfectChooseFormatForWidth(source, current->mChannelsPerFrame, targetRate, formats, count, chosen)) {
         *chosen = *current;
     }
     free(formats);
@@ -112,9 +112,15 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
 
 - (BOOL)setOutputFormatOnQueue:(AudioStreamBasicDescription)format
                        stream:(AudioStreamID)stream device:(AudioDeviceID)deviceID {
-    return [self performDiagnosticPhase:@"format write/confirmation" device:deviceID operation:^BOOL{
+    BOOL confirmed = [self performDiagnosticPhase:@"format write/confirmation" device:deviceID operation:^BOOL{
         return [self confirmOutputFormatOnQueue:format stream:stream device:deviceID];
     }];
+    // A write or restore at the same rate can still change the speakers and reset AUHAL.
+    if (!_terminating && _outputUnit.deviceID == deviceID) {
+        [_outputUnit refreshChannelMap];
+        [self followOutputDeviceRateOnQueue];
+    }
+    return confirmed;
 }
 
 - (BOOL)confirmOutputFormatOnQueue:(AudioStreamBasicDescription)format
@@ -404,7 +410,9 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
 // differs. Held while a device switch is rebuilding. It gates itself: off,
 // once the zeroed Off report is out, a call is two ivar reads.
 - (void)publishBitPerfectReportOnQueue {
-    if (_rebindDeviceID != kAudioObjectUnknown || (!_bitPerfectWanted && !_bitPerfectReport.enabled)) {
+    BOOL stereoToolsUnavailable = [self masterBusFormatOnQueue].channelCount > 2;
+    if (_rebindDeviceID != kAudioObjectUnknown || (!_bitPerfectWanted && !_bitPerfectReport.enabled
+            && _bitPerfectReport.stereoToolsUnavailable == stereoToolsUnavailable)) {
         return;
     }
     VibeBitPerfectReport report = {0};
@@ -415,6 +423,7 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
     uint64_t readStarted = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 #endif
     report.enabled = _bitPerfectWanted;
+    report.stereoToolsUnavailable = stereoToolsUnavailable;
     report.playerVolume = self.volume;
     report.fileGainScaled = _currentFileGain != kVibeFileGainUnity;
     AudioDevice *device = _bitPerfectWanted ? [self eligibleRequestedDeviceOnQueue] : nil;
@@ -440,11 +449,11 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
         AVAudioFormat *mixerFormat = [self masterBusFormatOnQueue];
         BOOL surround = mixerFormat.channelCount == 6;
         NSArray<NSNumber *> *speakerMap = surround ? _surroundMap : nil;
-        if (surround) {
-            AVAudioChannelLayout *layout = file.processingFormat.channelLayout;
-            BOOL known = channels == 2 || (channels == 6 && layout.channelCount == 6
-                    && [CoreAudioUtil surroundMapForLayout:layout.layout] != nil);
-            if (!known || !speakerMap) channelMap = nil;
+        NSArray *order = surround ? [CoreAudioUtil surroundSourceOrder:file.processingFormat.channelLayout.layout
+                                                              channels:channels] : nil;
+        NSIndexSet *outputs = [CoreAudioUtil outputsForMap:channelMap speakerMap:speakerMap sourceOrder:order];
+        if (channels && (!surround || outputs)) {
+            controlsCached &= _outputControlElements == outputs || [_outputControlElements isEqual:outputs];
         }
         BOOL readControls = !controlsCached;
         BOOL readOwner = NO;
@@ -457,11 +466,16 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
             formatRead = [CoreAudioUtil readPhysicalFormat:&devicePhysical forStream:stream];
             if (readOwner) ownerRead = [CoreAudioUtil readHogOwner:&owner forDeviceID:prepared];
             if (readControls) {
-                controlsRead = [CoreAudioUtil readOutputVolume:&deviceVolume balance:&deviceBalance mute:&deviceMuted
+                controlsRead = outputs
+                        ? [CoreAudioUtil readOutputVolume:&deviceVolume balance:&deviceBalance mute:&deviceMuted
+                                                 outputs:outputs forDeviceID:prepared]
+                        : [CoreAudioUtil readOutputVolume:&deviceVolume balance:&deviceBalance mute:&deviceMuted
                                                       channels:channels inStream:stream forDeviceID:prepared];
             }
-            mapPreserves = channels > 0 && [CoreAudioUtil channelMap:channelMap preservesChannels:channels inStream:stream
-                                                physicalChannelCount:devicePhysical.mChannelsPerFrame speakerMap:speakerMap];
+            mapPreserves = surround ? [CoreAudioUtil outputs:outputs fitStreamStartingAt:[CoreAudioUtil firstChannelOfStream:stream]
+                                                             width:devicePhysical.mChannelsPerFrame]
+                    : channels > 0 && [CoreAudioUtil channelMap:channelMap preservesChannels:channels inStream:stream
+                                                physicalChannelCount:devicePhysical.mChannelsPerFrame];
         } within:kDeviceReadWaitSeconds late:nil];
         // A read that timed out is still writing its results: none is looked at.
         BOOL readFormat = answered && formatRead;
@@ -498,6 +512,7 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
             _outputControlsDeviceID = read ? _preparedDeviceID : kAudioObjectUnknown;
             _outputControlsStreamID = _preparedStreamID;
             _outputControlsChannels = channels;
+            _outputControlElements = outputs;
         }
         report.softwareVolume = _outputControlsVolume;
         report.balance = _outputControlsBalance;
@@ -511,7 +526,7 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
             // A stereo file on the surround bus leaves four silent channels.
             report.channelsMatch = channels > 0
                     && file.processingFormat.channelCount == channels
-                    && (mixerFormat.channelCount == channels || (surround && channels == 2))
+                    && (mixerFormat.channelCount == channels || (surround && order != nil))
                     && unitFormat.channelCount == mixerFormat.channelCount
                     && answered && mapPreserves;
             report.rateExact = (physical.mSampleRate == source.mSampleRate);

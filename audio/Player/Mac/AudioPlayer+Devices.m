@@ -36,7 +36,7 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
         if (known) device[@"uid"] = known.uid;
         device[@"channels"] = @(_outputUnit.format.channelCount);
         NSArray *map = _outputUnit.channelMap;
-        if (_surroundMap && [map isEqual:_surroundMap]) device[@"speakerLayout"] = @"5.1";
+        if (_surroundMap && [map isEqual:_surroundMap]) device[@"speakerLayout"] = @"surround51";
         if (map) device[@"channelMap"] = map;
         device[@"latencySeconds"] = @(_outputUnit.presentationLatency); // the device's own: its latency, safety offset and stream latency
         device[@"preparedForBitPerfect"] = @(_preparedDeviceID == deviceID);
@@ -341,6 +341,7 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
         return NO;
     }
     // Binding a different device can reset AUHAL's channel map even at the same rate.
+    _refusedSurroundMap = nil;
     if (_surroundMap) _outputUnit.requestedChannelMap = nil;
     [_outputUnit bindToDevice:deviceID];
     [self watchBoundDeviceOnQueue:deviceID];
@@ -501,7 +502,8 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
 }
 
 - (void)adoptSpeakerMapOnQueue:(NSArray *)map rate:(double)rate {
-    _surroundMap = map;
+    if (![map isEqual:_refusedSurroundMap]) _refusedSurroundMap = nil;
+    _surroundMap = _refusedSurroundMap ? nil : map;
     if (rate > 0) [self applyOutputRateOnQueue:rate];
 }
 
@@ -529,11 +531,16 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
                 [self stopOutputOnQueue]; // a Loading settlement's start then refuses
             }
         }
-        BOOL sameSpeakers = map == self->_surroundMap || [map isEqual:self->_surroundMap];
+        NSArray *current = self->_surroundMap ?: self->_refusedSurroundMap;
+        BOOL sameSpeakers = map == current || [map isEqual:current];
         if (sameSpeakers && (rate <= 0 || self->_preparedDeviceID == deviceID || rate == [self masterBusFormatOnQueue].sampleRate)) {
             return;
         }
-        LogInfo(@"AudioPlayer: device %u moved to %.0f Hz under the pipeline; rebinding", deviceID, rate);
+        if (sameSpeakers) {
+            LogInfo(@"AudioPlayer: device %u moved to %.0f Hz, rebinding", deviceID, rate);
+        } else {
+            LogInfo(@"AudioPlayer: device %u changed speaker assignments, rebinding", deviceID);
+        }
         [self configureOutputDeviceOnQueue:kAudioObjectUnknown];
     });
 }

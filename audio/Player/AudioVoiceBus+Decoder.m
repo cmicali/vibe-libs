@@ -74,21 +74,18 @@ static NSData *VibeStandardMixMap(AVAudioFormat *source, AVAudioFormat *target) 
     return map;
 }
 
-static NSData *VibeMixMap(AVAudioFormat *source, AVAudioFormat *target, BOOL *routesOnly) {
+NSData *VibeMixMap(AVAudioFormat *source, AVAudioFormat *target, BOOL *routesOnly) {
 #if TARGET_OS_OSX
     if (target.channelCount == 6 && target.channelLayout.layoutTag == kAudioChannelLayoutTag_MPEG_5_1_A) {
         uint32_t inputs = source.channelCount, outputs = target.channelCount;
         NSMutableData *map = [NSMutableData dataWithLength:inputs * outputs * sizeof(float)];
         float *m = map.mutableBytes;
-        AVAudioChannelLayout *layout = VibeAssumedLayout(source);
-        NSArray<NSNumber *> *order = inputs == 6 && layout ? [CoreAudioUtil surroundMapForLayout:layout.layout] : nil;
-        *routesOnly = inputs <= 2 || order.count == 6;
-        if (order.count == 6) {
-            for (uint32_t i = 0; i < inputs; i++) m[i * outputs + order[i].unsignedIntValue] = 1;
-        }
-        else if (inputs == 1 || (inputs == 2 && layout.layoutTag == kAudioChannelLayoutTag_Stereo)) {
-            m[0] = 1;
-            m[(inputs - 1) * outputs + 1] = 1;
+        NSArray<NSNumber *> *order = [CoreAudioUtil surroundSourceOrder:source.channelLayout.layout channels:inputs];
+        *routesOnly = order != nil;
+        if (order) {
+            for (NSUInteger i = 0; i < order.count; i++) {
+                m[(inputs == 1 ? 0 : i) * outputs + order[i].unsignedIntValue] = 1;
+            }
         }
         else {
             // Unknown layouts use the same front pair as a stereo device.
@@ -103,6 +100,7 @@ static NSData *VibeMixMap(AVAudioFormat *source, AVAudioFormat *target, BOOL *ro
         return map;
     }
 #endif
+    *routesOnly = NO;
     return VibeStandardMixMap(source, target);
 }
 
