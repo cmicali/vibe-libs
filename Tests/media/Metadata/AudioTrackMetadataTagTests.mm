@@ -750,6 +750,50 @@ static NSURL *EncodeLossless(NSURL *url, AudioFormatID codec, NSInteger depth) {
     }
 }
 
+- (void)testEncodeFLACLeavesAnExistingScratchFolderAlone {
+    NSString *folder = [VibeFLACTemporaryPrefix stringByAppendingString:NSUUID.UUID.UUIDString];
+    NSURL *output = [_dir URLByAppendingPathComponent:[folder stringByAppendingString:@"-track.flac"]];
+    NSURL *directory = VibeFLACTemporaryDirectory(output);
+    XCTAssertEqualObjects(directory.lastPathComponent, folder);
+    XCTAssertTrue([NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:NO
+                                                         attributes:nil error:nil]);
+    NSURL *marker = [directory URLByAppendingPathComponent:@"audio.flac"];
+    XCTAssertTrue([sArt writeToURL:marker atomically:YES]);
+    XCTAssertFalse(VibeEncodeFLAC([self write:VibeTagFixtureAIFF art:sArt], output, nil, nil));
+    XCTAssertEqualObjects([NSData dataWithContentsOfURL:marker], sArt);
+}
+
+- (void)testEncodePCMToFLACRoundsWideSamplesAndReportsBothPasses {
+    for (NSNumber *integer in @[@NO, @YES]) {
+        NSMutableData *samples = [NSMutableData dataWithLength:65538 * 4];
+        const float floating[] = {1, -1, 0.1234567f, -1.2f};
+        const int32_t wide[] = {INT32_MAX, INT32_MIN, 123456789, -987654321};
+        memcpy(samples.mutableBytes, integer.boolValue ? (const void *)wide : (const void *)floating, sizeof(wide));
+        NSURL *source = VibeWriteWAV([_dir URLByAppendingPathComponent:integer.boolValue ? @"wide.wav" : @"float.wav"],
+                                     samples, 48000, 1, 32, (uint32_t)samples.length);
+        if (integer.boolValue) {
+            NSMutableData *wav = [NSMutableData dataWithContentsOfURL:source];
+            ((uint8_t *)wav.mutableBytes)[20] = 1; // PCM instead of IEEE float.
+            XCTAssertTrue([wav writeToURL:source atomically:YES]);
+        }
+        NSURL *output = [source URLByAppendingPathExtension:@"flac"];
+        NSError *error = nil;
+        XCTAssertFalse(VibeEncodeFLAC(source, output, nil, &error));
+        XCTAssertEqual(error.code, kAudioFileUnsupportedDataFormatError);
+        __block double last = 0;
+        __block BOOL verified = NO;
+        BOOL ok = VibeEncodePCMToFLAC(source, output, nil, ^(double fraction) {
+            XCTAssertGreaterThan(fraction, last);
+            last = fraction;
+            if (fraction > 0.5 && fraction < 1) verified = YES;
+        }, &error);
+        XCTAssertTrue(ok, @"%@", error);
+        XCTAssertTrue(verified);
+        XCTAssertEqual(last, 1.);
+        XCTAssertEqual(Parse(output, NULL).bitDepth, 24);
+    }
+}
+
 - (void)testEncodeFLACRefusesLossyAudioCancellationAndExistingFiles {
     NSURL *output = [_dir URLByAppendingPathComponent:@"output.flac"];
     NSError *error = nil;

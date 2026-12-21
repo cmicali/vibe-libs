@@ -5,12 +5,28 @@
 #import <CommonCrypto/CommonDigest.h>
 
 #include <aifffile.h>
+#include <cmath>
 #include <flacfile.h>
 #include <memory>
 #include <mp4file.h>
 #include <tfilestream.h>
 #include <tpropertymap.h>
 #include <wavfile.h>
+
+NSString *const VibeFLACTemporaryPrefix = @".convert-";
+
+NSURL *VibeFLACTemporaryDirectory(NSURL *destination) {
+    NSString *name = destination.lastPathComponent;
+    NSUInteger start = VibeFLACTemporaryPrefix.length;
+    NSUInteger end = start + 36;
+    NSString *folder = nil;
+    if ([name hasPrefix:VibeFLACTemporaryPrefix] && name.length > end + 1 && [name characterAtIndex:end] == '-') {
+        NSString *uuid = [name substringWithRange:NSMakeRange(start, 36)];
+        if ([[NSUUID alloc] initWithUUIDString:uuid]) folder = [name substringToIndex:end];
+    }
+    if (!folder) folder = [VibeFLACTemporaryPrefix stringByAppendingString:NSUUID.UUID.UUIDString];
+    return [destination.URLByDeletingLastPathComponent URLByAppendingPathComponent:folder isDirectory:YES];
+}
 
 namespace {
 
@@ -56,10 +72,11 @@ BOOL fail(NSInteger code, NSError **error) {
 // Both passes decode interleaved float32. It represents every 24-bit
 // integer exactly, and the digest is independent of the read boundaries.
 BOOL stream(AudioFileHandle *input, AudioFileHandle *writer, unsigned char *digest,
-            BOOL (^cancelled)(void), NSError **error) {
+            bool quantize, BOOL (^cancelled)(void), void (^progress)(double), NSError **error) {
     AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:input.processingFormat
                                                             frameCapacity:32768];
     if (!buffer) return fail(NSFileReadUnknownError, error);
+    double last = writer ? 0 : 0.5;
     CC_SHA256_CTX hash;
     CC_SHA256_Init(&hash);
     AVAudioFramePosition remaining = input.length;
@@ -70,9 +87,26 @@ BOOL stream(AudioFileHandle *input, AudioFileHandle *writer, unsigned char *dige
             if (![input readIntoBuffer:buffer error:&failure]) break;
             if (!buffer.frameLength || buffer.frameLength > remaining) break;
             const AudioBuffer &audio = buffer.audioBufferList->mBuffers[0];
+            // Hash exactly the samples we ask the writer to store. Round before
+            // hashing and saturate +1 to the largest positive 24-bit code.
+            if (quantize) {
+                float *samples = static_cast<float *>(audio.mData);
+                for (size_t i = 0; i < audio.mDataByteSize / sizeof(float); ++i) {
+                    float sample = fminf(1, fmaxf(-1, samples[i]));
+                    int code = (int)nearbyintf(sample * 8388608);
+                    samples[i] = MIN(code, 8388607) / 8388608.f;
+                }
+            }
             CC_SHA256_Update(&hash, audio.mData, audio.mDataByteSize);
             if (writer && ![writer writeFromBuffer:buffer error:&failure]) break;
             remaining -= buffer.frameLength;
+            if (progress) {
+                double fraction = (writer ? 0.5 : 1.) - 0.5 * remaining / input.length;
+                if ((remaining && fraction - last >= 0.01) || (!remaining && writer)) {
+                    last = fraction;
+                    progress(fraction);
+                }
+            }
         }
     }
     if (remaining) {
@@ -84,17 +118,24 @@ BOOL stream(AudioFileHandle *input, AudioFileHandle *writer, unsigned char *dige
     return YES;
 }
 
-BOOL encode(NSURL *source, NSURL *output, BOOL (^cancelled)(void), NSError **error) {
+BOOL encode(NSURL *source, NSURL *output, bool pcmOnly, BOOL (^cancelled)(void),
+            void (^progress)(double), NSError **error) {
     AudioFileHandle *input = [[AudioFileHandle alloc] initForReading:source interleaved:YES error:error];
     if (!input) return NO;
     const auto format = *input.fileFormat.streamDescription;
     const bool alac = format.mFormatID == kAudioFormatAppleLossless;
     UInt32 depth = 0;
-    if (alac) {
+    bool quantize = false;
+    if (alac && !pcmOnly) {
         depth = format.mFormatFlags;
-    } else if (format.mFormatID == kAudioFormatLinearPCM && !(format.mFormatFlags & kAudioFormatFlagIsFloat)) {
-        if (format.mBitsPerChannel == 16) depth = kAppleLosslessFormatFlag_16BitSourceData;
-        if (format.mBitsPerChannel == 24) depth = kAppleLosslessFormatFlag_24BitSourceData;
+    } else if (format.mFormatID == kAudioFormatLinearPCM) {
+        const bool floating = format.mFormatFlags & kAudioFormatFlagIsFloat;
+        const UInt32 bits = format.mBitsPerChannel;
+        if (pcmOnly || (!floating && (bits == 16 || bits == 24))) {
+            depth = !floating && bits <= 16 ? kAppleLosslessFormatFlag_16BitSourceData
+                                             : kAppleLosslessFormatFlag_24BitSourceData;
+            quantize = floating || bits > 24;
+        }
     }
     if (depth != kAppleLosslessFormatFlag_16BitSourceData && depth != kAppleLosslessFormatFlag_24BitSourceData) {
         if (error) *error = [NSError errorWithDomain:NSOSStatusErrorDomain
@@ -114,7 +155,7 @@ BOOL encode(NSURL *source, NSURL *output, BOOL (^cancelled)(void), NSError **err
                                                                error:error];
     if (!writer) return NO;
     unsigned char original[CC_SHA256_DIGEST_LENGTH], result[CC_SHA256_DIGEST_LENGTH];
-    BOOL written = stream(input, writer, original, cancelled, error);
+    BOOL written = stream(input, writer, original, quantize, cancelled, progress, error);
     if (![writer closeWithError:written ? error : NULL] || !written) return NO;
     if (!copyTags(source, output, alac)) return fail(NSFileWriteUnknownError, error);
     AudioFileHandle *check = [[AudioFileHandle alloc] initForReading:output interleaved:YES error:error];
@@ -123,23 +164,33 @@ BOOL encode(NSURL *source, NSURL *output, BOOL (^cancelled)(void), NSError **err
     if (actual.mFormatID != kAudioFormatFLAC || actual.mFormatFlags != depth
         || actual.mSampleRate != format.mSampleRate || actual.mChannelsPerFrame != format.mChannelsPerFrame
         || check.length != input.length) return fail(NSFileReadCorruptFileError, error);
-    if (!stream(check, nil, result, cancelled, error)) return NO;
+    if (!stream(check, nil, result, false, cancelled, progress, error)) return NO;
     return memcmp(original, result, sizeof(original)) == 0 || fail(NSFileReadCorruptFileError, error);
+}
+
+BOOL publish(NSURL *source, NSURL *destination, bool pcmOnly, BOOL (^cancelled)(void),
+             void (^progress)(double), NSError **error) {
+    if (cancelled && cancelled()) return fail(NSUserCancelledError, error);
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *directory = VibeFLACTemporaryDirectory(destination);
+    if (![files createDirectoryAtURL:directory withIntermediateDirectories:NO
+                         attributes:@{NSFilePosixPermissions: @0700} error:error]) return NO;
+    NSURL *output = [directory URLByAppendingPathComponent:@"audio.flac"];
+    BOOL success = encode(source, output, pcmOnly, cancelled, progress, error);
+    if (success && cancelled && cancelled()) success = fail(NSUserCancelledError, error);
+    if (success) success = [files moveItemAtURL:output toURL:destination error:error];
+    [files removeItemAtURL:directory error:nil];
+    if (success && progress) progress(1);
+    return success;
 }
 
 } // namespace
 
 BOOL VibeEncodeFLAC(NSURL *source, NSURL *destination, BOOL (^cancelled)(void), NSError **error) {
-    if (cancelled && cancelled()) return fail(NSUserCancelledError, error);
-    NSFileManager *files = NSFileManager.defaultManager;
-    NSURL *directory = [destination.URLByDeletingLastPathComponent
-        URLByAppendingPathComponent:[@".convert-" stringByAppendingString:NSUUID.UUID.UUIDString] isDirectory:YES];
-    if (![files createDirectoryAtURL:directory withIntermediateDirectories:NO
-                         attributes:@{NSFilePosixPermissions: @0700} error:error]) return NO;
-    NSURL *output = [directory URLByAppendingPathComponent:@"audio.flac"];
-    BOOL success = encode(source, output, cancelled, error);
-    if (success && cancelled && cancelled()) success = fail(NSUserCancelledError, error);
-    if (success) success = [files moveItemAtURL:output toURL:destination error:error];
-    [files removeItemAtURL:directory error:nil];
-    return success;
+    return publish(source, destination, false, cancelled, nil, error);
+}
+
+BOOL VibeEncodePCMToFLAC(NSURL *source, NSURL *destination, BOOL (^cancelled)(void),
+                         void (^progress)(double), NSError **error) {
+    return publish(source, destination, true, cancelled, progress, error);
 }
