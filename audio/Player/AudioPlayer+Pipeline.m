@@ -185,7 +185,7 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
             }
         });
     }
-    if (_levelMeter && (_levelMeter.sampleRate != format.sampleRate || old.channelCount != format.channelCount)) {
+    if (_levelMeter && _levelMeter.sampleRate != format.sampleRate) {
         [self dropLevelMeterOnQueue];
         [self applyLevelMeterOnQueue];
     }

@@ -9,14 +9,20 @@
 #import "AudioLevelPublisherInternal.h"
 #import "VibeMacros.h"
 
+#import <Accelerate/Accelerate.h>
+
 #include <stdatomic.h>
 #include <unistd.h>
 
 _Static_assert(__atomic_always_lock_free(sizeof(double), 0), "Signal snapshots require lock-free 64-bit atomics");
 
+// The analyzer keeps at most the stereo pair. A wider render is folded to a
+// pair first, a chunk at a time.
+enum { kMeterChannels = 2, kMeterFoldFrames = 1024 };
 
 struct VibeLevelMeter {
     VibeAudioLevelAnalyzer *analyzer;
+    float fold[kMeterChannels][kMeterFoldFrames];
     VibeLevelPublisherState *publisherState;
     // The session the install began. TRAP: the render reads it once, at its
     // entry, and both restarts on and publishes into that one; read again at
@@ -130,6 +136,51 @@ static void VibeLevelMeterCapture(VibeLevelMeter *meter, float *const *channels,
 }
 #endif
 
+// 5.1 (L R C LFE Ls Rs) folded to a pair: the center at -3 dB into both
+// sides, each surround into its side, and the LFE left out. A stereo song on
+// a 5.1 bus folds to its own pair exactly, since the other channels are zero.
+static void VibeLevelMeterFold(VibeLevelMeter *meter, float *const *channels, UInt32 channelCount,
+                               UInt32 offset, UInt32 frames) CA_REALTIME_API {
+    const float centerGain = (float)M_SQRT1_2;
+    const float *left = channels[0] + offset, *right = channels[1] + offset;
+    const float *center = channelCount > 2 ? channels[2] + offset : NULL;
+    const float *leftSurround = channelCount > 4 ? channels[4] + offset : NULL;
+    const float *rightSurround = channelCount > 5 ? channels[5] + offset : NULL;
+    float *foldLeft = meter->fold[0], *foldRight = meter->fold[1];
+    for (UInt32 n = 0; n < frames; n++) {
+        float middle = center ? center[n] * centerGain : 0;
+        foldLeft[n] = left[n] + middle + (leftSurround ? leftSurround[n] : 0);
+        foldRight[n] = right[n] + middle + (rightSurround ? rightSurround[n] : 0);
+    }
+}
+
+// Every `target` frames, the windows analyzed so far are summarized and
+// published once.
+static void VibeLevelMeterFeed(VibeLevelMeter *meter, uint64_t session, float *const *channels,
+                               UInt32 channelCount, UInt32 frames) CA_REALTIME_API {
+    UInt32 analyzed = channelCount < kMeterChannels ? channelCount : kMeterChannels;
+    UInt32 consumed = 0;
+    while (consumed < frames) {
+        uint32_t room = meter->target - meter->fill;
+        uint32_t take = frames - consumed < room ? frames - consumed : room;
+        float *slice[kMeterChannels] = { channels[0] + consumed, channels[analyzed - 1] + consumed };
+        VibeAudioLevelAnalyzerConsume(meter->analyzer, slice, analyzed, take);
+        meter->fill += take;
+        consumed += take;
+        if (meter->fill < meter->target) {
+            continue;
+        }
+        VibeLevelPublisherRecordCallback(meter->publisherState, meter->fill, meter->sampleRate);
+        float levels[kLevelBandCount];
+        NSUInteger windows = VibeAudioLevelAnalyzerSummarize(meter->analyzer, levels);
+        VibeLevelPublisherRecordAnalyzedWindows(meter->publisherState, windows);
+        if (windows > 0) {
+            VibeLevelPublisherPublish(meter->publisherState, session, levels);
+        }
+        meter->fill = 0;
+    }
+}
+
 void VibeLevelMeterRender(VibeLevelMeter *meter, float * _Nonnull const * _Nonnull channels, UInt32 channelCount, UInt32 frames,
                           const AudioTimeStamp *timestamp) CA_REALTIME_API {
     if (!meter || channelCount == 0 || frames == 0 || !channels[0]) {
@@ -158,29 +209,15 @@ void VibeLevelMeterRender(VibeLevelMeter *meter, float * _Nonnull const * _Nonnu
         VibeLevelMeterCapture(meter, channels, channelCount, frames, meter->sampleRate, timestamp);
     }
 #endif
-    // Every `target` frames, the windows analyzed so far are summarized and
-    // published once.
-    UInt32 analyzed = channelCount < kVibeMaximumAnalyzedChannels ? channelCount : kVibeMaximumAnalyzedChannels;
-    UInt32 consumed = 0;
-    while (consumed < frames) {
-        uint32_t room = meter->target - meter->fill;
-        uint32_t take = frames - consumed < room ? frames - consumed : room;
-        float *slice[kVibeMaximumAnalyzedChannels];
-        for (UInt32 c = 0; c < analyzed; c++) slice[c] = channels[c] + consumed;
-        VibeAudioLevelAnalyzerConsume(meter->analyzer, slice, analyzed, take);
-        meter->fill += take;
-        consumed += take;
-        if (meter->fill < meter->target) {
-            continue;
-        }
-        VibeLevelPublisherRecordCallback(meter->publisherState, meter->fill, meter->sampleRate);
-        float levels[kLevelBandCount];
-        NSUInteger windows = VibeAudioLevelAnalyzerSummarize(meter->analyzer, levels);
-        VibeLevelPublisherRecordAnalyzedWindows(meter->publisherState, windows);
-        if (windows > 0) {
-            VibeLevelPublisherPublish(meter->publisherState, session, levels);
-        }
-        meter->fill = 0;
+    if (channelCount <= kMeterChannels) {
+        VibeLevelMeterFeed(meter, session, channels, channelCount, frames);
+        return;
+    }
+    for (UInt32 done = 0; done < frames; done += kMeterFoldFrames) {
+        UInt32 count = frames - done < kMeterFoldFrames ? frames - done : kMeterFoldFrames;
+        VibeLevelMeterFold(meter, channels, channelCount, done, count);
+        float *pair[kMeterChannels] = { meter->fold[0], meter->fold[1] };
+        VibeLevelMeterFeed(meter, session, pair, kMeterChannels, count);
     }
 }
 VIBE_REALTIME_END
@@ -215,10 +252,13 @@ VIBE_REALTIME_END
         LogError(@"AudioLevelMeter: meter allocation failed, no levels");
         return nil;
     }
+    // TRAP: vDSP_vclr, not memset: clang drops a memset(0) after calloc, and
+    // the render would take the page faults on its first fold.
+    vDSP_vclr(&meter->fold[0][0], 1, kMeterChannels * kMeterFoldFrames);
     _meter = meter;
     meter->sampleRate = format.sampleRate;
     meter->target = VibeLevelPublicationFrameCount(format.sampleRate);
-    meter->analyzer = VibeAudioLevelAnalyzerCreateForChannels(format.sampleRate, normalizationMode, format.channelCount);
+    meter->analyzer = VibeAudioLevelAnalyzerCreate(format.sampleRate, normalizationMode);
     if (!meter->analyzer) {
         LogError(@"AudioLevelMeter: analyzer allocation failed, no levels");
         return nil;
@@ -274,12 +314,6 @@ VIBE_REALTIME_END
     }
     atomic_store_explicit(&_meter->session, [_publisher beginSession], memory_order_release);
     _installed = YES;
-}
-
-- (void)restart {
-    if (_installed) {
-        atomic_store_explicit(&_meter->session, [_publisher beginSession], memory_order_release);
-    }
 }
 
 - (void)remove {

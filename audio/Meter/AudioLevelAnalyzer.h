@@ -17,8 +17,6 @@ NS_ASSUME_NONNULL_BEGIN
 // is immutable.
 VibeAudioLevelAnalyzer * _Nullable VibeAudioLevelAnalyzerCreate(
         double sampleRate, VibeAudioLevelNormalizationMode normalizationMode);
-VibeAudioLevelAnalyzer * _Nullable VibeAudioLevelAnalyzerCreateForChannels(
-        double sampleRate, VibeAudioLevelNormalizationMode normalizationMode, NSUInteger channels);
 void VibeAudioLevelAnalyzerDestroy(VibeAudioLevelAnalyzer * _Nullable analyzer);
 
 // Rebinds window length, fixed-Hz bins and references to a rate; for create
@@ -33,9 +31,7 @@ NSUInteger VibeAudioLevelAnalyzerFFTSize(const VibeAudioLevelAnalyzer *analyzer)
 // the next window is analyzed as the first. Render-thread safe.
 void VibeAudioLevelAnalyzerReset(VibeAudioLevelAnalyzer *analyzer) CA_REALTIME_API;
 
-enum { kVibeMaximumAnalyzedChannels = 8 };
-
-// Each window that fills is analyzed in the call that
+// At most the stereo pair. Each window that fills is analyzed in the call that
 // filled it and folded into the next summary. Returns the windows analyzed.
 NSUInteger VibeAudioLevelAnalyzerConsume(VibeAudioLevelAnalyzer *analyzer,
                                          float * _Nonnull const * _Nonnull channels,

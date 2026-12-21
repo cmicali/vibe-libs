@@ -41,6 +41,53 @@ static float PeakLevel(const float levels[kLevelBandCount]) {
     }
 }
 
+// A 5.1 render is folded to a pair, so a stereo song on a 5.1 bus shows the
+// bars it shows on stereo, a surround channel reaches the bars, and the LFE
+// does not.
+- (void)testMeterFoldsFiveOneToAPair {
+    AVAudioPCMBuffer *tone = [self read:[self fixture:@"1000.wav"]];
+    double rate = tone.format.sampleRate;
+    UInt32 count = VibeLevelPublicationFrameCount(rate);
+    XCTAssertGreaterThanOrEqual(tone.frameLength, count);
+    float *front = tone.floatChannelData[0];
+    NSMutableData *silence = [NSMutableData dataWithLength:count * sizeof(float)];
+    float *zero = silence.mutableBytes;
+    AVAudioFormat *pairFormat = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate channels:2];
+    AVAudioFormat *busFormat = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate
+            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+    AudioTimeStamp stamp = { .mFlags = kAudioTimeStampSampleTimeValid };
+    float *(^levelsFor)(AVAudioFormat *, float *const *, float *) = ^float *(AVAudioFormat *format, float *const *channels, float *levels) {
+        AudioLevelPublisher *publisher = [[AudioLevelPublisher alloc] init];
+        AudioLevelMeter *meter = [[AudioLevelMeter alloc] initWithFormat:format publisher:publisher
+                                                      normalizationMode:kLevelDefaultNormalizationMode];
+        [meter install];
+        // Uneven callbacks cross the fold's chunks and the publication count.
+        for (UInt32 done = 0; done < count; ) {
+            UInt32 take = MIN(count - done, 1500u);
+            float *slice[6];
+            for (UInt32 c = 0; c < format.channelCount; c++) slice[c] = channels[c] + done;
+            VibeLevelMeterRender(meter.meter, slice, format.channelCount, take, &stamp);
+            done += take;
+        }
+        XCTAssertTrue([publisher copyLevels:levels count:kLevelBandCount sequence:NULL]);
+        [meter remove];
+        return levels;
+    };
+    float stereo[kLevelBandCount], wide[kLevelBandCount], surround[kLevelBandCount], lfe[kLevelBandCount];
+    float *pair[2] = {front, front};
+    float *stereoOnBus[6] = {front, front, zero, zero, zero, zero};
+    float *surroundOnly[6] = {zero, zero, zero, zero, front, zero};
+    float *lfeOnly[6] = {zero, zero, zero, front, zero, zero};
+    levelsFor(pairFormat, pair, stereo);
+    levelsFor(busFormat, stereoOnBus, wide);
+    levelsFor(busFormat, surroundOnly, surround);
+    levelsFor(busFormat, lfeOnly, lfe);
+    XCTAssertGreaterThan(PeakLevel(stereo), 0.0f);
+    XCTAssertEqual(memcmp(stereo, wide, sizeof(stereo)), 0, @"a stereo song on 5.1 shows its stereo bars");
+    XCTAssertGreaterThan(PeakLevel(surround), 0.0f, @"a surround channel reaches the bars");
+    XCTAssertEqual(PeakLevel(lfe), 0.0f, @"the LFE is left out");
+}
+
 // A callback that began before the remove publishes into the session it
 // began, which has ended.
 - (void)testAMeterCallbackStalledAcrossAReinstallPublishesNothingIntoTheNewSession {

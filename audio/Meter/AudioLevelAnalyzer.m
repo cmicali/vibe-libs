@@ -8,6 +8,7 @@
 
 #import <Accelerate/Accelerate.h>
 
+enum { kMaximumAnalyzedChannels = 2 };
 enum { kMaximumFFTSize = 8192, kLog2MaximumFFTSize = 13 };
 
 struct VibeAudioLevelAnalyzer {
@@ -18,7 +19,6 @@ struct VibeAudioLevelAnalyzer {
     VibeAudioLevelNormalizationMode normalizationMode;
     BOOL usesSharedSpectrum;   // shared or balanced
     BOOL usesRelativeActivity; // relative or balanced
-    BOOL heardSurround;
     float windowDuration;      // one FFT window, in seconds
     NSUInteger bandLow[kLevelBandCount];
     NSUInteger bandHigh[kLevelBandCount];
@@ -26,7 +26,7 @@ struct VibeAudioLevelAnalyzer {
     float relativeReference[kLevelBandCount];
     float sharedReference;
     double sampleRate;
-    NSUInteger channelCount, channelCapacity;
+    NSUInteger channelCount;
     NSUInteger fill;
     // The windows analyzed since the last summary: their count, each band's
     // summed energy per octave and its largest normalized activity level.
@@ -34,32 +34,25 @@ struct VibeAudioLevelAnalyzer {
     float pendingSharedEnergy[kLevelBandCount];
     float pendingRelativePeak[kLevelBandCount];
     float *window;
-    float *accum[kVibeMaximumAnalyzedChannels];
+    float *accum[kMaximumAnalyzedChannels];
     float *windowed;
     float *splitReal;
     float *splitImag;
     float *magnitudes;
-    // Keep every vDSP buffer aligned as the fields above change.
-    _Alignas(16) float scratch[];
+    float scratch[];
 };
 
 VibeAudioLevelAnalyzer *VibeAudioLevelAnalyzerCreate(
         double sampleRate, VibeAudioLevelNormalizationMode normalizationMode) {
-    return VibeAudioLevelAnalyzerCreateForChannels(sampleRate, normalizationMode, 2);
-}
-
-VibeAudioLevelAnalyzer *VibeAudioLevelAnalyzerCreateForChannels(
-        double sampleRate, VibeAudioLevelNormalizationMode normalizationMode, NSUInteger channels) {
-    if (!channels || channels > kVibeMaximumAnalyzedChannels) return NULL;
     if (!isfinite(sampleRate) || sampleRate <= 0
             || (normalizationMode != VibeAudioLevelNormalizationModeRelativeActivity
                 && normalizationMode != VibeAudioLevelNormalizationModeSharedSpectrum
                 && normalizationMode != VibeAudioLevelNormalizationModeBalancedSpectrum)) {
         return NULL;
     }
-    // Window + input lanes + windowed + the real FFT's three half-sized
+    // Window + two input lanes + windowed + the real FFT's three half-sized
     // arrays. One checked allocation keeps every render-thread pointer stable.
-    size_t floatCount = kMaximumFFTSize * (2 + channels) + (kMaximumFFTSize / 2) * 3;
+    size_t floatCount = kMaximumFFTSize * 4 + (kMaximumFFTSize / 2) * 3;
     if (floatCount > (SIZE_MAX - sizeof(VibeAudioLevelAnalyzer)) / sizeof(float)) {
         return NULL;
     }
@@ -68,7 +61,6 @@ VibeAudioLevelAnalyzer *VibeAudioLevelAnalyzerCreateForChannels(
     if (!analyzer) {
         return NULL;
     }
-    analyzer->channelCapacity = channels;
     analyzer->fftCapacity = kMaximumFFTSize;
     analyzer->normalizationMode = normalizationMode;
     analyzer->usesSharedSpectrum = normalizationMode != VibeAudioLevelNormalizationModeRelativeActivity;
@@ -82,7 +74,7 @@ VibeAudioLevelAnalyzer *VibeAudioLevelAnalyzerCreateForChannels(
     float *cursor = analyzer->scratch;
     analyzer->window = cursor;
     cursor += analyzer->fftCapacity;
-    for (NSUInteger channel = 0; channel < channels; channel++) {
+    for (NSUInteger channel = 0; channel < kMaximumAnalyzedChannels; channel++) {
         analyzer->accum[channel] = cursor;
         cursor += analyzer->fftCapacity;
     }
@@ -165,13 +157,6 @@ static inline void VibeAudioLevelAnalyzerSpectrum(VibeAudioLevelAnalyzer *analyz
                 analyzer->fftSize / 2);
 }
 
-static inline BOOL VibeAudioLevelAnalyzerSilent(const float *values, NSUInteger count) CA_REALTIME_API {
-    if (values[0] != 0) return NO;
-    float peak = 0;
-    vDSP_maxmgv(values, 1, &peak, count);
-    return peak == 0;
-}
-
 static inline float VibeAudioLevelAnalyzerSum(const float *values, NSUInteger count) CA_REALTIME_API {
     float sum = 0;
     vDSP_sve(values, 1, &sum, count);
@@ -194,13 +179,9 @@ static void VibeAudioLevelAnalyzerMeasureFrame(
     BOOL balancedSpectrum = analyzer->normalizationMode == VibeAudioLevelNormalizationModeBalancedSpectrum;
     BOOL measuresSpectrum = analyzer->usesSharedSpectrum;
     BOOL measuresActivity = analyzer->usesRelativeActivity;
-    float channelSpectrumEnergy[kLevelBandCount][kVibeMaximumAnalyzedChannels] = {{0}};
-    float channelActivityEnergy[kLevelBandCount][kVibeMaximumAnalyzedChannels] = {{0}};
+    float channelSpectrumEnergy[kLevelBandCount][kMaximumAnalyzedChannels] = {{0}};
+    float channelActivityEnergy[kLevelBandCount][kMaximumAnalyzedChannels] = {{0}};
     for (NSUInteger channel = 0; channel < analyzer->channelCount; channel++) {
-        if (channel >= 2) {
-            if (VibeAudioLevelAnalyzerSilent(analyzer->accum[channel], analyzer->fftSize)) continue;
-            analyzer->heardSurround = YES;
-        }
         VibeAudioLevelAnalyzerSpectrum(analyzer, channel);
 
         for (NSUInteger band = 0; band < kLevelBandCount; band++) {
@@ -223,18 +204,16 @@ static void VibeAudioLevelAnalyzerMeasureFrame(
         }
     }
 
-    // A quiet surround passage must not boost the front pair.
-    NSUInteger width = analyzer->heardSurround ? analyzer->channelCount : MIN(analyzer->channelCount, 2u);
     for (NSUInteger band = 0; band < kLevelBandCount; band++) {
         if (measuresSpectrum) {
             float combined = VibeLevelMeanChannelEnergy(
-                    channelSpectrumEnergy[band], width);
+                    channelSpectrumEnergy[band], analyzer->channelCount);
             spectrumEnergy[band] = combined
                     * analyzer->sharedEnergyPerOctaveScale[band];
         }
         if (measuresActivity) {
             activityEnergy[band] = VibeLevelMeanChannelEnergy(
-                    channelActivityEnergy[band], width);
+                    channelActivityEnergy[band], analyzer->channelCount);
         }
     }
 }
@@ -244,7 +223,6 @@ void VibeAudioLevelAnalyzerReset(VibeAudioLevelAnalyzer *analyzer) CA_REALTIME_A
         return;
     }
     analyzer->fill = 0;
-    analyzer->heardSurround = NO;
     analyzer->pendingWindows = 0;
     for (NSUInteger band = 0; band < kLevelBandCount; band++) {
         analyzer->relativeReference[band] = kLevelReferenceFloor;
@@ -261,7 +239,7 @@ NSUInteger VibeAudioLevelAnalyzerConsume(VibeAudioLevelAnalyzer *analyzer,
     if (!analyzer || !channels || frameCount == 0) {
         return 0;
     }
-    NSUInteger analyzedChannels = MIN(channelCount, analyzer->channelCapacity);
+    NSUInteger analyzedChannels = MIN(channelCount, (NSUInteger)kMaximumAnalyzedChannels);
     if (analyzedChannels == 0) {
         return 0;
     }
@@ -272,7 +250,6 @@ NSUInteger VibeAudioLevelAnalyzerConsume(VibeAudioLevelAnalyzer *analyzer,
     }
     if (analyzer->channelCount != analyzedChannels) {
         analyzer->channelCount = analyzedChannels;
-        analyzer->heardSurround = NO;
         analyzer->fill = 0;
     }
 

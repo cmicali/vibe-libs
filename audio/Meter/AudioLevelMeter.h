@@ -39,9 +39,6 @@ typedef struct VibeLevelMeter VibeLevelMeter;
 // Ends the publisher session, so its snapshot is unavailable at once, and
 // completes a pending signal capture. Idempotent. Player queue.
 - (void)remove;
-// Begins a fresh session while installed, so the render restarts the analysis
-// and the next track's levels carry none of the last one's. Player queue.
-- (void)restart;
 @property (nonatomic, readonly) BOOL installed;
 
 // The signal probe, bounded to first signal or three seconds, measured
