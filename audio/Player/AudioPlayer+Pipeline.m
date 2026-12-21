@@ -623,12 +623,11 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     BOOL uncapped = _loudnessCompensationUncapped;
     os_unfair_lock_unlock(&_stateLock);
     float volume = self.volume;
-    double appCut = volume > 0 ? -60.0 * log10(volume) : kVibeLoudnessCompensationMaxAttenuationDB;
-    double attenuation = strength > 0 ? MAX(appCut - _deviceVolumeDecibels, 0) : 0;
+    double deviceCut = MAX(0, -_deviceVolumeDecibels);
     // Built at the first attenuation, and kept at full volume or off, so the
     // change fades out.
     if (!compensation) {
-        if (attenuation == 0) {
+        if (strength == 0 || (volume == 1 && deviceCut == 0)) {
             return;
         }
         compensation = VibeLoudnessCompensationCreate(channels, format.sampleRate);
@@ -638,7 +637,7 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
         }
         atomic_store_explicit(&_masterBus->compensation, compensation, memory_order_release);
     }
-    if (!VibeLoudnessCompensationSetCurve(compensation, attenuation, appCut, strength, uncapped)) {
+    if (!VibeLoudnessCompensationSetPlayerVolume(compensation, volume, deviceCut, strength, uncapped)) {
         LogError(@"AudioPlayer: no loudness compensation filters; the last ones play on");
     }
 }

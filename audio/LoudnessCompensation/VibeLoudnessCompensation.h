@@ -7,10 +7,11 @@
 //  scales the correction in dB. The volume cut limits the boost, and the
 //  usual ceiling is +12 dB. No Cap lifts only that ceiling and rolls the
 //  boost back to unity below 20 Hz. Each program cuts its input by the
-//  headroom the fader leaves uncovered. Peak protection catches overshoots.
+//  missing headroom for the capped curve. No Cap can trigger peak protection.
 //
 //  At full volume the settled stage passes samples through unchanged.
-//  Volume changes fade over 10 ms. Switching between active filter shapes
+//  App volume and changing headroom ramp together over one slice. Other
+//  volume changes fade over 10 ms. Switching between active filter shapes
 //  takes 600 ms so the new bank can start at rest and settle.
 //
 //  The queue half creates the stage and sets the attenuation from one thread
@@ -53,15 +54,19 @@ VibeLoudnessCompensation *_Nullable VibeLoudnessCompensationCreate(uint32_t chan
 void VibeLoudnessCompensationFree(VibeLoudnessCompensation *_Nullable stage);
 
 // SetAttenuation is for a cut made entirely by the app, at full strength
-// with the ceiling. Both setters publish on one thread and reclaim retired
+// with the ceiling. The setters publish on one thread and reclaim retired
 // programs. On allocation failure they return NO and keep the last program.
 BOOL VibeLoudnessCompensationSetAttenuation(VibeLoudnessCompensation *stage, double attenuationDB);
 // attenuationDB is the combined app and device cut before headroom. appCutDB
 // is the part supplied by the app fader. Nonpositive or nonfinite cuts count
-// as zero. Strength scales correction in dB from 0 to 1. No Cap fits once
-// at the combined cut. Capped levels include headroom in the fit.
+// as zero. Strength scales correction in dB from 0 to 1. All levels fit at the
+// listening cut, including headroom calculated with the ceiling in place.
 BOOL VibeLoudnessCompensationSetCurve(VibeLoudnessCompensation *stage, double attenuationDB, double appCutDB,
                                       double strength, BOOL uncapped);
+// The player supplies its cube-law volume control (0 to 1) and the device
+// cut in dB. With a device cut the fader target travels with the filters.
+BOOL VibeLoudnessCompensationSetPlayerVolume(VibeLoudnessCompensation *stage, float volume, double deviceCutDB,
+                                             double strength, BOOL uncapped);
 // Read the fixed input cut on the publishing queue.
 double VibeLoudnessCompensationHeadroomDB(const VibeLoudnessCompensation *stage);
 // The published listening cut including headroom, even past the 20-phon floor.
@@ -85,6 +90,10 @@ uint64_t VibeLoudnessCompensationRenders(const VibeLoudnessCompensation *stage);
 // `frames` of `channels`, the stage's channel count of buffers, in place.
 void VibeLoudnessCompensationRender(VibeLoudnessCompensation *stage, float *_Nonnull const *_Nonnull channels,
                                     uint32_t frames) CA_REALTIME_API;
+
+// On the render thread after Render, use the target for this slice or the
+// requested gain when the app alone supplies the cut.
+float VibeLoudnessCompensationFaderGain(const VibeLoudnessCompensation *stage, float requested) CA_REALTIME_API;
 
 // After the fader, before dither. Linked gain protects the software output and
 // releases even after the filters have faded to neutral. YES if it applied gain.

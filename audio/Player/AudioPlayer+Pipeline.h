@@ -126,7 +126,7 @@ NS_ASSUME_NONNULL_BEGIN
 // Hosts the listening stage as applyLoudnessOnQueue does the loudness stage,
 // built at the first settings that aren't neutral, and publishes the settings.
 - (void)applyListeningOnQueue;
-// Publishes the combined volume cut and the app fader's share separately.
+// Publishes the app volume and the device cut together.
 // The stage reserves the missing headroom and fades to the new curve.
 - (void)applyLoudnessCompensationOnQueue;
 // Sets dither's depth: the output's 16 or 24 bits on the Mac with the setting
