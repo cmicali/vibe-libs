@@ -1,17 +1,14 @@
 #import "VibeFLACEncoder.h"
 
 #import "AudioFileHandle.h"
+#import "TagLibAudioFile.h"
 
 #import <CommonCrypto/CommonDigest.h>
 
-#include <aifffile.h>
+#include "VibeCheckedFileStream.h"
 #include <cmath>
 #include <flacfile.h>
-#include <memory>
-#include <mp4file.h>
-#include <tfilestream.h>
 #include <tpropertymap.h>
-#include <wavfile.h>
 
 NSString *const VibeFLACTemporaryPrefix = @".convert-";
 
@@ -30,25 +27,22 @@ NSURL *VibeFLACTemporaryDirectory(NSURL *destination) {
 
 namespace {
 
-bool copyTags(NSURL *source, NSURL *output, bool alac) {
+bool copyTags(NSURL *source, NSURL *output) {
     try {
-        TagLib::FileStream input(source.fileSystemRepresentation, true);
-        if (!input.isOpen()) return false;
-        std::unique_ptr<TagLib::File> file;
-        if (alac && TagLib::MP4::File::isSupported(&input)) {
-            file = std::make_unique<TagLib::MP4::File>(&input, false);
-        } else if (!alac && TagLib::RIFF::WAV::File::isSupported(&input)) {
-            file = std::make_unique<TagLib::RIFF::WAV::File>(&input, false);
-        } else if (!alac && TagLib::RIFF::AIFF::File::isSupported(&input)) {
-            file = std::make_unique<TagLib::RIFF::AIFF::File>(&input, false);
-        }
+        TagLibAudioFile input(source.fileSystemRepresentation, false);
+        TagLib::File *file = input.file();
         if (!file || !file->isValid()) return false;
         const auto tags = file->properties();
         const auto pictures = file->complexProperties("PICTURE");
+        if (tags.isEmpty() && pictures.isEmpty()) return true;
         {
-            TagLib::FLAC::File flac(output.fileSystemRepresentation, false);
-            if (!flac.isValid() || !flac.setProperties(tags).isEmpty()
-                || !flac.setComplexProperties("PICTURE", pictures) || !flac.save()) return false;
+            // The checked stream reports a write that a full disk cut short.
+            TagLibAudioFile writable(output.fileSystemRepresentation, false, nil, 0, true);
+            auto stream = dynamic_cast<VibeCheckedFileStream *>(writable.stream());
+            auto flac = dynamic_cast<TagLib::FLAC::File *>(writable.file());
+            if (!stream || stream->readOnly() || !flac || !flac->isValid() || !flac->setProperties(tags).isEmpty()
+                || !flac->setComplexProperties("PICTURE", pictures) || !flac->save()
+                || !stream->finish()) return false;
         }
         TagLib::FLAC::File saved(output.fileSystemRepresentation, false);
         if (!saved.isValid() || !saved.properties().contains(tags)) return false;
@@ -157,7 +151,7 @@ BOOL encode(NSURL *source, NSURL *output, bool pcmOnly, BOOL (^cancelled)(void),
     unsigned char original[CC_SHA256_DIGEST_LENGTH], result[CC_SHA256_DIGEST_LENGTH];
     BOOL written = stream(input, writer, original, quantize, cancelled, progress, error);
     if (![writer closeWithError:written ? error : NULL] || !written) return NO;
-    if (!copyTags(source, output, alac)) return fail(NSFileWriteUnknownError, error);
+    if (!copyTags(source, output)) return fail(NSFileWriteUnknownError, error);
     AudioFileHandle *check = [[AudioFileHandle alloc] initForReading:output interleaved:YES error:error];
     if (!check) return NO;
     const auto actual = *check.fileFormat.streamDescription;
