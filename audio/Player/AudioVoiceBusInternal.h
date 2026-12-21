@@ -221,7 +221,10 @@ static inline AudioTimeStamp VibeStampRead(const VibeVoiceStamp *field) {
     AudioFileHandle *file;
     VibeResampler *resampler;        // disposed with the record, or when it is re-prepared
     AVAudioPCMBuffer *readBuffer;    // the file's processing format
-    AVAudioPCMBuffer *mixBuffer;     // the bus's channels at the file's rate, what a resampler takes after the mix
+    // A wider file's mix at the file's rate, which the resampler takes, or a
+    // narrower file's resampled frames, which the mix takes.
+    AVAudioPCMBuffer *mixBuffer;
+    BOOL mixesAfterResampling;       // the file is narrower than the bus, so it resamples at its own width
     AVAudioPCMBuffer *stageBuffer;   // the bus format, what the ring takes; one per slot for the bus's life
     BOOL routesOnly;                 // a permutation or silent extra outputs need no dither
     BOOL chunkConverted;             // conversion of the samples now in stageBuffer

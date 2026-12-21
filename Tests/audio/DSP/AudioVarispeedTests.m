@@ -38,6 +38,30 @@ static OSStatus VibeTestRampInput(void *context, const AudioTimeStamp *stamp, UI
     return noErr;
 }
 
+// A stereo song on a 5.1 bus: the ramp on the front pair, on the middle pair
+// only until frame 30000, and silence on the last pair. The context names the
+// frame counter and the first channel the buffers stand for.
+typedef struct {
+    uint64_t next;
+    uint32_t firstChannel;
+} VibeTestPairsSource;
+
+static OSStatus VibeTestPairsInput(void *context, const AudioTimeStamp *stamp, UInt32 frames,
+                                   AudioBufferList *into) CA_REALTIME_API {
+    VibeTestPairsSource *source = context;
+    for (UInt32 b = 0; b < into->mNumberBuffers; b++) {
+        uint32_t c = source->firstChannel + b;
+        float *out = into->mBuffers[b].mData;
+        for (UInt32 n = 0; n < frames; n++) {
+            uint64_t at = source->next + n;
+            float ramp = (float)((double)(at % kPeriod) * kStep);
+            out[n] = c < 2 ? ramp : c < 4 && at < 30000 ? ramp + 0.25f : 0;
+        }
+    }
+    source->next += frames;
+    return noErr;
+}
+
 // One frame's step from the last, in frames, across the ramp's wrap; NAN when
 // either frame is too near the wrap to read.
 static double VibeTestStep(double previous, double current) {
@@ -148,6 +172,58 @@ static double VibeTestStep(double previous, double current) {
 
 - (void)testPitchKeepsAllSixChannelsInStep {
     [self checkRandomScheduleWithChannels:6 seed:12345];
+}
+
+// Each pair of a six-channel stage plays what a stereo stage plays from that
+// pair alone, frame for frame. So a pair skipped once it falls silent loses
+// none of its tail.
+- (void)testSilentPairsMatchAStereoStage {
+    VibeVarispeed *surround = VibeVarispeedCreate(6, kMaxFrames);
+    VibeVarispeed *pairs[3];
+    VibeTestPairsSource sources[4] = {{0, 0}, {0, 0}, {0, 2}, {0, 4}};
+    for (int p = 0; p < 3; p++) pairs[p] = VibeVarispeedCreate(2, kMaxFrames);
+    VibeVarispeed *stages[4] = {surround, pairs[0], pairs[1], pairs[2]};
+    for (int s = 0; s < 4; s++) {
+        VibeVarispeedTable *replaced = NULL;
+        XCTAssertTrue(VibeVarispeedSetPitch(stages[s], 5, &replaced));
+        if (replaced) VibeVarispeedRetire(stages[s], replaced);
+    }
+    const UInt32 slice = 512;
+    float *wide = calloc(6 * slice, sizeof(float)), *narrow = calloc(2 * slice, sizeof(float));
+    VibeStereoBufferList wideOut = { 6, {{0}} }, narrowOut = { 2, {{0}} };
+    for (uint32_t c = 0; c < 6; c++) wideOut.mBuffers[c] = (AudioBuffer){1, slice * (UInt32)sizeof(float), wide + c * slice};
+    for (uint32_t c = 0; c < 2; c++) narrowOut.mBuffers[c] = (AudioBuffer){1, slice * (UInt32)sizeof(float), narrow + c * slice};
+    AudioTimeStamp stamp = {0};
+    BOOL heard = NO;
+    for (uint64_t done = 0; done < 60000; done += slice) {
+        XCTAssertEqual(VibeVarispeedRender(surround, VibeTestPairsInput, &sources[0], &stamp, slice, (AudioBufferList *)&wideOut), noErr);
+        for (int p = 0; p < 3; p++) {
+            XCTAssertEqual(VibeVarispeedRender(pairs[p], VibeTestPairsInput, &sources[p + 1], &stamp, slice,
+                                               (AudioBufferList *)&narrowOut), noErr);
+            for (uint32_t c = 0; c < 2; c++) {
+                if (memcmp(wide + (2 * p + c) * slice, narrow + c * slice, slice * sizeof(float)) != 0) {
+                    for (UInt32 n = 0; n < slice; n++) {
+                        if (wide[(2 * p + c) * slice + n] != narrow[c * slice + n]) {
+                            XCTFail(@"channel %u differs at frame %llu", 2 * p + c, done + n);
+                            break;
+                        }
+                    }
+                }
+            }
+            if (p == 1 && VibeVarispeedEngaged(surround)) {
+                for (UInt32 n = 0; n < slice; n++) heard |= narrow[n] != 0;
+            }
+        }
+    }
+    XCTAssertTrue(VibeVarispeedEngaged(surround));
+    XCTAssertTrue(heard, @"the middle pair played through the converter");
+    for (UInt32 n = 0; n < slice; n++) {
+        XCTAssertEqual(wide[2 * slice + n], 0.0f, @"the middle pair ends silent");
+        XCTAssertEqual(wide[4 * slice + n], 0.0f);
+    }
+    free(wide);
+    free(narrow);
+    for (int s = 0; s < 4; s++) VibeVarispeedFree(stages[s]);
 }
 
 - (void)testARandomScheduleSkipsAndRepeatsNoFrameInMono {

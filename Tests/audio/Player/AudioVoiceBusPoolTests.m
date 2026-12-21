@@ -1021,6 +1021,34 @@
     }
 }
 
+// A stereo song at another rate on a 5.1 bus resamples at its own two
+// channels and routes after. Its front pair is exactly what a stereo bus
+// plays, to the frame, and the other speakers stay silent.
+- (void)testAStereoFileOnASurroundBusResamplesAtItsOwnWidth {
+    NSURL *url = [self writePCM:[self noiseFrames:30000 channels:2 seed:5] rate:44100 channels:2 name:@"stereo441.wav"];
+    [self makeBusAtRate:kRate channels:2];
+    NSData *stereo = [self renderUntilEnded:[self startFile:[self open:url] gain:1 ramp:[self unity] paused:NO]
+                                  blockSize:256 limit:200000];
+    [self makeBusWithFormat:[[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:kRate interleaved:NO
+            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]] inlineDecoding:YES];
+    NSData *surround = [self renderUntilEnded:[self startFile:[self open:url] gain:1 ramp:[self unity] paused:NO]
+                                    blockSize:256 limit:200000];
+    NSUInteger frames = stereo.length / (2 * sizeof(float));
+    XCTAssertGreaterThan(frames, 30000u);
+    XCTAssertEqual(surround.length / (6 * sizeof(float)), frames);
+    const float *a = stereo.bytes, *b = surround.bytes;
+    NSUInteger failures = 0;
+    for (NSUInteger f = 0; f < frames && failures < 5; f++) {
+        for (NSUInteger c = 0; c < 6; c++) {
+            float expected = c < 2 ? a[f * 2 + c] : 0;
+            if (b[f * 6 + c] != expected) {
+                XCTFail(@"frame %lu channel %lu: %g, not %g", (unsigned long)f, (unsigned long)c, b[f * 6 + c], expected);
+                failures++;
+            }
+        }
+    }
+}
+
 // A seek borrows the old voice's reader; freeing the old slot must not lend
 // that occupied reader to an unrelated file that reuses the slot.
 - (void)testASeekSharesItsFileReaderWhileAnUnrelatedFileUsesAFreeReader {
