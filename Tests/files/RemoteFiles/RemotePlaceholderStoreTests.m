@@ -340,10 +340,16 @@ typedef struct {
     [self waitForExpectations:@[first.returned] timeout:VIBE_TEST_HANG_TIMEOUT];
 }
 
+static NSData *BytesStarting(const char *head, NSUInteger length) {
+    NSMutableData *bytes = [PatternBytes(1024 * 1024) mutableCopy];
+    [bytes replaceBytesInRange:NSMakeRange(0, length) withBytes:head];
+    return bytes;
+}
+
 - (void)testAnUnknownLengthMP3PublishesItsHeadAndSettlesItsSize {
     _store.unknownSize = YES;
     _store.readsByRange = NO;
-    NSData *bytes = PatternBytes(1024 * 1024);
+    NSData *bytes = BytesStarting("ID3", 3);
     NSURL *url = [self placeholder:@"a.mp3" bytes:bytes];
     dispatch_semaphore_t gate = [self stallStreamOf:@"a.mp3"];
     FetchExpectations fetch = [self startFetch:url fetched:^(BOOL ok, NSError *error) {
@@ -355,6 +361,45 @@ typedef struct {
     dispatch_semaphore_signal(gate);
     [self waitForExpectations:@[fetch.returned] timeout:VIBE_TEST_HANG_TIMEOUT];
     XCTAssertEqual(stream.size, bytes.length);
+}
+
+// Only an MP3 decodes before its end is known. Published at its head, a file
+// that is something else failed to open.
+- (void)testOnlyARealMP3StreamsWithoutALength {
+    _store.unknownSize = YES;
+    _store.readsByRange = NO;
+    NSDictionary<NSString *, NSData *> *files = @{
+        @"frame.mp3": BytesStarting("\xFF\xFB\x90", 3),
+        @"wav.mp3": BytesStarting("RIFF", 4),
+        @"m4a.mp3": BytesStarting("\0\0\0\x20" "ftyp", 8),
+        @"adts.mp3": BytesStarting("\xFF\xF1\x50", 3),
+    };
+    for (NSString *name in files) {
+        BOOL streams = [name isEqualToString:@"frame.mp3"];
+        NSURL *url = [self placeholder:name bytes:files[name]];
+        dispatch_semaphore_t gate = [self stallStreamOf:name];
+        __block BOOL whole = NO;
+        FetchExpectations fetch = [self startFetch:url fetched:^(BOOL ok, NSError *error) {
+            whole = ok;
+        } cancel:nil];
+        fetch.readable.inverted = !streams;
+        if (streams) {
+            [self waitForExpectations:@[fetch.readable] timeout:VIBE_TEST_HANG_TIMEOUT];
+        } else {
+            NSURL *part = [PlaceholderFiles remotePlaceholderPartURL:url];
+            [self waitUntil:^BOOL{
+                return [part checkResourceIsReachableAndReturnError:NULL]
+                        && [NSData dataWithContentsOfURL:part].length >= kStallBytes;
+            }];
+        }
+        XCTAssertEqual([_store availabilityForURL:url] != nil, streams, @"%@", name);
+        dispatch_semaphore_signal(gate);
+        [self waitForExpectations:@[fetch.returned] timeout:VIBE_TEST_HANG_TIMEOUT];
+        // Inverted: it was never readable before its end.
+        if (!streams) [self waitForExpectations:@[fetch.readable] timeout:0.01];
+        XCTAssertTrue(whole, @"%@", name);
+        XCTAssertEqualObjects([NSData dataWithContentsOfURL:url], files[name]);
+    }
 }
 
 - (void)testAFetchIsReadableAtItsHeadWithItsTailWindowAndKeepsTheCacheKey {

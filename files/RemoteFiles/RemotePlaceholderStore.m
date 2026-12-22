@@ -42,6 +42,19 @@ static NSError *VibePOSIXError(void) {
     return [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
 }
 
+enum { kMP3StartBytes = 3 };
+
+// An ID3v2 tag, or a frame's sync bits with a layer. AAC's ADTS header has
+// the same sync bits and no layer.
+static BOOL VibePartStartsAsMP3(NSURL *part) {
+    uint8_t head[kMP3StartBytes] = {0};
+    int fd = open(part.fileSystemRepresentation, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return NO;
+    BOOL read = pread(fd, head, sizeof head, 0) == (ssize_t)sizeof head;
+    close(fd);
+    return read && (memcmp(head, "ID3", 3) == 0 || (head[0] == 0xFF && (head[1] & 0xE0) == 0xE0 && (head[1] & 0x06)));
+}
+
 // All fields are protected by the store's stream condition.
 @interface VibeRemoteFetch : NSObject
 @property (nonatomic) NSUInteger readers;
@@ -643,9 +656,11 @@ static NSError *VibePOSIXError(void) {
     return [self downloadTarget:target installingAtURL:url
                          progress:^(uint64_t written, int64_t size, NSString *version) {
         if (!headKnown) {
-            // Only the MP3 decoder can walk frames without a known end.
-            BOOL unknown = size < 0;
-            CloudFileAvailability *made = unknown && ![url.pathExtension.lowercaseString isEqual:@"mp3"] ? nil
+            // Only the MP3 decoder can walk frames without a known end. A WAV,
+            // M4A, or AAC file named .mp3 opens only once it is whole.
+            BOOL unknown = size < 0, named = [url.pathExtension.lowercaseString isEqual:@"mp3"];
+            if (unknown && named && written < kMP3StartBytes) return;
+            CloudFileAvailability *made = unknown && !(named && VibePartStartsAsMP3(part)) ? nil
                     : [[CloudFileAvailability alloc] initWithPartURL:part size:unknown ? UINT64_MAX : (uint64_t)size];
             [self->_streamsCondition lock];
             if (made) {
