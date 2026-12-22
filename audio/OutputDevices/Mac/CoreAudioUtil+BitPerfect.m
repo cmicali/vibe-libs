@@ -333,6 +333,17 @@ static const AudioObjectPropertyAddress kVibeHogModeAddress = {
     kAudioDevicePropertyHogMode, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain
 };
 
+// Optional on a stereo device, so nothing is reported. The speaker map is read
+// from both, and another app can change the channel total alone.
++ (void)listenToSpeakers:(BOOL)listen listener:(AudioObjectPropertyListenerBlock)listener
+                   queue:(dispatch_queue_t)queue forDeviceID:(AudioDeviceID)deviceID {
+    const AudioObjectPropertyAddress *addresses[] = { &kVibeSpeakersAddress, &kVibeStreamConfigurationAddress };
+    for (int i = 0; i < 2; i++) {
+        if (listen) AudioObjectAddPropertyListenerBlock(deviceID, addresses[i], queue, listener);
+        else AudioObjectRemovePropertyListenerBlock(deviceID, addresses[i], queue, listener);
+    }
+}
+
 + (BOOL)addBoundDeviceListener:(AudioObjectPropertyListenerBlock)listener
                         queue:(dispatch_queue_t)queue
                   forDeviceID:(AudioDeviceID)deviceID {
@@ -346,12 +357,6 @@ static const AudioObjectPropertyAddress kVibeHogModeAddress = {
             AudioObjectRemovePropertyListenerBlock(deviceID, &kVibeNominalRateAddress, queue, listener);
         }
     }
-    if (status == noErr) {
-        // Optional on stereo devices. The speaker map is read from both, and
-        // another app can change the channel total alone.
-        AudioObjectAddPropertyListenerBlock(deviceID, &kVibeSpeakersAddress, queue, listener);
-        AudioObjectAddPropertyListenerBlock(deviceID, &kVibeStreamConfigurationAddress, queue, listener);
-    }
     if (status != noErr) {
         LogWarn(@"CoreAudioUtil: bound device listener on %u failed (OSStatus %d)", deviceID, (int)status);
     }
@@ -362,8 +367,6 @@ static const AudioObjectPropertyAddress kVibeHogModeAddress = {
                            queue:(dispatch_queue_t)queue
                      forDeviceID:(AudioDeviceID)deviceID {
     OSStatus rate = AudioObjectRemovePropertyListenerBlock(deviceID, &kVibeNominalRateAddress, queue, listener);
-    AudioObjectRemovePropertyListenerBlock(deviceID, &kVibeSpeakersAddress, queue, listener);
-    AudioObjectRemovePropertyListenerBlock(deviceID, &kVibeStreamConfigurationAddress, queue, listener);
     OSStatus hog = AudioObjectRemovePropertyListenerBlock(deviceID, &kVibeHogModeAddress, queue, listener);
     return (rate == noErr || rate == kAudioHardwareBadObjectError)
             && (hog == noErr || hog == kAudioHardwareBadObjectError);

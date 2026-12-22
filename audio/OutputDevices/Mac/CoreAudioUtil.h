@@ -138,6 +138,10 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)removeBoundDeviceListener:(AudioObjectPropertyListenerBlock)listener
                            queue:(dispatch_queue_t)queue
                      forDeviceID:(AudioDeviceID)deviceID;
+// Adds or removes the device's speaker layout and channel total, delivered on
+// queue; the block is the handle, as above.
++ (void)listenToSpeakers:(BOOL)listen listener:(AudioObjectPropertyListenerBlock)listener
+                   queue:(dispatch_queue_t)queue forDeviceID:(AudioDeviceID)deviceID;
 // The stream's physical format, delivered on queue; the block is the handle,
 // as above.
 + (BOOL)addPhysicalFormatListener:(AudioObjectPropertyListenerBlock)listener

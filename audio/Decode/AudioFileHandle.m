@@ -1019,7 +1019,8 @@ static BOOL VibeWAVContainsLegacyWavPack(AudioFileHandle *handle) {
 // ExtAudioFile rearranges the channels between two layouts that differ, and
 // takeFileFormat: may have given the format another name for the same speakers.
 - (OSStatus)decodeToProcessingFormat {
-    AVAudioChannelLayout *layout = VibeFileChannelLayout(_codec) ?: _processingFormat.channelLayout;
+    AVAudioChannelLayout *layout = _processingFormat.channelLayout;
+    if (_processingFormat.channelCount > 2) layout = VibeFileChannelLayout(_codec) ?: layout;
     const AudioStreamBasicDescription *client = _processingFormat.streamDescription;
     OSStatus status = ExtAudioFileSetProperty(_codec, kExtAudioFileProperty_ClientDataFormat, sizeof(*client), client);
     if (status == noErr && layout) {

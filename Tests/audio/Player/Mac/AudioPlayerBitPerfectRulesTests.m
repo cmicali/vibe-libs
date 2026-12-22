@@ -233,6 +233,8 @@ static VibeBitPerfectReport Perfect(void) {
 @interface AudioPlayer (MapTestEdges)
 - (BOOL)setOutputFormatOnQueue:(AudioStreamBasicDescription)format stream:(AudioStreamID)stream device:(AudioDeviceID)deviceID;
 - (void)followOutputDeviceRateOnQueue;
+- (void)watchBoundDeviceOnQueue:(AudioDeviceID)deviceID;
+- (void)stopWatchingBoundDeviceOnQueue;
 - (void)adoptSpeakerMapOnQueue:(nullable NSArray *)map rate:(double)rate;
 - (void)followBoundDevice:(AudioDeviceID)deviceID toRate:(Float64)rate heldElsewhere:(BOOL)held speakers:(NSArray *)map;
 @end
@@ -253,7 +255,8 @@ static VibeBitPerfectReport Perfect(void) {
 - (void)readDevice { [super followOutputDeviceRateOnQueue]; }
 - (void)followOutputDeviceRateOnQueue {
     self.reads++;
-    [self adoptSpeakerMapOnQueue:self.speakers rate:kCodedRate];
+    NSNumber *surround = [self valueForKey:@"surroundSong"];
+    [self adoptSpeakerMapOnQueue:surround.boolValue ? self.speakers : nil rate:kCodedRate];
 }
 - (AudioDevice *)eligibleRequestedDeviceOnQueue {
     return self.testDevice;
@@ -306,39 +309,221 @@ static VibeBitPerfectReport Perfect(void) {
 
 @implementation VibeChannelMapStartupTests
 
-- (void)testSameRateWriteReadsTheResetMap {
+// Six channels in the bus's order: `file`'s code on the front pair, and
+// silence on the rest.
+- (VibeTestTrack *)surroundTrack:(uint32_t)file {
+    AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
+            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+    AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:kCodedFrames];
+    buffer.frameLength = kCodedFrames;
+    for (uint32_t frame = 0; frame < kCodedFrames; frame++) {
+        for (NSUInteger c = 0; c < 6; c++) {
+            buffer.floatChannelData[c][frame] = c == 0 ? VibeCodedSample(file, frame) : c == 1 ? -VibeCodedSample(file, frame) : 0;
+        }
+    }
+    NSURL *url = [_temporary URLByAppendingPathComponent:[NSString stringWithFormat:@"surround-%u.wav", file]];
+    NSError *error = nil;
+    XCTAssertNotNil(VibeWriteFixture(url, buffer, &error), @"%@", error);
+    return [VibeTestTrack withURL:url];
+}
+
+- (VibeMapPlayer *)makeMapPlayerWithUnit:(VibeDelayedMapUnit *)unit {
     AVAudioFormat *pair = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate channels:2];
-    VibeMapPlayer *player = [[VibeMapPlayer alloc] initForManualRendering:pair enableFX:NO automatic:NO delegate:self];
+    VibeMapPlayer *player = [[VibeMapPlayer alloc] initForManualRendering:pair enableFX:YES automatic:NO delegate:self];
     _player = player;
+    _capture = [NSMutableData data];
     [self settleUntil:^BOOL { return [self count:@"init"] == 1; }];
-    VibeDelayedMapUnit *unit = [VibeDelayedMapUnit new];
     [player runSyncOnQueue:^{
         [player attachOutputUnitOnQueue:unit];
         [player configureTestMap:nil onUnit:unit];
     }];
     [unit waitUntilIdle];
-    @try {
-        unit.confirmedMap = @[@0,@1];
-        unit.resetMap = @[@1,@0];
-        [player runSyncOnQueue:^{
-            XCTAssertNil(unit.requestedChannelMap);
-            XCTAssertTrue([player setOutputFormatOnQueue:*pair.streamDescription stream:124 device:unit.deviceID]);
-        }];
-        [unit waitUntilIdle];
-        XCTAssertEqualObjects(unit.channelMap, unit.resetMap);
-        XCTAssertFalse(unit.channelMapPending);
-        XCTAssertEqual(unit.configurations, 1u);
+    return player;
+}
 
-        // A same-rate write can also reveal speakers without a listener event.
-        [player runSyncOnQueue:^{
-            player.speakers = @[@0,@1,@4,@5,@2,@3];
-            AVAudioFormat *wide = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
-                    channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
-            XCTAssertTrue([player setOutputFormatOnQueue:*wide.streamDescription stream:124 device:unit.deviceID]);
+// The device has 5.1 speakers throughout. Only the song moves the bus.
+- (void)testOnlyASurroundSongMovesTheBus {
+    VibeDelayedMapUnit *unit = [VibeDelayedMapUnit new];
+    VibeMapPlayer *player = [self makeMapPlayerWithUnit:unit];
+    NSArray *map = @[@0,@1,@4,@5,@2,@3];
+    [player runSyncOnQueue:^{ player.speakers = map; }];
+    @try {
+        NSUInteger configured = unit.configurations;
+        VibeTestTrack *stereo = [VibeTestTrack withURL:_files[1]], *surround = [self surroundTrack:2];
+        void (^expect)(BOOL, NSString *) = ^(BOOL wide, NSString *when) {
+            [unit waitUntilIdle];
+            [player runSyncOnQueue:^{
+                XCTAssertEqual(unit.format.channelCount, wide ? 6u : 2u, @"%@", when);
+                XCTAssertEqualObjects(unit.requestedChannelMap, wide ? map : nil, @"%@", when);
+                XCTAssertEqual(player.stereoToolsUnavailable, wide, @"%@", when);
+                XCTAssertEqual([player fxWantedOnQueue], !wide, @"%@", when);
+            }];
+        };
+        [self playTrack:stereo];
+        expect(NO, @"a stereo song");
+        [player followBoundDevice:unit.deviceID toRate:kCodedRate heldElsewhere:NO speakers:map];
+        [player runSyncOnQueue:^{}];
+        expect(NO, @"a speaker change under a stereo song");
+        XCTAssertEqual(player.reads, 0u, @"a stereo song never asks for the speakers");
+        XCTAssertEqual(unit.configurations, configured);
+
+        [self playTrack:surround];
+        expect(YES, @"a surround song");
+        XCTAssertEqual(player.reads, 1u);
+        XCTAssertEqual(unit.configurations, configured + 1);
+
+        [self playTrack:stereo];
+        expect(NO, @"a stereo song after it");
+        XCTAssertEqual(player.reads, 1u);
+        XCTAssertEqual(unit.configurations, configured + 2);
+        [self settleUntil:^BOOL { return [self count:@"stereoTools"] == 2; }];
+        [self render:2048];
+        NSUInteger start = [self indexOfFile:1 frame:kCodedDeclickFrames gain:1];
+        XCTAssertNotEqual(start, NSNotFound);
+        [self assertFile:1 gain:1 from:kCodedDeclickFrames count:1024 atIndex:start in:@"stereo after surround"];
+    } @finally {
+        [unit waitUntilIdle];
+        [player runSyncOnQueue:^{ [player detachTestOutput]; }];
+    }
+}
+
+- (void)withDeviceSpeakers:(NSArray *)map run:(dispatch_block_t)run {
+    Method method = class_getClassMethod(CoreAudioUtil.class, @selector(surroundMapForDevice:));
+    IMP fake = imp_implementationWithBlock(^NSArray *(id cls, AudioDeviceID device) { return map; });
+    IMP original = method_setImplementation(method, fake);
+    @try {
+        run();
+    } @finally {
+        method_setImplementation(method, original);
+        imp_removeBlock(fake);
+    }
+}
+
+- (void)testTheSpeakersAreWatchedOnlyUnderASurroundSong {
+    VibeDelayedMapUnit *unit = [VibeDelayedMapUnit new];
+    VibeMapPlayer *player = [self makeMapPlayerWithUnit:unit];
+    NSMutableArray<NSNumber *> *changes = [NSMutableArray array];
+    NSArray<NSString *> *names = @[@"addBoundDeviceListener:queue:forDeviceID:", @"removeBoundDeviceListener:queue:forDeviceID:",
+                                   @"listenToSpeakers:listener:queue:forDeviceID:"];
+    IMP yes = imp_implementationWithBlock(^BOOL(id cls, id listener, dispatch_queue_t queue, AudioDeviceID device) { return YES; });
+    IMP record = imp_implementationWithBlock(^(id cls, BOOL listen, id listener, dispatch_queue_t queue, AudioDeviceID device) {
+        [changes addObject:@(listen)];
+    });
+    IMP originals[3];
+    for (int i = 0; i < 3; i++) {
+        originals[i] = method_setImplementation(class_getClassMethod(CoreAudioUtil.class, NSSelectorFromString(names[i])), i < 2 ? yes : record);
+    }
+    @try {
+        [player runSyncOnQueue:^{ [player watchBoundDeviceOnQueue:unit.deviceID]; }];
+        [self playTrack:[VibeTestTrack withURL:_files[1]]];
+        XCTAssertEqualObjects(changes, @[]);
+        [self playTrack:[self surroundTrack:2]];
+        XCTAssertEqualObjects(changes, @[@YES]);
+        [player runSyncOnQueue:^{ [player stopWatchingBoundDeviceOnQueue]; [player watchBoundDeviceOnQueue:unit.deviceID]; }];
+        XCTAssertEqualObjects(changes, (@[@YES, @NO, @YES]), @"a rebind moves the watch");
+        [self playTrack:[VibeTestTrack withURL:_files[1]]];
+        XCTAssertEqualObjects(changes, (@[@YES, @NO, @YES, @NO]));
+    } @finally {
+        [unit waitUntilIdle];
+        [player runSyncOnQueue:^{ [player stopWatchingBoundDeviceOnQueue]; [player detachTestOutput]; }];
+        for (int i = 0; i < 3; i++) {
+            method_setImplementation(class_getClassMethod(CoreAudioUtil.class, NSSelectorFromString(names[i])), originals[i]);
+        }
+        imp_removeBlock(yes);
+        imp_removeBlock(record);
+    }
+}
+
+- (void)testASpliceStaysWithinOneSpeakerLayout {
+    VibeTestTrack *stereo = [VibeTestTrack withURL:_files[1]], *stereo2 = [VibeTestTrack withURL:_files[3]];
+    VibeTestTrack *surround = [self surroundTrack:2], *surround2 = [self surroundTrack:4];
+    NSArray *map = @[@0,@1,@2,@3,@4,@5];
+    for (NSArray *speakers in @[map, @[]]) {
+        VibeDelayedMapUnit *unit = [VibeDelayedMapUnit new];
+        [_player debugShutdown];
+        [_events removeAllObjects];
+        VibeMapPlayer *player = [self makeMapPlayerWithUnit:unit];
+        [player runSyncOnQueue:^{ player.speakers = speakers; }];
+        BOOL wide = speakers.count > 0;
+        [self withDeviceSpeakers:speakers run:^{
+            for (NSArray<VibeTestTrack *> *pair in @[@[stereo, stereo2], @[stereo, surround], @[surround, surround2], @[surround, stereo]]) {
+                [self playTrack:pair[0]];
+                [player prefetchTrack:pair[1]];
+                [self settleUntil:^BOOL { return [self onQueue:@"prefetchedFile"] != nil; }];
+                BOOL splices = !wide || (pair[0] == stereo) == (pair[1] == stereo || pair[1] == stereo2);
+                XCTAssertEqual([self onQueue:@"successorTrack"] != nil, splices, @"%@ to %@ with %@",
+                               pair[0].url.lastPathComponent, pair[1].url.lastPathComponent, speakers);
+            }
+        }];
+        // On a stereo device the last pair splices, and the song it reached is stereo.
+        if (!wide) {
+            [self renderVoiceTo:kCodedFrames + 256];
+            [self settleUntil:^BOOL { return [[self onQueue:@"surroundSong"] isEqual:@NO]; }];
+        }
+        [unit waitUntilIdle];
+        [player runSyncOnQueue:^{ [player detachTestOutput]; }];
+    }
+}
+
+// A long crossfade needs both songs on one bus. When the next song moves the
+// speakers, the current one plays to its end instead.
+- (void)testATrackEndCrossfadeStaysWithinOneSpeakerLayout {
+    for (NSArray *speakers in @[@[@0,@1,@2,@3,@4,@5], @[]]) {
+        VibeDelayedMapUnit *unit = [VibeDelayedMapUnit new];
+        [_player debugShutdown];
+        [_events removeAllObjects];
+        VibeMapPlayer *player = [self makeMapPlayerWithUnit:unit];
+        [player runSyncOnQueue:^{ player.speakers = speakers; }];
+        player.crossfadeMilliseconds = 500;
+        [self withDeviceSpeakers:speakers run:^{
+            [self playTrack:[VibeTestTrack withURL:self->_files[1]]];
+            [player prefetchTrack:[self surroundTrack:2]];
+            [self settleUntil:^BOOL { return [self onQueue:@"prefetchedFile"] != nil; }];
+            [self render:kCodedFrames + 1024];
+            NSString *end = speakers.count ? @"finish" : @"advance";
+            [self settleUntil:^BOOL { return [self count:end] == 1; }];
+            XCTAssertEqual([self count:speakers.count ? @"advance" : @"finish"], 0u);
         }];
         [unit waitUntilIdle];
-        XCTAssertEqualObjects(unit.channelMap, player.speakers);
+        [player runSyncOnQueue:^{ [player detachTestOutput]; }];
+    }
+}
+
+// A same-rate write can reset the map or expose new speakers. Only a surround
+// song reads them again.
+- (void)testSameRateWriteReadsTheResetMapUnderASurroundSong {
+    VibeDelayedMapUnit *unit = [VibeDelayedMapUnit new];
+    VibeMapPlayer *player = [self makeMapPlayerWithUnit:unit];
+    NSArray *map = @[@0,@1,@4,@5,@2,@3];
+    void (^write)(void) = ^{
+        [player runSyncOnQueue:^{
+            XCTAssertTrue([player setOutputFormatOnQueue:*unit.format.streamDescription stream:124 device:unit.deviceID]);
+        }];
+        [unit waitUntilIdle];
+    };
+    @try {
+        [self playTrack:[VibeTestTrack withURL:_files[1]]];
+        [player runSyncOnQueue:^{ player.speakers = map; }];
+        NSUInteger configured = unit.configurations;
+        write();
+        XCTAssertEqual(player.reads, 0u);
+        XCTAssertEqual(unit.configurations, configured);
+        XCTAssertFalse(unit.channelMapPending);
+
+        [player runSyncOnQueue:^{ player.speakers = @[]; }];
+        [self playTrack:[self surroundTrack:2]];
+        [unit waitUntilIdle];
+        XCTAssertEqual(unit.format.channelCount, 2u);
+        [player runSyncOnQueue:^{ player.speakers = map; }];
+        write();
+        XCTAssertEqualObjects(unit.channelMap, map);
         XCTAssertEqual(unit.format.channelCount, 6u);
+
+        unit.resetMap = @[@1,@0];
+        configured = unit.configurations;
+        write();
+        XCTAssertEqualObjects(unit.channelMap, map, @"the reset map is written again");
+        XCTAssertEqual(unit.configurations, configured + 1);
     } @finally {
         [player runSyncOnQueue:^{ [player detachTestOutput]; }];
     }
@@ -349,9 +534,10 @@ static VibeBitPerfectReport Perfect(void) {
     VibeMapPlayer *player = [[VibeMapPlayer alloc] initForManualRendering:pair enableFX:YES automatic:NO delegate:self];
     _player = player;
     [self settleUntil:^BOOL { return [self count:@"init"] == 1; }];
-    [self playTrack:[VibeTestTrack withURL:_files[1]]];
+    [self playTrack:[self surroundTrack:1]];
     VibeDelayedMapUnit *unit = [VibeDelayedMapUnit new];
     [player runSyncOnQueue:^{
+        player.reads = 0; // the start asked once
         [player attachOutputUnitOnQueue:unit];
         XCTAssertTrue([player fxWantedOnQueue]);
     }];
@@ -471,7 +657,7 @@ static VibeBitPerfectReport Perfect(void) {
     _player = player;
     [self settleUntil:^BOOL { return [self count:@"init"] == 1; }];
     [player setBitPerfectOutput:YES exclusiveOutput:YES enableFX:NO allowAnyDevice:YES];
-    [self playTrack:[VibeTestTrack withURL:_files[1]]];
+    [self playTrack:[self surroundTrack:1]];
     VibeDelayedMapUnit *unit = [VibeDelayedMapUnit new];
     __block NSUInteger releases = 0;
     Method hog = class_getClassMethod(CoreAudioUtil.class, @selector(setHogOwnedByThisProcess:forDeviceID:));
@@ -525,7 +711,6 @@ static VibeBitPerfectReport Perfect(void) {
 }
 
 - (void)testMonoOnStereoReportsConversion { [self checkReportForChannels:1 surround:NO]; }
-- (void)testMonoOnSurroundReportsConversion { [self checkReportForChannels:1 surround:YES]; }
 
 - (void)checkReportForChannels:(UInt32)channels surround:(BOOL)surround {
     AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate

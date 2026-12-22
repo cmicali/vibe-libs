@@ -53,7 +53,11 @@
     // A splice keeps the bus at the current file's format — its channel order
     // included — and the device's too, so under bit-perfect output the next
     // file must want both; a boundary that needs a switch or a rebuild takes
-    // the ordinary track end instead.
+    // the ordinary track end instead. So does one between a surround song and
+    // a stereo one on a 5.1 device, in any mode.
+    if ([self songChangesSpeakersOnQueueForFile:_prefetchedFile]) {
+        return;
+    }
     if (_bitPerfectWanted && (!VibePCMFormatsMatch(_file.processingFormat, _prefetchedFile.processingFormat)
             || [self outputNeedsSwitchOnQueueForFile:_prefetchedFile])) {
         return;
@@ -146,6 +150,11 @@
     if (milliseconds == 0) {
         return;
     }
+#if TARGET_OS_OSX
+    if ([self songChangesSpeakersOnQueueForFile:startedFile]) {
+        return; // the bus must change first, so the track plays to its end
+    }
+#endif
     [self clearPrefetchOnQueue];
     VibeVoiceID outgoing = [self unpublishVoiceOnQueue];
     [self retireVoiceOnQueue:outgoing milliseconds:milliseconds];
@@ -166,6 +175,9 @@
     id<VibePlayableItem> finishedTrack = self.currentTrack;
     uint64_t finishedRequestIdentifier = _currentRequestIdentifier;
     _windowEstimated = estimated;
+#if TARGET_OS_OSX
+    [self noteSongChannelsOnQueueForFile:file];
+#endif
     // A splice sounds at what the bus took at its boundary, or will take: the
     // item's, unless a re-prefetch moved it after the render took the old.
     // A crossfade's own voice has no boundary, and plays at the item's.

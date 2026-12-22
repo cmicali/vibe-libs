@@ -361,13 +361,15 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
         __block Float64 rate = 0;
         __block BOOL alive = NO, held = NO;
         __block NSArray *map = nil;
+        AudioPlayer *player = weakSelf; // this block runs on the player queue
+        BOOL surround = player && player->_surroundSong;
         dispatch_block_t follow = ^{
             if (alive) [weakSelf followBoundDevice:deviceID toRate:rate heldElsewhere:held speakers:map];
         };
         if ([CoreAudioUtil performBoundedRead:^{
             alive = [CoreAudioUtil readNominalSampleRate:&rate forDeviceID:deviceID]
                     && ![CoreAudioUtil deviceIsConfirmedDead:deviceID];
-            if (alive) map = [CoreAudioUtil surroundMapForDevice:deviceID];
+            if (alive && surround) map = [CoreAudioUtil surroundMapForDevice:deviceID];
             held = alive && [CoreAudioUtil deviceIsHeldByAnotherProcess:deviceID];
         } within:0 late:follow]) {
             follow();
@@ -376,12 +378,16 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
     if ([CoreAudioUtil addBoundDeviceListener:listener queue:_queue forDeviceID:deviceID]) {
         _boundDeviceListener = listener;
         _boundDeviceListenerDeviceID = deviceID;
+        if (_surroundSong) [CoreAudioUtil listenToSpeakers:YES listener:listener queue:_queue forDeviceID:deviceID];
     }
     [self watchOutputFactsOnQueue:deviceID];
 }
 
 - (void)stopWatchingBoundDeviceOnQueue {
     if (_boundDeviceListener) {
+        if (_surroundSong) {
+            [CoreAudioUtil listenToSpeakers:NO listener:_boundDeviceListener queue:_queue forDeviceID:_boundDeviceListenerDeviceID];
+        }
         [CoreAudioUtil removeBoundDeviceListener:_boundDeviceListener queue:_queue forDeviceID:_boundDeviceListenerDeviceID];
         _boundDeviceListener = nil;
         _boundDeviceListenerDeviceID = kAudioObjectUnknown;
@@ -484,21 +490,27 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
     __block Float64 rate = 0;
     __block BOOL read = NO, held = NO;
     __block NSArray *map = nil;
+    BOOL surround = _surroundSong;
     __weak AudioPlayer *weakSelf = self;
     if (![CoreAudioUtil performBoundedRead:^{
             read = [CoreAudioUtil readNominalSampleRate:&rate forDeviceID:deviceID];
-            map = [CoreAudioUtil surroundMapForDevice:deviceID];
+            if (surround) map = [CoreAudioUtil surroundMapForDevice:deviceID];
             held = [CoreAudioUtil deviceIsHeldByAnotherProcess:deviceID];
         }
                                     within:kDeviceReadWaitSeconds
                                       late:^{ [weakSelf followBoundDevice:deviceID toRate:(read ? rate : 0) heldElsewhere:held speakers:map]; }]) {
-        [self adoptSpeakerMapOnQueue:_outputUnit.requestedChannelMap rate:_masterFormat.sampleRate];
+        if (surround) [self adoptSpeakerMapOnQueue:_outputUnit.requestedChannelMap rate:_masterFormat.sampleRate];
         LogWarn(@"AudioPlayer: device %u did not report its rate within %.0f ms; the pipeline stays at %.0f Hz",
                 deviceID, kDeviceReadWaitSeconds * 1000, _masterFormat.sampleRate);
         return;
     }
     _boundDeviceHeldElsewhere = held;
-    [self adoptSpeakerMapOnQueue:map rate:read && rate > 0 ? rate : _masterFormat.sampleRate];
+    if (surround) {
+        [self adoptSpeakerMapOnQueue:map rate:read && rate > 0 ? rate : _masterFormat.sampleRate];
+    }
+    else if (read && rate > 0) {
+        [self applyOutputRateOnQueue:rate];
+    }
 }
 
 // A nil map is a device that did not answer, which keeps a refusal. An empty
@@ -507,6 +519,44 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
     if (map && ![map isEqual:_refusedSurroundMap]) _refusedSurroundMap = nil;
     _surroundMap = _refusedSurroundMap || !map.count ? nil : map;
     if (rate > 0) [self applyOutputRateOnQueue:rate];
+}
+
+static BOOL VibeSongIsSurround(AudioFileHandle *file) {
+    return file.processingFormat.channelCount > 2;
+}
+
+- (void)followSongChannelsOnQueueForFile:(AudioFileHandle *)file {
+    BOOL surround = VibeSongIsSurround(file);
+    if (surround == _surroundSong && (surround || !_surroundMap)) return;
+    [self noteSongChannelsOnQueueForFile:file];
+    if (surround) {
+        [self followOutputDeviceRateOnQueue];
+    }
+    else if (_surroundMap) {
+        _surroundMap = nil;
+        [self applyOutputRateOnQueue:_masterFormat.sampleRate];
+    }
+}
+
+- (BOOL)songChangesSpeakersOnQueueForFile:(AudioFileHandle *)file {
+    if (VibeSongIsSurround(file) == _surroundSong) return NO;
+    if (_surroundSong) return _surroundMap != nil;
+    if (!_outputUnit) return NO;
+    AudioDeviceID deviceID = _outputUnit.deviceID;
+    __block NSArray *map = nil;
+    BOOL answered = [CoreAudioUtil performBoundedRead:^{ map = [CoreAudioUtil surroundMapForDevice:deviceID]; }
+                                               within:kDeviceReadWaitSeconds late:nil];
+    return answered && map.count && ![map isEqual:_refusedSurroundMap];
+}
+
+- (void)noteSongChannelsOnQueueForFile:(AudioFileHandle *)file {
+    BOOL surround = VibeSongIsSurround(file);
+    if (surround == _surroundSong) return;
+    _surroundSong = surround;
+    if (_boundDeviceListener) {
+        [CoreAudioUtil listenToSpeakers:surround listener:_boundDeviceListener queue:_queue
+                            forDeviceID:_boundDeviceListenerDeviceID];
+    }
 }
 
 // Any thread: a rate and hog owner read off the player queue, for the device
@@ -533,9 +583,11 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
                 [self stopOutputOnQueue]; // a Loading settlement's start then refuses
             }
         }
-        if (map && !map.count) self->_refusedSurroundMap = nil;
+        // A read that began under a surround song says nothing to a stereo one.
+        NSArray *speakers = self->_surroundSong ? map : nil;
+        if (speakers && !speakers.count) self->_refusedSurroundMap = nil;
         NSArray *current = self->_surroundMap ?: self->_refusedSurroundMap;
-        BOOL sameSpeakers = map.count ? [map isEqual:current] : !self->_surroundMap;
+        BOOL sameSpeakers = speakers.count ? [speakers isEqual:current] : !self->_surroundMap;
         if (sameSpeakers && (rate <= 0 || self->_preparedDeviceID == deviceID || rate == [self masterBusFormatOnQueue].sampleRate)) {
             return;
         }

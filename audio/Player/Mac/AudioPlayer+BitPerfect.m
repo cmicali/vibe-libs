@@ -63,7 +63,9 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
     }
     AudioStreamBasicDescription source = *file.sourceFormatForOutput.streamDescription;
     double targetRate = VibeBitPerfectTargetRate(source.mSampleRate, source.mChannelsPerFrame, formats, count);
-    if (targetRate == 0 || !VibeBitPerfectChooseFormat(source, current->mChannelsPerFrame, targetRate, formats, count, chosen)) {
+    // Only a surround song asks the device to keep its width, and its speakers with it.
+    UInt32 width = source.mChannelsPerFrame > 2 ? current->mChannelsPerFrame : 0;
+    if (targetRate == 0 || !VibeBitPerfectChooseFormat(source, width, targetRate, formats, count, chosen)) {
         *chosen = *current;
     }
     free(formats);
@@ -115,8 +117,8 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
     BOOL confirmed = [self performDiagnosticPhase:@"format write/confirmation" device:deviceID operation:^BOOL{
         return [self confirmOutputFormatOnQueue:format stream:stream device:deviceID];
     }];
-    // A same-rate write can reset even the default stereo map or expose new speakers.
-    if (!_terminating && _outputUnit.deviceID == deviceID) {
+    // A same-rate write can reset a surround song's map or expose new speakers.
+    if (_surroundSong && !_terminating && _outputUnit.deviceID == deviceID) {
         [_outputUnit refreshChannelMap];
         [self followOutputDeviceRateOnQueue];
     }
