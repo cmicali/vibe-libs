@@ -72,8 +72,8 @@ static NSString *VibeSampleFormatName(AVAudioFormat *format) {
         source[@"sampleRate"] = @(file.fileFormat.sampleRate);
         source[@"channels"] = @(file.fileFormat.channelCount);
 #if TARGET_OS_OSX
-        AVAudioChannelLayout *layout = file.processingFormat.channelLayout;
-        if ([CoreAudioUtil surroundSourceOrder:layout.layout channels:6]) {
+        AVAudioFormat *decoded = file.processingFormat;
+        if (decoded.channelCount == 6 && [CoreAudioUtil surroundSourceOrder:decoded.channelLayout.layout channels:6]) {
             source[@"speakerLayout"] = kVibeSpeakerLayoutSurround51;
         }
 #endif

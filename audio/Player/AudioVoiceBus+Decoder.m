@@ -36,7 +36,7 @@ static void VibeDisposeResampler(AudioVoiceRecord *record) {
 #pragma mark - Preparing
 
 // A mono or stereo format leaves its layout unsaid; the mix map needs one.
-AVAudioChannelLayout *VibeAssumedLayout(AVAudioFormat *format) {
+static AVAudioChannelLayout *VibeAssumedLayout(AVAudioFormat *format) {
     if (format.channelLayout) {
         return format.channelLayout;
     }
@@ -49,6 +49,12 @@ AVAudioChannelLayout *VibeAssumedLayout(AVAudioFormat *format) {
 // A missing matrix must leave the destination clear for the fallback.
 static BOOL VibeReadMixMap(AVAudioChannelLayout *from, AVAudioChannelLayout *to, NSMutableData *map) {
     if (!from || !to) return NO;
+    // TRAP: 7.1 is mixed by its tag, whichever way its file states it. CoreAudio
+    // mixes the bits to 5.1 with the rear pair at unity and the side pair at
+    // -3 dB, and the tag the other way around.
+    if (from.layoutTag == kAudioChannelLayoutTag_UseChannelBitmap && from.layout->mChannelBitmap == 0x63F) {
+        from = [AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_WAVE_7_1];
+    }
     const AudioChannelLayout *layouts[] = { from.layout, to.layout };
     UInt32 size = (UInt32)map.length;
     if (AudioFormatGetProperty(kAudioFormatProperty_MatrixMixMap, sizeof(layouts), layouts,
@@ -87,12 +93,12 @@ NSData *VibeMixMap(AVAudioFormat *source, AVAudioFormat *target, BOOL *routesOnl
         uint32_t inputs = source.channelCount, outputs = target.channelCount;
         NSMutableData *map = [NSMutableData dataWithLength:inputs * outputs * sizeof(float)];
         float *m = map.mutableBytes;
-        AVAudioChannelLayout *layout = VibeAssumedLayout(source);
+        AVAudioChannelLayout *layout = source.channelLayout;
         NSArray<NSNumber *> *order = [CoreAudioUtil surroundSourceOrder:layout.layout channels:inputs];
         *routesOnly = order != nil;
         if (order) {
             for (NSUInteger i = 0; i < order.count; i++) {
-                m[(inputs == 1 ? 0 : i) * outputs + order[i].unsignedIntValue] = 1;
+                m[i * outputs + order[i].unsignedIntValue] = 1;
             }
         }
         else if (inputs != 8 || !VibeReadMixMap(layout, target.channelLayout, map)) {
@@ -133,8 +139,8 @@ static void VibeApplyMixMap(const float *map, AVAudioPCMBuffer *source, AVAudioP
 // the bus's resampler (AudioResampler.h). A channel difference (the width, or
 // the order a wider layout names) is mixed on whichever side of the resampler
 // has fewer channels, so the resampler never filters more than it must. A
-// wider file mixes first, at its own rate. A narrower one, such as stereo on
-// a 5.1 bus, resamples at its own width and mixes after. The mix is the same
+// wider file mixes first, at its own rate. A narrower one, such as mono on
+// a stereo bus, resamples at its own width and mixes after. The mix is the same
 // fixed gains on every frame, so the order changes nothing it plays.
 - (BOOL)prepareRecord:(AudioVoiceRecord *)record file:(AudioFileHandle *)file {
     AVAudioFormat *source = file.processingFormat;

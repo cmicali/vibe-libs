@@ -52,6 +52,9 @@ static const NSTimeInterval kDeviceReadWaitSeconds = 0.5;
     NSArray<NSNumber *>    *_surroundMap;
     // Keep a refused layout until the device or its speakers change, stereo included.
     NSArray<NSNumber *>    *_refusedSurroundMap;
+    // The parked surround file whose turn moves this device to 5.1. The track-end
+    // check asks at every drain, and the device must answer only once.
+    __weak AudioFileHandle *_speakerChangeFile;
     // The bound device's output volume and its stream's physical format,
     // watched in every mode for dither's depth and loudness compensation's
     // level. One block on the device's output controls and on the stream.

@@ -41,8 +41,8 @@ static float PeakLevel(const float levels[kLevelBandCount]) {
     }
 }
 
-// A 5.1 render is folded to a pair, so a stereo song on a 5.1 bus shows the
-// bars it shows on stereo, a surround channel reaches the bars, and the LFE
+// A 5.1 render is folded to a pair, so sound on the front pair alone shows
+// the bars it shows on stereo, a surround channel reaches the bars, and the LFE
 // does not.
 - (void)testMeterFoldsFiveOneToAPair {
     AVAudioPCMBuffer *tone = [self read:[self fixture:@"1000.wav"]];
@@ -53,8 +53,7 @@ static float PeakLevel(const float levels[kLevelBandCount]) {
     NSMutableData *silence = [NSMutableData dataWithLength:count * sizeof(float)];
     float *zero = silence.mutableBytes;
     AVAudioFormat *pairFormat = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate channels:2];
-    AVAudioFormat *busFormat = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate
-            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+    AVAudioFormat *busFormat = VibeSurroundFormat(rate);
     AudioTimeStamp stamp = { .mFlags = kAudioTimeStampSampleTimeValid };
     float *(^levelsFor)(AVAudioFormat *, float *const *, float *) = ^float *(AVAudioFormat *format, float *const *channels, float *levels) {
         AudioLevelPublisher *publisher = [[AudioLevelPublisher alloc] init];
@@ -83,7 +82,7 @@ static float PeakLevel(const float levels[kLevelBandCount]) {
     levelsFor(busFormat, surroundOnly, surround);
     levelsFor(busFormat, lfeOnly, lfe);
     XCTAssertGreaterThan(PeakLevel(stereo), 0.0f);
-    XCTAssertEqual(memcmp(stereo, wide, sizeof(stereo)), 0, @"a stereo song on 5.1 shows its stereo bars");
+    XCTAssertEqual(memcmp(stereo, wide, sizeof(stereo)), 0, @"the front pair of a 5.1 render shows its stereo bars");
     XCTAssertGreaterThan(PeakLevel(surround), 0.0f, @"a surround channel reaches the bars");
     XCTAssertEqual(PeakLevel(lfe), 0.0f, @"the LFE is left out");
 }

@@ -55,11 +55,11 @@
     // file must want both; a boundary that needs a switch or a rebuild takes
     // the ordinary track end instead. So does one between a surround song and
     // a stereo one on a 5.1 device, in any mode.
-    if ([self songChangesSpeakersOnQueueForFile:_prefetchedFile]) {
-        return;
-    }
     if (_bitPerfectWanted && (!VibePCMFormatsMatch(_file.processingFormat, _prefetchedFile.processingFormat)
             || [self outputNeedsSwitchOnQueueForFile:_prefetchedFile])) {
+        return;
+    }
+    if ([self songChangesSpeakersOnQueueForFile:_prefetchedFile]) {
         return;
     }
 #endif

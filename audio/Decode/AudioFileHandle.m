@@ -915,7 +915,7 @@ static BOOL VibeWAVContainsLegacyWavPack(AudioFileHandle *handle) {
                        description:[NSString stringWithFormat:@"%@ has a format this player cannot decode", name]];
     }
     UInt32 formatID = fileDescription.mFormatID;
-    status = [self decodeToProcessingFormat];
+    status = [self decodeToProcessingFormatInLayout:_processingFormat.channelLayout];
     if (status != noErr) {
         // What AVAudioFile reported for a file its decoder cannot produce:
         // an MP2 on a platform without the codec opens and fails here.
@@ -967,12 +967,6 @@ static BOOL VibeWAVContainsLegacyWavPack(AudioFileHandle *handle) {
     if (!layout && description.mChannelsPerFrame > 2) {
         layout = [AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_DiscreteInOrder | description.mChannelsPerFrame];
     }
-    // TRAP: 7.1 takes its tag, whichever way its file states it. CoreAudio
-    // mixes the bits to 5.1 with the rear pair at unity and the side pair at
-    // -3 dB, and the tag the other way around.
-    if (layout.layoutTag == kAudioChannelLayoutTag_UseChannelBitmap && layout.layout->mChannelBitmap == 0x63F) {
-        layout = [AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_WAVE_7_1];
-    }
     _fileFormat = [[AVAudioFormat alloc] initWithStreamDescription:&description channelLayout:layout];
     _processingFormat = layout
             ? [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:description.mSampleRate interleaved:interleaved channelLayout:layout]
@@ -1015,12 +1009,7 @@ static BOOL VibeWAVContainsLegacyWavPack(AudioFileHandle *handle) {
     return self;
 }
 
-// TRAP: the client layout is the file's own, not the processing format's.
-// ExtAudioFile rearranges the channels between two layouts that differ, and
-// takeFileFormat: may have given the format another name for the same speakers.
-- (OSStatus)decodeToProcessingFormat {
-    AVAudioChannelLayout *layout = _processingFormat.channelLayout;
-    if (_processingFormat.channelCount > 2) layout = VibeFileChannelLayout(_codec) ?: layout;
+- (OSStatus)decodeToProcessingFormatInLayout:(AVAudioChannelLayout *)layout {
     const AudioStreamBasicDescription *client = _processingFormat.streamDescription;
     OSStatus status = ExtAudioFileSetProperty(_codec, kExtAudioFileProperty_ClientDataFormat, sizeof(*client), client);
     if (status == noErr && layout) {
@@ -1177,7 +1166,7 @@ static BOOL VibeWAVContainsLegacyWavPack(AudioFileHandle *handle) {
             ExtAudioFileDispose(_codec);
             if (ExtAudioFileWrapAudioFileID(_parser, false, &_codec) != noErr) {
                 _codec = NULL; // the seek below refuses
-            } else if ([self decodeToProcessingFormat] != noErr) {
+            } else if ([self decodeToProcessingFormatInLayout:_processingFormat.channelLayout] != noErr) {
                 ExtAudioFileDispose(_codec);
                 _codec = NULL;
             }

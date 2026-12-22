@@ -56,9 +56,6 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// Only mono and stereo have a default when the file omits the layout.
-AVAudioChannelLayout * _Nullable VibeAssumedLayout(AVAudioFormat *format);
-
 // Identifies one voice for its whole life; 0 is no voice. A stale id never
 // addresses a reused slot.
 typedef uint64_t VibeVoiceID;

@@ -271,12 +271,6 @@ static inline void VibeLoudnessClear(float *values, size_t count) CA_REALTIME_AP
     vDSP_vclr(values, 1, count);
 }
 
-static inline BOOL VibeLoudnessIsSilent(const float *values, size_t count) CA_REALTIME_API {
-    float peak = 0;
-    vDSP_maxmgv(values, 1, &peak, count);
-    return peak == 0;
-}
-
 static inline void VibeLoudnessCopy(float *to, const float *from, size_t count) CA_REALTIME_API {
     memcpy(to, from, count * sizeof(float));
 }
@@ -347,9 +341,6 @@ static void VibeLoudnessHop(VibeLoudnessEqualizer *stage) CA_REALTIME_API {
     unsigned half = stage->half;
     float energy[kVibeLoudnessBands] = {0};
     for (uint32_t c = 0; c < stage->channels; c++) {
-        // A silent channel past the front pair adds no energy, so its transform
-        // is skipped, as a stereo song's surround channels are on a 5.1 bus.
-        if (c >= 2 && VibeLoudnessIsSilent(stage->in0[c], half) && VibeLoudnessIsSilent(stage->in1[c], half)) continue;
         VibeLoudnessPowerSpectrum(stage, stage->in0[c], stage->in1[c]);
         for (int b = 0; b < kVibeLoudnessBands; b++) {
             float e = 0.0f;

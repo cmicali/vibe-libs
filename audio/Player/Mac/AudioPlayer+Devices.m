@@ -342,6 +342,7 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
     }
     // Binding a different device can reset AUHAL's channel map even at the same rate.
     _refusedSurroundMap = nil;
+    _speakerChangeFile = nil;
     if (_surroundMap) _outputUnit.requestedChannelMap = nil;
     [_outputUnit bindToDevice:deviceID];
     [self watchBoundDeviceOnQueue:deviceID];
@@ -521,12 +522,8 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
     if (rate > 0) [self applyOutputRateOnQueue:rate];
 }
 
-static BOOL VibeSongIsSurround(AudioFileHandle *file) {
-    return file.processingFormat.channelCount > 2;
-}
-
 - (void)followSongChannelsOnQueueForFile:(AudioFileHandle *)file {
-    BOOL surround = VibeSongIsSurround(file);
+    BOOL surround = VibeFormatIsSurround(file.processingFormat);
     if (surround == _surroundSong && (surround || !_surroundMap)) return;
     [self noteSongChannelsOnQueueForFile:file];
     if (surround) {
@@ -539,18 +536,21 @@ static BOOL VibeSongIsSurround(AudioFileHandle *file) {
 }
 
 - (BOOL)songChangesSpeakersOnQueueForFile:(AudioFileHandle *)file {
-    if (VibeSongIsSurround(file) == _surroundSong) return NO;
+    if (VibeFormatIsSurround(file.processingFormat) == _surroundSong) return NO;
     if (_surroundSong) return _surroundMap != nil;
     if (!_outputUnit) return NO;
+    if (_speakerChangeFile == file) return YES;
     AudioDeviceID deviceID = _outputUnit.deviceID;
     __block NSArray *map = nil;
     BOOL answered = [CoreAudioUtil performBoundedRead:^{ map = [CoreAudioUtil surroundMapForDevice:deviceID]; }
                                                within:kDeviceReadWaitSeconds late:nil];
-    return answered && map.count && ![map isEqual:_refusedSurroundMap];
+    if (!answered || !map.count || [map isEqual:_refusedSurroundMap]) return NO;
+    _speakerChangeFile = file;
+    return YES;
 }
 
 - (void)noteSongChannelsOnQueueForFile:(AudioFileHandle *)file {
-    BOOL surround = VibeSongIsSurround(file);
+    BOOL surround = VibeFormatIsSurround(file.processingFormat);
     if (surround == _surroundSong) return;
     _surroundSong = surround;
     if (_boundDeviceListener) {
@@ -977,7 +977,7 @@ static BOOL VibeSongIsSurround(AudioFileHandle *file) {
     BOOL bitPerfectOutput = NO, exclusiveOutput = NO;
     [self readOutputModesForDeviceUID:uid bitPerfectOutput:&bitPerfectOutput exclusiveOutput:&exclusiveOutput];
     if (bitPerfectOutput) {
-        [self clearFXIntent];
+        [self.fx turnOff];
     }
     dispatch_async(_queue, ^{
         // System Output is a policy intent, so it supersedes a saved concrete

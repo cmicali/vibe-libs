@@ -492,29 +492,8 @@ static inline double VibeListeningFlushDenormal(double value) CA_REALTIME_API {
     return fabs(value) < kDenormalFloor ? 0 : value;
 }
 
-// Every sample is ±0. No early exit, so the compiler makes it vector code;
-// this piece does not link Accelerate.
-static BOOL VibeListeningIsSilent(const float *samples, uint32_t frames) CA_REALTIME_API {
-    uint32_t bits = 0;
-    for (uint32_t i = 0; i < frames; i++) {
-        uint32_t word;
-        memcpy(&word, samples + i, sizeof(word));
-        bits |= word & 0x7FFFFFFFu;
-    }
-    return bits == 0;
-}
-
-static BOOL VibeListeningHasNoHistory(const double *state, size_t count) CA_REALTIME_API {
-    for (size_t i = 0; i < count; i++) {
-        if (state[i] != 0) return NO;
-    }
-    return YES;
-}
-
 // A pair of channels shares coefficients. Each lane keeps its own
-// double-precision history and stays in double between sections. A silent
-// pair past the front one, with no history, stays silent, so it is skipped:
-// a stereo song on a 5.1 bus leaves two pairs so. A stereo bus checks nothing.
+// double-precision history and stays in double between sections.
 static void VibeListeningEQ(VibeListeningProgram *program, VibeEQPair *work,
                             float *const *buffers, uint32_t channels, uint32_t frames) CA_REALTIME_API {
     size_t stride = 2 * program->bandCount;
@@ -522,10 +501,6 @@ static void VibeListeningEQ(VibeListeningProgram *program, VibeEQPair *work,
         BOOL paired = c + 1 < channels;
         float *left = buffers[c], *right = paired ? buffers[c + 1] : left;
         double *l = program->state + c * stride, *r = paired ? l + stride : l;
-        if (c >= 2 && VibeListeningIsSilent(left, frames) && VibeListeningIsSilent(right, frames)
-                && VibeListeningHasNoHistory(l, (paired ? 2 : 1) * stride)) {
-            continue;
-        }
         for (uint32_t i = 0; i < frames; i++) {
             work[i] = (VibeEQPair){left[i], right[i]} * program->preamp;
         }

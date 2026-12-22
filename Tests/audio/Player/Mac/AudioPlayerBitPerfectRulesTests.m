@@ -15,6 +15,7 @@
 #import "AudioDevice.h"
 #import "CoreAudioUtil.h"
 #import <objc/runtime.h>
+#include <stdatomic.h>
 
 @interface AudioPlayerBitPerfectRulesTests : XCTestCase
 @end
@@ -307,13 +308,14 @@ static VibeBitPerfectReport Perfect(void) {
 @interface VibeChannelMapStartupTests : AudioPlayerCodedTestCase
 @end
 
-@implementation VibeChannelMapStartupTests
+@implementation VibeChannelMapStartupTests {
+    _Atomic int _speakerReads;
+}
 
 // Six channels in the bus's order: `file`'s code on the front pair, and
 // silence on the rest.
 - (VibeTestTrack *)surroundTrack:(uint32_t)file {
-    AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
-            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+    AVAudioFormat *format = VibeSurroundFormat(kCodedRate);
     AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:kCodedFrames];
     buffer.frameLength = kCodedFrames;
     for (uint32_t frame = 0; frame < kCodedFrames; frame++) {
@@ -387,9 +389,14 @@ static VibeBitPerfectReport Perfect(void) {
     }
 }
 
+// How often the player asked is left in _speakerReads.
 - (void)withDeviceSpeakers:(NSArray *)map run:(dispatch_block_t)run {
+    atomic_store(&_speakerReads, 0);
     Method method = class_getClassMethod(CoreAudioUtil.class, @selector(surroundMapForDevice:));
-    IMP fake = imp_implementationWithBlock(^NSArray *(id cls, AudioDeviceID device) { return map; });
+    IMP fake = imp_implementationWithBlock(^NSArray *(id cls, AudioDeviceID device) {
+        atomic_fetch_add(&self->_speakerReads, 1);
+        return map;
+    });
     IMP original = method_setImplementation(method, fake);
     @try {
         run();
@@ -483,6 +490,7 @@ static VibeBitPerfectReport Perfect(void) {
             NSString *end = speakers.count ? @"finish" : @"advance";
             [self settleUntil:^BOOL { return [self count:end] == 1; }];
             XCTAssertEqual([self count:speakers.count ? @"advance" : @"finish"], 0u);
+            if (speakers.count) XCTAssertEqual(atomic_load(&self->_speakerReads), 1, @"the device answers once, not at every drain");
         }];
         [unit waitUntilIdle];
         [player runSyncOnQueue:^{ [player detachTestOutput]; }];
@@ -651,8 +659,7 @@ static VibeBitPerfectReport Perfect(void) {
 }
 
 - (void)testASpeakerChangeKeepsThePreparedFormatAndExclusiveAccess {
-    AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
-            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+    AVAudioFormat *format = VibeSurroundFormat(kCodedRate);
     VibeMapPlayer *player = [[VibeMapPlayer alloc] initForManualRendering:format enableFX:NO automatic:NO delegate:self];
     _player = player;
     [self settleUntil:^BOOL { return [self count:@"init"] == 1; }];

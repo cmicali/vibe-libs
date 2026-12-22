@@ -177,7 +177,7 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     atomic_store_explicit(&_masterBus->hostTicksPerFrame, 1e9 * timebase.denom / ((double)timebase.numer * format.sampleRate),
                           memory_order_relaxed);
     [self reconcileFXOnQueue];
-    if (VibeSurroundBus(old) != VibeSurroundBus(format)) {
+    if (VibeFormatIsSurround(old) != VibeFormatIsSurround(format)) {
         run_on_main_thread({
             id<AudioPlayerDelegate> delegate = self.delegate;
             if ([delegate respondsToSelector:@selector(audioPlayerDidChangeStereoToolsUnavailable:)]) {
@@ -196,7 +196,7 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
 }
 
 - (BOOL)fxWantedOnQueue {
-    return _fxEnabled && !VibeSurroundBus(_masterFormat) && ![self bitPerfectOnQueue];
+    return _fxEnabled && !VibeFormatIsSurround(_masterFormat) && ![self bitPerfectOnQueue];
 }
 
 // The chain is in the render only while it is connected: the pointer is
@@ -212,14 +212,6 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     if (self.fx.connected) {
         atomic_store_explicit(&_masterBus->chain, self.fx.chain, memory_order_release);
     }
-}
-
-- (void)clearFXIntent {
-    // A cutoff or level written directly clears its stage's toggles with it.
-    self.fx.lowKillCutoffHz = 0;
-    self.fx.reverbSendLevel = 0;
-    self.fx.delaySendLevel = 0;
-    self.fx.shortDelaySendEnabled = NO;
 }
 
 - (BOOL)resumeOutputAfterEditOnQueue:(BOOL)wasPlaying reason:(NSString *)reason {
@@ -719,7 +711,7 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     BOOL allowed = format != nil;
 #endif
     uint32_t channels = VibeMasterBusChannels(_masterBus);
-    VibeListeningSettings *settings = VibeSurroundBus(format) ? self.listening.settingsWithoutChannelTools : self.listening;
+    VibeListeningSettings *settings = VibeFormatIsSurround(format) ? self.listening.settingsWithoutChannelTools : self.listening;
     VibeListeningStage *listening = atomic_load_explicit(&_masterBus->listening, memory_order_relaxed);
     BOOL fits = listening && VibeListeningStageChannels(listening) == channels
             && VibeListeningStageSampleRate(listening) == format.sampleRate;

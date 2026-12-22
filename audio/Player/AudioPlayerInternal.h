@@ -19,9 +19,9 @@
 #import <AVFAudio/AVFAudio.h>
 #import <os/lock.h>
 
-// The one test for a surround bus. A bus wider than a pair bypasses the
+// The one test for a surround song or bus. A bus wider than a pair bypasses the
 // stereo FX and the stereo channel tools.
-static inline BOOL VibeSurroundBus(AVAudioFormat *_Nullable format) {
+static inline BOOL VibeFormatIsSurround(AVAudioFormat *_Nullable format) {
     return format.channelCount > 2;
 }
 

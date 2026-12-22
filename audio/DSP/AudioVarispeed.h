@@ -43,7 +43,8 @@ typedef struct {
 static inline VibeStereoBufferList VibeStereoBufferListSpan(const AudioBufferList *list, uint32_t channels, UInt32 offset,
                                                             UInt32 frames) CA_REALTIME_API {
     if (channels > kVibeRenderMaxChannels) channels = 0;
-    VibeStereoBufferList span = { channels, {{0}} };
+    VibeStereoBufferList span; // only the buffers in use are filled
+    span.mNumberBuffers = channels;
     for (UInt32 c = 0; c < channels; c++) {
         span.mBuffers[c].mNumberChannels = 1;
         span.mBuffers[c].mDataByteSize = frames * (UInt32)sizeof(float);

@@ -283,31 +283,6 @@ static NSArray<NSArray<NSNumber *> *> *CycleLevelsDB(VibeListeningStage *stage, 
     }
 }
 
-// A stereo song on a 5.1 bus: the middle pair falls silent partway, and the
-// last pair is silent throughout. Every channel still matches its own stage,
-// so a pair skipped while silent loses no tail.
-- (void)testSilentPairsMatchTheirOwnStageAndKeepTheirTail {
-    VibeListeningSettings *settings = EQ(@[Band(VibeEQBandTypeLowShelf, 100, 9, 0.707), Band(VibeEQBandTypePeak, 3000, -6, 1)]);
-    const uint32_t frames = 8193, silentFrom = 4000;
-    NSArray *input = Planes(6, frames);
-    FillNoise(input, 7, 0.1f);
-    for (NSUInteger c = 2; c < 6; c++) {
-        float *plane = Plane(input, c);
-        uint32_t from = c < 4 ? silentFrom : 0;
-        memset(plane + from, 0, (frames - from) * sizeof(float));
-    }
-    NSArray *output = CopyPlanes(input);
-    RenderPlanes([self stageWithChannels:6 rate:48000 settings:settings], output, 257);
-    for (NSUInteger c = 0; c < input.count; c++) {
-        RenderPlanes([self stageWithChannels:1 rate:48000 settings:settings], @[input[c]], 257);
-        XCTAssertTrue([output[c] isEqual:input[c]], @"channel %lu", (unsigned long)c);
-    }
-    XCTAssertNotEqual(Plane(output, 2)[silentFrom + 100], 0.0f, @"the middle pair rings on past its sound");
-    for (uint32_t i = 0; i < frames; i++) {
-        XCTAssertEqual(Plane(output, 4)[i], 0.0f);
-    }
-}
-
 - (void)testSteeperPassFiltersMatchTheResponse {
     for (NSInteger type = VibeEQBandTypeLowPass; type <= VibeEQBandTypeHighPass; type++) {
         VibeEQBand *band = [[VibeEQBand alloc] initWithType:type frequency:1000 gainDB:0 q:0.707

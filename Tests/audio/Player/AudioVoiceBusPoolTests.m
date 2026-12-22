@@ -75,8 +75,7 @@
 // The mix is one set of gains, so a file at another rate plays each speaker
 // at the level it has at the bus's rate, before and after a gapless boundary.
 - (void)testSurroundFilesAtAnotherRatePlayEverySpeaker {
-    AVAudioFormat *surround = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kRate
-            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+    AVAudioFormat *surround = VibeSurroundFormat(kRate);
     AudioChannelLayoutTag tags[] = {kAudioChannelLayoutTag_WAVE_3_0, kAudioChannelLayoutTag_WAVE_4_0_B,
         kAudioChannelLayoutTag_WAVE_5_0_B, kAudioChannelLayoutTag_MPEG_5_1_B, kAudioChannelLayoutTag_WAVE_6_1,
         kAudioChannelLayoutTag_WAVE_7_1};
@@ -1016,8 +1015,7 @@
 // resampler, since the file is at another rate.
 - (void)testAWiderFileMixesDownByLayout {
     const float level[6] = { 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f };
-    AVAudioFormat *format = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:44100 interleaved:NO
-            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+    AVAudioFormat *format = VibeSurroundFormat(44100);
     AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:16384];
     buffer.frameLength = 16384;
     for (NSUInteger c = 0; c < 6; c++) {
@@ -1055,8 +1053,7 @@
     }
     NSURL *url = [self writeBuffer:buffer name:@"surround-b.aif"];
     XCTAssertEqual([self open:url].processingFormat.channelLayout.layoutTag, kAudioChannelLayoutTag_MPEG_5_1_B);
-    [self makeBusWithFormat:[[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:kRate interleaved:NO
-            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]] inlineDecoding:YES];
+    [self makeBusWithFormat:VibeSurroundFormat(kRate) inlineDecoding:YES];
     [self startFile:[self open:url] gain:1 ramp:[self unity] paused:NO];
     NSMutableData *capture = [NSMutableData data];
     [self render:4096 into:capture];
@@ -1069,32 +1066,23 @@
     }
 }
 
-// A stereo song at another rate on a 5.1 bus resamples at its own two
-// channels and routes after. Its front pair is exactly what a stereo bus
-// plays, to the frame, and the other speakers stay silent.
-- (void)testAStereoFileOnASurroundBusResamplesAtItsOwnWidth {
-    NSURL *url = [self writePCM:[self noiseFrames:30000 channels:2 seed:5] rate:44100 channels:2 name:@"stereo441.wav"];
-    [self makeBusAtRate:kRate channels:2];
-    NSData *stereo = [self renderUntilEnded:[self startFile:[self open:url] gain:1 ramp:[self unity] paused:NO]
-                                  blockSize:256 limit:200000];
-    [self makeBusWithFormat:[[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:kRate interleaved:NO
-            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]] inlineDecoding:YES];
-    NSData *surround = [self renderUntilEnded:[self startFile:[self open:url] gain:1 ramp:[self unity] paused:NO]
-                                    blockSize:256 limit:200000];
-    NSUInteger frames = stereo.length / (2 * sizeof(float));
-    XCTAssertGreaterThan(frames, 30000u);
-    XCTAssertEqual(surround.length / (6 * sizeof(float)), frames);
-    const float *a = stereo.bytes, *b = surround.bytes;
-    NSUInteger failures = 0;
-    for (NSUInteger f = 0; f < frames && failures < 5; f++) {
-        for (NSUInteger c = 0; c < 6; c++) {
-            float expected = c < 2 ? a[f * 2 + c] : 0;
-            if (b[f * 6 + c] != expected) {
-                XCTFail(@"frame %lu channel %lu: %g, not %g", (unsigned long)f, (unsigned long)c, b[f * 6 + c], expected);
-                failures++;
-            }
-        }
+// A mono song at another rate resamples its one channel and mixes after. Both
+// sides are exactly what a stereo file with that channel twice plays.
+- (void)testAMonoFileResamplesAtItsOwnWidth {
+    NSData *mono = [self noiseFrames:30000 channels:1 seed:5];
+    NSMutableData *twice = [NSMutableData dataWithLength:2 * mono.length];
+    const float *one = mono.bytes;
+    float *two = twice.mutableBytes;
+    for (NSUInteger f = 0; f < 30000; f++) two[2 * f] = two[2 * f + 1] = one[f];
+    NSMutableArray<NSData *> *played = [NSMutableArray array];
+    for (NSURL *url in @[[self writePCM:twice rate:44100 channels:2 name:@"twice441.wav"],
+                         [self writePCM:mono rate:44100 channels:1 name:@"mono441.wav"]]) {
+        [self makeBusAtRate:kRate channels:2];
+        [played addObject:[self renderUntilEnded:[self startFile:[self open:url] gain:1 ramp:[self unity] paused:NO]
+                                       blockSize:256 limit:200000]];
     }
+    XCTAssertGreaterThan(played[0].length, 30000 * 2 * sizeof(float));
+    XCTAssertTrue([played[1] isEqual:played[0]]);
 }
 
 // A seek borrows the old voice's reader; freeing the old slot must not lend

@@ -27,9 +27,7 @@ static BOOL VibeLayoutFits(const AudioChannelLayout *layout, UInt32 size) {
 }
 
 + (NSArray<NSNumber *> *)surroundSourceOrder:(const AudioChannelLayout *)layout channels:(UInt32)channels {
-    if (!layout || channels == 0 || channels > 6) return nil;
-    if (channels == 1) return layout->mChannelLayoutTag == kAudioChannelLayoutTag_Mono ? @[@0, @1] : nil;
-    if (channels == 2) return layout->mChannelLayoutTag == kAudioChannelLayoutTag_Stereo ? @[@0, @1] : nil;
+    if (!layout || channels < 3 || channels > 6) return nil;
     return [self speakerOrder:layout sourceChannels:channels];
 }
 

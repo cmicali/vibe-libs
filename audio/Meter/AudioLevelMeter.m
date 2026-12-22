@@ -22,7 +22,7 @@ enum { kMeterChannels = 2, kMeterFoldFrames = 1024 };
 
 struct VibeLevelMeter {
     VibeAudioLevelAnalyzer *analyzer;
-    float fold[kMeterChannels][kMeterFoldFrames];
+    float *fold; // a pair of kMeterFoldFrames each; NULL unless the render is wider than a pair
     VibeLevelPublisherState *publisherState;
     // The session the install began. TRAP: the render reads it once, at its
     // entry, and both restarts on and publishes into that one; read again at
@@ -137,8 +137,7 @@ static void VibeLevelMeterCapture(VibeLevelMeter *meter, float *const *channels,
 #endif
 
 // 5.1 (L R C LFE Ls Rs) folded to a pair: the center at -3 dB into both
-// sides, each surround into its side, and the LFE left out. A stereo song on
-// a 5.1 bus folds to its own pair exactly, since the other channels are zero.
+// sides, each surround into its side, and the LFE left out.
 static void VibeLevelMeterFold(VibeLevelMeter *meter, float *const *channels, UInt32 channelCount,
                                UInt32 offset, UInt32 frames) CA_REALTIME_API {
     const float centerGain = (float)M_SQRT1_2;
@@ -146,7 +145,7 @@ static void VibeLevelMeterFold(VibeLevelMeter *meter, float *const *channels, UI
     const float *center = channelCount > 2 ? channels[2] + offset : NULL;
     const float *leftSurround = channelCount > 4 ? channels[4] + offset : NULL;
     const float *rightSurround = channelCount > 5 ? channels[5] + offset : NULL;
-    float *foldLeft = meter->fold[0], *foldRight = meter->fold[1];
+    float *foldLeft = meter->fold, *foldRight = meter->fold + kMeterFoldFrames;
     for (UInt32 n = 0; n < frames; n++) {
         float middle = center ? center[n] * centerGain : 0;
         foldLeft[n] = left[n] + middle + (leftSurround ? leftSurround[n] : 0);
@@ -209,14 +208,14 @@ void VibeLevelMeterRender(VibeLevelMeter *meter, float * _Nonnull const * _Nonnu
         VibeLevelMeterCapture(meter, channels, channelCount, frames, meter->sampleRate, timestamp);
     }
 #endif
-    if (channelCount <= kMeterChannels) {
+    if (channelCount <= kMeterChannels || !meter->fold) {
         VibeLevelMeterFeed(meter, session, channels, channelCount, frames);
         return;
     }
     for (UInt32 done = 0; done < frames; done += kMeterFoldFrames) {
         UInt32 count = frames - done < kMeterFoldFrames ? frames - done : kMeterFoldFrames;
         VibeLevelMeterFold(meter, channels, channelCount, done, count);
-        float *pair[kMeterChannels] = { meter->fold[0], meter->fold[1] };
+        float *pair[kMeterChannels] = { meter->fold, meter->fold + kMeterFoldFrames };
         VibeLevelMeterFeed(meter, session, pair, kMeterChannels, count);
     }
 }
@@ -252,10 +251,17 @@ VIBE_REALTIME_END
         LogError(@"AudioLevelMeter: meter allocation failed, no levels");
         return nil;
     }
-    // TRAP: vDSP_vclr, not memset: clang drops a memset(0) after calloc, and
-    // the render would take the page faults on its first fold.
-    vDSP_vclr(&meter->fold[0][0], 1, kMeterChannels * kMeterFoldFrames);
     _meter = meter;
+    if (format.channelCount > kMeterChannels) {
+        meter->fold = malloc(kMeterChannels * kMeterFoldFrames * sizeof(float));
+        if (!meter->fold) {
+            LogError(@"AudioLevelMeter: fold allocation failed, no levels");
+            return nil;
+        }
+        // TRAP: vDSP_vclr, not memset: clang turns malloc and memset(0) into
+        // calloc, and the render would take the page faults on its first fold.
+        vDSP_vclr(meter->fold, 1, kMeterChannels * kMeterFoldFrames);
+    }
     meter->sampleRate = format.sampleRate;
     meter->target = VibeLevelPublicationFrameCount(format.sampleRate);
     meter->analyzer = VibeAudioLevelAnalyzerCreate(format.sampleRate, normalizationMode);
@@ -292,6 +298,7 @@ VIBE_REALTIME_END
     [self remove];
     if (_meter) {
         VibeAudioLevelAnalyzerDestroy(_meter->analyzer);
+        free(_meter->fold);
         free(_meter);
     }
 }

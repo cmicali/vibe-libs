@@ -42,9 +42,6 @@ NS_ASSUME_NONNULL_BEGIN
 // Connects or disconnects the FX segment per fxWantedOnQueue, with the
 // output stopped. Idempotent.
 - (void)reconcileFXOnQueue;
-// Clears every stage's intent at submission, so a queued bypass cannot erase
-// a newer FX action.
-- (void)clearFXIntent;
 // After an output stop for a pipeline edit (a format follow, an FX toggle):
 // a playing voice restarts the output and re-arms the signal probe, a paused
 // one re-arms the idle stop. NO when the output refuses to start; the voice

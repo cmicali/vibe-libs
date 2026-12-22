@@ -25,8 +25,7 @@
 @implementation AudioPlayerDitherTests
 
 - (void)startSurroundPlayer {
-    AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
-            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+    AVAudioFormat *format = VibeSurroundFormat(kCodedRate);
     _player = [[AudioPlayer alloc] initForManualRendering:format enableFX:YES automatic:NO delegate:self];
     [self settleUntil:^BOOL { return [self count:@"init"] == 1; }];
 }
@@ -64,8 +63,7 @@
 }
 
 - (void)testSevenOneFoldsRearSpeakersIntoTheirSurrounds {
-    AVAudioFormat *bus = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
-            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+    AVAudioFormat *bus = VibeSurroundFormat(kCodedRate);
     AVAudioFormat *source = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
             channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_7_1_C]];
     BOOL routes = YES;
@@ -82,8 +80,7 @@
 
 // What each container's reader calls the speakers must not change the mix.
 - (void)testSurroundFilesMixTheSameFromEveryContainer {
-    AVAudioFormat *bus = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
-            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+    AVAudioFormat *bus = VibeSurroundFormat(kCodedRate);
     AudioChannelLayout bits = {.mChannelLayoutTag = kAudioChannelLayoutTag_UseChannelBitmap, .mChannelBitmap = 0x63F};
     NSDictionary<NSString *, AVAudioChannelLayout *> *layouts = @{
         @"5.1": [AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_WAVE_5_1_B],
@@ -138,10 +135,8 @@
 }
 
 - (void)testPartialSpeakerLayoutsAndStereoFolds {
-    AVAudioFormat *bus = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
-            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+    AVAudioFormat *bus = VibeSurroundFormat(kCodedRate);
     NSDictionary *cases = @{
-        @(kAudioChannelLayoutTag_Mono): @[@0],
         @(kAudioChannelLayoutTag_Quadraphonic): @[@0,@1,@4,@5],
         @(kAudioChannelLayoutTag_MPEG_5_0_B): @[@0,@1,@4,@5,@2],
         @(kAudioChannelLayoutTag_WAVE_4_0_B): @[@0,@1,@4,@5],
@@ -149,7 +144,6 @@
         @(kAudioChannelLayoutTag_WAVE_5_1_B): @[@0,@1,@2,@3,@4,@5],
         @(kAudioChannelLayoutTag_DiscreteInOrder | 8): @[],
         @(kAudioChannelLayoutTag_DiscreteInOrder | 6): @[],
-        @(kAudioChannelLayoutTag_StereoHeadphones): @[],
     };
     for (NSNumber *tag in cases) {
         AVAudioFormat *source = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
@@ -165,25 +159,18 @@
                     if (source.channelCount == 8) XCTAssertEqual(matrix[i * 6 + j], i == j);
                     continue;
                 }
-                BOOL used = routes && (source.channelCount == 1 ? j < 2 : j == [order[i] unsignedIntValue]);
+                BOOL used = routes && j == [order[i] unsignedIntValue];
                 XCTAssertEqual(matrix[i * 6 + j], used ? 1 : 0, @"%@ %u to %u", tag, i, j);
             }
         }
     }
     XCTAssertNil([CoreAudioUtil surroundSourceOrder:NULL channels:6]);
-    for (UInt32 channels = 1; channels <= 2; channels++) {
-        AVAudioFormat *pcm = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate channels:channels];
-        BOOL routes = NO;
-        VibeMixMap(pcm, bus, &routes);
-        XCTAssertTrue(routes, @"Plain PCM defaults to mono or stereo");
-    }
 }
 
 - (void)checkSurroundBoundaries:(BOOL)bitPerfect {
     [self startSurroundPlayer];
     [_player setBitPerfectOutput:bitPerfect exclusiveOutput:NO enableFX:NO allowAnyDevice:YES];
-    AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
-            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+    AVAudioFormat *format = VibeSurroundFormat(kCodedRate);
     AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:kCodedFrames];
     buffer.frameLength = kCodedFrames;
     NSURL *file = [_temporary URLByAppendingPathComponent:@"boundary.aif"];

@@ -446,11 +446,9 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
         AudioStreamID stream = _preparedStreamID;
         NSArray<NSNumber *> *channelMap = _outputUnit.channelMap;
         AVAudioFormat *mixerFormat = [self masterBusFormatOnQueue];
-        BOOL surround = VibeSurroundBus(mixerFormat);
-        NSArray<NSNumber *> *speakerMap = surround ? _surroundMap : nil;
-        AVAudioChannelLayout *layout = surround && file ? VibeAssumedLayout(file.processingFormat) : nil;
-        NSArray *order = layout ? [CoreAudioUtil surroundSourceOrder:layout.layout channels:channels] : nil;
-        NSIndexSet *outputs = [CoreAudioUtil outputsForMap:channelMap speakerMap:speakerMap sourceOrder:order];
+        BOOL surround = VibeFormatIsSurround(mixerFormat);
+        NSArray *order = surround ? [CoreAudioUtil surroundSourceOrder:file.processingFormat.channelLayout.layout channels:channels] : nil;
+        NSIndexSet *outputs = [CoreAudioUtil outputsForMap:channelMap speakerMap:_surroundMap sourceOrder:order];
         if (channels && (!surround || outputs)) {
             controlsCached &= _outputControlElements == outputs || [_outputControlElements isEqual:outputs];
         }
@@ -522,10 +520,11 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
         }
         if (file) {
             AudioStreamBasicDescription source = *file.sourceFormatForOutput.streamDescription;
-            // Mono duplicates the signal on the front pair on either bus.
-            report.channelsMatch = channels > 1
+            // A surround song's known speakers each reach one output, which
+            // mapPreserves checks. Mono plays on both front speakers.
+            report.channelsMatch = channels > 0
                     && file.processingFormat.channelCount == channels
-                    && (mixerFormat.channelCount == channels || (surround && order != nil))
+                    && (surround || mixerFormat.channelCount == channels)
                     && unitFormat.channelCount == mixerFormat.channelCount
                     && answered && mapPreserves;
             report.rateExact = (physical.mSampleRate == source.mSampleRate);
@@ -597,7 +596,7 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
 
 - (void)setBitPerfectOutput:(BOOL)bitPerfectOutput exclusiveOutput:(BOOL)exclusiveOutput enableFX:(BOOL)enableFX allowAnyDevice:(BOOL)allowAnyDevice {
     if (bitPerfectOutput || !enableFX) {
-        [self clearFXIntent];
+        [self.fx turnOff];
     }
     dispatch_async(_queue, ^{
         if (self->_terminating) return;

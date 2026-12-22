@@ -1460,7 +1460,7 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
 // setters; the queue work it calls is the pipeline category's.
 - (void)setFXEnabled:(BOOL)enabled {
     if (!enabled) {
-        [self clearFXIntent];
+        [self.fx turnOff];
     }
     dispatch_async(_queue, ^{
         if (self->_terminating || self->_fxEnabled == enabled) {
@@ -1560,7 +1560,7 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
 
 - (BOOL)stereoToolsUnavailable {
     os_unfair_lock_lock(&_stateLock);
-    BOOL unavailable = VibeSurroundBus(_masterFormat);
+    BOOL unavailable = VibeFormatIsSurround(_masterFormat);
     os_unfair_lock_unlock(&_stateLock);
     return unavailable;
 }
