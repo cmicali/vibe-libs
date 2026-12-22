@@ -83,7 +83,9 @@ FOUNDATION_EXPORT VibeAudioFileOpener const VibePlayerFileOpener;
 // The track's window in `file`'s frames (VibeCueWindow): the whole file for a
 // whole-file track, empty for a window the file does not reach. `estimated`,
 // when asked, says the window was taken from a length that is still an
-// estimate (AudioFileHandle lengthEstimated:).
+// estimate (AudioFileHandle lengthEstimated:). Until it settles, the length
+// the track expects counts too, so the whole track shows and seeks from the
+// start.
 static inline NSRange VibeTrackWindowInFile(id<VibePlayableItem> track, AudioFileHandle *file,
                                             BOOL *_Nullable estimated) {
     BOOL guessed = NO;
@@ -91,7 +93,11 @@ static inline NSRange VibeTrackWindowInFile(id<VibePlayableItem> track, AudioFil
     if (estimated) {
         *estimated = guessed;
     }
-    return VibeCueWindow(track.cueStart, track.cueEnd, file.processingFormat.sampleRate, length, guessed);
+    double sampleRate = file.processingFormat.sampleRate;
+    if (guessed) {
+        length = VibeExpectedFileLength(length, VibeExpectedDurationOfItem(track), sampleRate);
+    }
+    return VibeCueWindow(track.cueStart, track.cueEnd, sampleRate, length, guessed);
 }
 
 // Where a voice of the track stops reading `file` (VibeCueEndFrame): 0, the

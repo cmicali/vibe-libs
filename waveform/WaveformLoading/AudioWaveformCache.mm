@@ -712,6 +712,7 @@ static id _Nullable VibeWaveformUnarchive(NSData *data) {
         // what its entry is filed under.
         loader.cueStart = track.cueStart;
         loader.cueEnd = track.cueEnd;
+        loader.expectedDuration = VibeExpectedDurationOfItem(track);
         CodableAudioWaveform *waveform = [loader load:track.url.path];
         // TRAP: the version is checked here, at completion, never at the
         // decode's start. The key was taken before the open, and a download

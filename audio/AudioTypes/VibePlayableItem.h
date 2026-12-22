@@ -45,8 +45,19 @@ NS_ASSUME_NONNULL_BEGIN
 // (docs/dsd-to-pcm.md), so an app may raise it. An item without one plays a
 // DSD file at its fileGain. Fixed before the item crosses a thread.
 @property (readonly) float dsdFileGain;
+// The whole file's length in seconds, as the app's own listing gives it, such
+// as a music server's. It stands in only while a file still arriving has no
+// exact length of its own (VibeExpectedFileLength), so the listing may be a
+// little wrong. An item without one, or with 0, says nothing. Fixed before
+// the item crosses a thread.
+@property (readonly) NSTimeInterval expectedDuration;
 
 @end
+
+// The item's expectedDuration, or 0 for an item that has none.
+static inline NSTimeInterval VibeExpectedDurationOfItem(id<VibePlayableItem> _Nullable item) {
+    return [item respondsToSelector:@selector(expectedDuration)] ? item.expectedDuration : 0;
+}
 
 // `key` with the window appended, so the windows of one file key apart: `key`
 // itself for a whole file, and nil for nil. Persisted waveform entries are

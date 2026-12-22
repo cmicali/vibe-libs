@@ -49,6 +49,11 @@
     XCTAssertEqualObjects([PlainItem itemAtPath:@"/a.flac" start:0 end:75].sourceKey, @"/a.flac#0-75");
 }
 
+- (void)testAnItemWithNoExpectedDurationExpectsNothing {
+    XCTAssertEqual(VibeExpectedDurationOfItem([PlainItem itemAtPath:@"/a.mp3" start:0 end:0]), 0);
+    XCTAssertEqual(VibeExpectedDurationOfItem(nil), 0);
+}
+
 - (void)testOnlyTheNextWindowOfTheSameFileFollowsContiguously {
     PlainItem *first = [PlainItem itemAtPath:@"/a.flac" start:0 end:75];
     XCTAssertTrue(VibePlayableItemIsFollowedContiguouslyBy(first, [PlainItem itemAtPath:@"/a.flac" start:75 end:150]));

@@ -448,7 +448,11 @@ static inline uint64_t VibeLoadClockNow(void) {
 - (NSRange)windowOfFile:(AudioFileHandle *)file {
     BOOL estimated = NO;
     AVAudioFramePosition length = [file lengthEstimated:&estimated];
-    return VibeCueWindow(self.cueStart, self.cueEnd, file.processingFormat.sampleRate, length, estimated);
+    double sampleRate = file.processingFormat.sampleRate;
+    if (estimated) {
+        length = VibeExpectedFileLength(length, self.expectedDuration, sampleRate);
+    }
+    return VibeCueWindow(self.cueStart, self.cueEnd, sampleRate, length, estimated);
 }
 
 // The shape half of the pass, from the window, with the file's cursor at the
