@@ -915,7 +915,7 @@ static BOOL VibeWAVContainsLegacyWavPack(AudioFileHandle *handle) {
                        description:[NSString stringWithFormat:@"%@ has a format this player cannot decode", name]];
     }
     UInt32 formatID = fileDescription.mFormatID;
-    status = [self decodeToProcessingFormatInLayout:_processingFormat.channelLayout];
+    status = [self decodeToProcessingFormat];
     if (status != noErr) {
         // What AVAudioFile reported for a file its decoder cannot produce:
         // an MP2 on a platform without the codec opens and fails here.
@@ -1015,7 +1015,11 @@ static BOOL VibeWAVContainsLegacyWavPack(AudioFileHandle *handle) {
     return self;
 }
 
-- (OSStatus)decodeToProcessingFormatInLayout:(AVAudioChannelLayout *)layout {
+// TRAP: the client layout is the file's own, not the processing format's.
+// ExtAudioFile rearranges the channels between two layouts that differ, and
+// takeFileFormat: may have given the format another name for the same speakers.
+- (OSStatus)decodeToProcessingFormat {
+    AVAudioChannelLayout *layout = VibeFileChannelLayout(_codec) ?: _processingFormat.channelLayout;
     const AudioStreamBasicDescription *client = _processingFormat.streamDescription;
     OSStatus status = ExtAudioFileSetProperty(_codec, kExtAudioFileProperty_ClientDataFormat, sizeof(*client), client);
     if (status == noErr && layout) {
@@ -1172,7 +1176,7 @@ static BOOL VibeWAVContainsLegacyWavPack(AudioFileHandle *handle) {
             ExtAudioFileDispose(_codec);
             if (ExtAudioFileWrapAudioFileID(_parser, false, &_codec) != noErr) {
                 _codec = NULL; // the seek below refuses
-            } else if ([self decodeToProcessingFormatInLayout:_processingFormat.channelLayout] != noErr) {
+            } else if ([self decodeToProcessingFormat] != noErr) {
                 ExtAudioFileDispose(_codec);
                 _codec = NULL;
             }

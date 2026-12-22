@@ -45,7 +45,7 @@ static const NSTimeInterval kDeviceReadWaitSeconds = 0.5;
     AudioObjectPropertyListenerBlock _boundDeviceListener;
     AudioDeviceID           _boundDeviceListenerDeviceID;
     BOOL                    _boundDeviceHeldElsewhere;
-    // Keep a refused layout until the device or its speaker assignment changes.
+    // Keep a refused layout until the device or its speakers change, stereo included.
     NSArray<NSNumber *>    *_surroundMap;
     NSArray<NSNumber *>    *_refusedSurroundMap;
     // The bound device's output volume and its stream's physical format,

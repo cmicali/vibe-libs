@@ -96,13 +96,33 @@
         // Apple's FLAC writer leaves no valid file for less than one 4,608-frame block.
         AVAudioPCMBuffer *input = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:8192];
         input.frameLength = input.frameCapacity;
+        for (UInt32 i = 0; i < input.frameLength * format.channelCount; i++) {
+            input.int16ChannelData[0][i] = (int16_t)(1000 * (i % format.channelCount + 1));
+        }
         for (NSString *extension in @[@"wav", @"w64", @"flac", @"aif", @"caf"]) {
+            // Apple's FLAC writer drops two channels when given the bits. The
+            // file it writes from the tag states the same mask.
+            if (layouts[name].layoutTag == kAudioChannelLayoutTag_UseChannelBitmap && [extension isEqualToString:@"flac"]) continue;
             NSURL *url = [_temporary URLByAppendingPathComponent:[NSString stringWithFormat:@"%@.%@", name, extension]];
             NSError *error = nil;
             XCTAssertNotNil(VibeWriteFixture(url, input, &error), @"%@", error);
             AudioFileHandle *file = [[AudioFileHandle alloc] initForReading:url error:&error];
             XCTAssertEqual(file.processingFormat.channelCount, format.channelCount, @"%@ %@", extension, error);
             if (file.processingFormat.channelCount != format.channelCount) continue;
+            // Every channel reads back in its place, and still does once a seek
+            // after an interrupted read has restarted the decoder.
+            AVAudioPCMBuffer *read = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat frameCapacity:1024];
+            for (NSNumber *restarted in @[@NO, @YES]) {
+                if (restarted.boolValue) {
+                    [file setValue:[NSError errorWithDomain:NSOSStatusErrorDomain code:'intr' userInfo:nil] forKey:@"waitError"];
+                    XCTAssertTrue([file seekToFrame:2048 error:&error], @"%@ %@", url.lastPathComponent, error);
+                }
+                XCTAssertTrue([file readIntoBuffer:read error:&error], @"%@ %@", url.lastPathComponent, error);
+                for (UInt32 i = 0; i < format.channelCount; i++) {
+                    XCTAssertEqualWithAccuracy(read.floatChannelData[i][500], 1000 * (i + 1) / 32768.0f, 1e-6,
+                                               @"%@ channel %u, restarted %@", url.lastPathComponent, i, restarted);
+                }
+            }
             BOOL routes = NO;
             const float *matrix = VibeMixMap(file.processingFormat, bus, &routes).bytes;
             XCTAssertEqual(routes, format.channelCount == 6, @"%@", url.lastPathComponent);

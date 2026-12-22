@@ -53,6 +53,14 @@ static BOOL VibeLayoutFits(const AudioChannelLayout *layout, UInt32 size) {
     if (channels ? count != channels : (count < 6 || count > 256)) return nil;
     NSMutableArray *map = [NSMutableArray arrayWithCapacity:count];
     unsigned seen = 0;
+    // A 7.1 device labeled with the WAVE bits calls its side pair direct, and
+    // its rear pair the surrounds.
+    BOOL sideLeft = NO, sideRight = NO;
+    for (UInt32 i = 0; i < count && !channels; i++) {
+        sideLeft |= layout->mChannelDescriptions[i].mChannelLabel == kAudioChannelLabel_LeftSurroundDirect;
+        sideRight |= layout->mChannelDescriptions[i].mChannelLabel == kAudioChannelLabel_RightSurroundDirect;
+    }
+    BOOL sidePair = sideLeft && sideRight;
     for (UInt32 i = 0; i < count; i++) {
         int channel;
         AudioChannelLabel label = layout->mChannelDescriptions[i].mChannelLabel;
@@ -65,9 +73,9 @@ static BOOL VibeLayoutFits(const AudioChannelLayout *layout, UInt32 size) {
             case kAudioChannelLabel_Right: channel = 1; break;
             case kAudioChannelLabel_Center: channel = 2; break;
             case kAudioChannelLabel_LFEScreen: channel = 3; break;
-            case kAudioChannelLabel_LeftSurround:
+            case kAudioChannelLabel_LeftSurround: channel = sidePair ? -1 : 4; break;
             case kAudioChannelLabel_LeftSurroundDirect: channel = 4; break;
-            case kAudioChannelLabel_RightSurround:
+            case kAudioChannelLabel_RightSurround: channel = sidePair ? -1 : 5; break;
             case kAudioChannelLabel_RightSurroundDirect: channel = 5; break;
             default:
                 if (channels) return nil;
@@ -92,11 +100,10 @@ static BOOL VibeLayoutFits(const AudioChannelLayout *layout, UInt32 size) {
     if (AudioObjectGetPropertyData(deviceID, &kVibeSpeakersAddress, 0, NULL, &size, data.mutableBytes) != noErr) return nil;
     const AudioChannelLayout *layout = data.bytes;
     if (!VibeLayoutFits(layout, size)) return nil;
-    NSArray *map = [self surroundMapForLayout:layout];
-    if (!map) return nil;
     UInt32 channels = 0;
-    if (![self readOutputChannelCount:&channels forDeviceID:deviceID] || channels != map.count) return nil;
-    return map;
+    if (![self readOutputChannelCount:&channels forDeviceID:deviceID]) return nil;
+    NSArray *map = [self surroundMapForLayout:layout];
+    return channels == map.count && map ? map : @[];
 }
 
 + (BOOL)performBoundedRead:(dispatch_block_t)read within:(NSTimeInterval)seconds late:(dispatch_block_t)late {
@@ -292,11 +299,7 @@ BOOL VibeWriteDeviceProperty(AudioObjectID object, AudioObjectPropertySelector s
     if (deviceID == kAudioObjectUnknown) {
         return NO;
     }
-    AudioObjectPropertyAddress addr = {
-            kAudioDevicePropertyStreamConfiguration,
-            kAudioObjectPropertyScopeOutput,
-            kAudioObjectPropertyElementMain
-    };
+    const AudioObjectPropertyAddress addr = kVibeStreamConfigurationAddress;
     UInt32 size = 0;
     if (AudioObjectGetPropertyDataSize(deviceID, &addr, 0, NULL, &size) != noErr) {
         return NO;

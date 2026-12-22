@@ -347,8 +347,10 @@ static const AudioObjectPropertyAddress kVibeHogModeAddress = {
         }
     }
     if (status == noErr) {
-        // Optional on stereo devices.
+        // Optional on stereo devices. The speaker map is read from both, and
+        // another app can change the channel total alone.
         AudioObjectAddPropertyListenerBlock(deviceID, &kVibeSpeakersAddress, queue, listener);
+        AudioObjectAddPropertyListenerBlock(deviceID, &kVibeStreamConfigurationAddress, queue, listener);
     }
     if (status != noErr) {
         LogWarn(@"CoreAudioUtil: bound device listener on %u failed (OSStatus %d)", deviceID, (int)status);
@@ -361,6 +363,7 @@ static const AudioObjectPropertyAddress kVibeHogModeAddress = {
                      forDeviceID:(AudioDeviceID)deviceID {
     OSStatus rate = AudioObjectRemovePropertyListenerBlock(deviceID, &kVibeNominalRateAddress, queue, listener);
     AudioObjectRemovePropertyListenerBlock(deviceID, &kVibeSpeakersAddress, queue, listener);
+    AudioObjectRemovePropertyListenerBlock(deviceID, &kVibeStreamConfigurationAddress, queue, listener);
     OSStatus hog = AudioObjectRemovePropertyListenerBlock(deviceID, &kVibeHogModeAddress, queue, listener);
     return (rate == noErr || rate == kAudioHardwareBadObjectError)
             && (hog == noErr || hog == kAudioHardwareBadObjectError);

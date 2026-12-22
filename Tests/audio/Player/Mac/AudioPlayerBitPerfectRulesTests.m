@@ -437,6 +437,27 @@ static VibeBitPerfectReport Perfect(void) {
         [unit waitUntilIdle];
         XCTAssertEqualObjects(unit.channelMap, player.speakers);
         XCTAssertEqual(player.reads, 5u);
+
+        // A device seen without 5.1 speakers may offer the refused layout again.
+        unit.refuse = YES;
+        map = @[@0,@1,@4,@5,@2,@3];
+        [player runSyncOnQueue:^{ player.speakers = map; }];
+        [player followBoundDevice:unit.deviceID toRate:kCodedRate heldElsewhere:NO speakers:map];
+        [player runSyncOnQueue:^{}];
+        [unit waitUntilIdle];
+        [player runSyncOnQueue:^{}];
+        [unit waitUntilIdle];
+        XCTAssertEqualObjects([self onQueue:@"refusedSurroundMap"], map);
+        NSUInteger reads = player.reads;
+        unit.refuse = NO;
+        [player followBoundDevice:unit.deviceID toRate:kCodedRate heldElsewhere:NO speakers:@[]];
+        [player runSyncOnQueue:^{ XCTAssertEqual(player.reads, reads, @"already stereo, so nothing rebinds"); }];
+        [player followBoundDevice:unit.deviceID toRate:kCodedRate heldElsewhere:NO speakers:map];
+        [player runSyncOnQueue:^{}];
+        [unit waitUntilIdle];
+        XCTAssertEqualObjects(unit.channelMap, map);
+        XCTAssertEqual(player.reads, reads + 1);
+        XCTAssertTrue(player.isPlaying);
     } @finally {
         [unit waitUntilIdle];
         [player runSyncOnQueue:^{ [player detachTestOutput]; }];

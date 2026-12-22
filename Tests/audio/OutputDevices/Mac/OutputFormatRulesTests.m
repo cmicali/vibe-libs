@@ -188,6 +188,12 @@ static OSStatus ReadTestControls(AudioObjectID device, const AudioObjectProperty
     AudioChannelLayout layout = {.mChannelLayoutTag = kAudioChannelLayoutTag_MPEG_7_1_C};
     XCTAssertEqualObjects([CoreAudioUtil surroundMapForLayout:&layout], (@[@0,@1,@2,@3,@4,@5,@-1,@-1]));
     XCTAssertNil([CoreAudioUtil surroundSourceOrder:&layout channels:8]);
+    // The WAVE speaker bits call the rear pair the surrounds and the side pair direct.
+    layout = (AudioChannelLayout){.mChannelLayoutTag = kAudioChannelLayoutTag_UseChannelBitmap, .mChannelBitmap = 0x63F};
+    XCTAssertEqualObjects([CoreAudioUtil surroundMapForLayout:&layout], (@[@0,@1,@2,@3,@-1,@-1,@4,@5]));
+    // A side speaker with no partner names no second pair.
+    layout.mChannelBitmap = 0x23F;
+    XCTAssertNil([CoreAudioUtil surroundMapForLayout:&layout]);
 }
 
 - (void)testEqualDepthKeepsTheCurrentDeviceWidth {

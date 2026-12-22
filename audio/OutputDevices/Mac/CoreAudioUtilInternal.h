@@ -13,6 +13,11 @@ static const AudioObjectPropertyAddress kVibeSpeakersAddress = {
     kAudioDevicePropertyPreferredChannelLayout, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain
 };
 
+// The device's output channel total; read and listened to.
+static const AudioObjectPropertyAddress kVibeStreamConfigurationAddress = {
+    kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain
+};
+
 // One fixed-size property read or write, with the answer separate from the
 // success. CoreAudioUtil.m defines both.
 BOOL VibeReadDeviceProperty(AudioObjectID object, AudioObjectPropertySelector selector,

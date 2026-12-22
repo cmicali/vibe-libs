@@ -17,6 +17,7 @@ NS_ASSUME_NONNULL_BEGIN
 // position, or -1 for an unused output. Missing or ambiguous speakers give nil.
 + (nullable NSArray<NSNumber *> *)surroundMapForLayout:(const AudioChannelLayout *)layout;
 + (nullable NSArray<NSNumber *> *)surroundSourceOrder:(const AudioChannelLayout * _Nullable)layout channels:(UInt32)channels;
+// Empty when the device answers without 5.1 speakers, nil when it does not answer.
 + (nullable NSArray<NSNumber *> *)surroundMapForDevice:(AudioDeviceID)deviceID;
 
 // Convenience for device-switch paths which must act on the current answer.

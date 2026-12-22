@@ -501,9 +501,11 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
     [self adoptSpeakerMapOnQueue:map rate:read && rate > 0 ? rate : _masterFormat.sampleRate];
 }
 
+// A nil map is a device that did not answer, which keeps a refusal. An empty
+// one is an answer without 5.1 speakers, which ends it.
 - (void)adoptSpeakerMapOnQueue:(NSArray *)map rate:(double)rate {
-    if (map.count && ![map isEqual:_refusedSurroundMap]) _refusedSurroundMap = nil;
-    _surroundMap = _refusedSurroundMap ? nil : map;
+    if (map && ![map isEqual:_refusedSurroundMap]) _refusedSurroundMap = nil;
+    _surroundMap = _refusedSurroundMap || !map.count ? nil : map;
     if (rate > 0) [self applyOutputRateOnQueue:rate];
 }
 
@@ -531,8 +533,9 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
                 [self stopOutputOnQueue]; // a Loading settlement's start then refuses
             }
         }
+        if (map && !map.count) self->_refusedSurroundMap = nil;
         NSArray *current = self->_surroundMap ?: self->_refusedSurroundMap;
-        BOOL sameSpeakers = map == current || [map isEqual:current] || (!map.count && self->_refusedSurroundMap);
+        BOOL sameSpeakers = map.count ? [map isEqual:current] : !self->_surroundMap;
         if (sameSpeakers && (rate <= 0 || self->_preparedDeviceID == deviceID || rate == [self masterBusFormatOnQueue].sampleRate)) {
             return;
         }
