@@ -495,8 +495,15 @@ targetTemplates:
   VibeLibsWaveformStyles:
     templates: [VibeLibsCommon, VibeLibsWaveform, VibeLibsGraphics]
     sources:
+      # A zoom reads and draws every visible column each frame. Optimize
+      # these loops in Debug too, as we do for the waveform summary.
       - path: waveform/WaveformStyles
-        excludes: ["**/*.md", "${excludedPlatform}/**"]
+        excludes: ["**/*.md", "${excludedPlatform}/**", "WaveformRenderer.mm",
+                   "DetailedWaveformRenderer.mm", "ThreeBandWaveformRenderer.mm"]
+      - path: waveform/WaveformStyles
+        includes: ["WaveformRenderer.mm", "DetailedWaveformRenderer.mm", "ThreeBandWaveformRenderer.mm"]
+        excludes: ["${excludedPlatform}/**"]
+        compilerFlags: ["-O3"]
     settings:
       base:
         HEADER_SEARCH_PATHS: ["$(inherited)", "$(VIBE_LIBS_ROOT)/waveform/WaveformStyles"]
