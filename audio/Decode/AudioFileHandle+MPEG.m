@@ -107,18 +107,18 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
 
 @implementation AudioFileHandle (MPEG)
 
-// Takes the data's end once it is known, when the data ends at or before `at`.
-// A transfer of no stated size (_mpegDataEnd INT64_MAX) waits here for the
-// byte at `at`, or for its end. Any other stream knows its end already.
-// TRAP: whatever compares a place with _mpegDataEnd asks this first. Against
+// The data's end, or INT64_MAX while a transfer of no stated size may run past
+// `at`: it waits here for the byte at `at`, or for its end.
+// TRAP: whatever compares a place with the end asks this for it. Against
 // INT64_MAX a cut frame counted as whole, and its decode failed the read.
-- (void)findMPEGEndBy:(SInt64)at {
+- (SInt64)mpegEndBy:(SInt64)at {
     uint8_t byte;
     UInt32 got = 0;
     if (_mpegDataEnd == INT64_MAX && VibeHandleRead((__bridge void *)self, at, 1, &byte, &got) != noErr && !_waitError
             && _availability.size <= INT64_MAX) {
         _mpegDataEnd = (SInt64)_availability.size;
     }
+    return _mpegDataEnd;
 }
 
 // A header of the stream at `at`, or any header while no stream is known
@@ -134,16 +134,14 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
 // header of the stream whose own frame another header follows.
 - (BOOL)mpegFreeFrameEndsAt:(SInt64)next {
     VibeMPEGFrame other, third;
-    [self findMPEGEndBy:next];
-    if (next == _mpegDataEnd) {
+    if (next == [self mpegEndBy:next]) {
         return YES;
     }
     if (![self mpegHeaderAt:next frame:&other]) {
         return NO;
     }
     SInt64 after = next + other.bytes;
-    [self findMPEGEndBy:after];
-    return other.bytes == 0 || after == _mpegDataEnd || [self mpegHeaderAt:after frame:&third];
+    return other.bytes == 0 || after == [self mpegEndBy:after] || [self mpegHeaderAt:after frame:&third];
 }
 
 // The stream's frame at `at`, all of it before the data's end. A frame that
@@ -160,8 +158,8 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
     }
     if (frame->bytes == 0) {
         uint8_t window[4 + DRMP3_MAX_FREE_FORMAT_FRAME_SIZE + 1];
-        [self findMPEGEndBy:at + frame->padding + DRMP3_MAX_FREE_FORMAT_FRAME_SIZE];
-        SInt64 limit = MIN(at + frame->padding + DRMP3_MAX_FREE_FORMAT_FRAME_SIZE, _mpegDataEnd);
+        SInt64 limit = at + frame->padding + DRMP3_MAX_FREE_FORMAT_FRAME_SIZE;
+        limit = MIN(limit, [self mpegEndBy:limit]);
         UInt32 got = 0;
         if (VibeHandleRead((__bridge void *)self, at, (UInt32)MIN((SInt64)sizeof window, limit - at + 1), window, &got) != noErr) {
             got = 0;
@@ -172,11 +170,9 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
             }
         }
     }
-    [self findMPEGEndBy:at + frame->bytes - 1];
-    if (_waitError && _mpegDataEnd == INT64_MAX) {
-        return NO; // it may be cut
-    }
-    return frame->bytes > 4 && at + frame->bytes <= _mpegDataEnd;
+    SInt64 end = [self mpegEndBy:at + frame->bytes - 1];
+    // After a lost wait with no end known, the frame may be cut.
+    return frame->bytes > 4 && at + frame->bytes <= end && !(_waitError && end == INT64_MAX);
 }
 
 // The length of the tag that starts at `at`, or 0 for none: ID3v1's 128
@@ -190,14 +186,11 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
         return 0;
     }
     BOOL lyrics = got >= 8 && memcmp(h, "LYRICSBE", 8) == 0;
-    if (_mpegDataEnd == INT64_MAX) {
-        // Lyrics3 runs to the data's end, which only the whole transfer tells.
-        if (lyrics && !VibeHandleAwaitWhole(self, YES)) {
-            return 0;
-        }
-        [self findMPEGEndBy:lyrics ? (SInt64)_availability.writtenBytes : at + got];
+    // Lyrics3 runs to the data's end, which only the whole transfer tells.
+    if (lyrics && _mpegDataEnd == INT64_MAX && !VibeHandleAwaitWhole(self, YES)) {
+        return 0;
     }
-    SInt64 left = _mpegDataEnd - at, bytes = 0;
+    SInt64 left = [self mpegEndBy:lyrics ? (SInt64)_availability.writtenBytes : at + got] - at, bytes = 0;
     if (memcmp(h, "TAG", 3) == 0) {
         bytes = 128;
     } else if (memcmp(h, "ID3", 3) == 0) {
@@ -216,8 +209,7 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
 - (BOOL)mpegFramesChainFrom:(SInt64)at {
     VibeMPEGFrame frame;
     for (int n = 0; n < kVibeMPEGSyncFrames; n++) {
-        [self findMPEGEndBy:at];
-        if (at == _mpegDataEnd || (n > 0 && [self mpegTagBytesAt:at] > 0)) {
+        if (at == [self mpegEndBy:at] || (n > 0 && [self mpegTagBytesAt:at] > 0)) {
             return n > 0;
         }
         // A free format frame measured only by the data's end is no evidence

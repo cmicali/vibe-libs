@@ -96,7 +96,7 @@ A wait ends ready, failed, or interrupted. A failed transfer is a read failure c
 **A variable rate MP3 still walks, and its seek ahead waits.** Nothing in the file says which packet a byte holds. A Xing frame's table gives a hundred places, each to a 256th of the file, which is about a second in a five-minute song. The position, the waveform, and a CUE row's end would be off by as much, and setting them right once the walk caught up would move the playhead in the middle of the song.
 
 - **TRAP:** the settle stores the length, then clears the flag with release ordering, and `lengthIsEstimated` reads it with acquire. A reader of both takes them as one pair (`lengthEstimated:`).
-- **TRAP:** until the transfer ends, a stream opened without a size has no end to compare with, `INT64_MAX`. The walk looks for the end (`findMPEGEndBy:`) before it trusts a last frame or a tag. Without that, a trailing Lyrics3 tag overflowed a read and crashed.
+- **TRAP:** until the transfer ends, a stream opened without a size has no end to compare with, `INT64_MAX`. The walk looks for the end (`mpegEndBy:`) before it trusts a last frame or a tag. Without that, a trailing Lyrics3 tag overflowed a read and crashed.
 - **An uncounted stream keeps the count and remainder its header states.** Before it plays past the trimmed end, it looks whether more packets follow. The settle trims the remainder only when the stream holds the stated count.
 - How the player follows an estimate, and refuses nothing against one, is `audio/Player/AGENTS.md`. `audio/AudioTypes`' CUE window keeps a cue end past an estimate.
 
