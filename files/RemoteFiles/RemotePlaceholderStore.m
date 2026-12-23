@@ -277,7 +277,9 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
     NSData *data = [NSJSONSerialization dataWithJSONObject:index options:0 error:NULL];
     if (setxattr(directory.fileSystemRepresentation, _indexAttribute.UTF8String, data.bytes, data.length, 0,
                  XATTR_NOFOLLOW) != 0) {
-        LogWarn(@"%@: could not index %@: %s", self.logName, [self loggedNameOfURL:directory], strerror(errno));
+        int failure = errno;
+        LogWarn(@"%@: could not index %@: %@", self.logName, [self loggedNameOfURL:directory],
+                _client.logsNames ? @(strerror(failure)) : @(failure));
         [_indexes removeObjectForKey:key];
         return;
     }

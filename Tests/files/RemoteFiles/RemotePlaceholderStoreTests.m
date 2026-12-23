@@ -812,16 +812,16 @@ static NSData *BytesStarting(const char *head, NSUInteger length) {
     for (NSString *value in @[@"CANARYFILE.flac readable at", @"tail window for CANARYFILE.flac at", @"downloaded CANARYFILE.flac",
                               @"CANARYFILE.flac back to a placeholder", @"dropped the tail window for CANARYOTHER.flac: version ",
                               @"CANARYFIRST", @"CANARYSECOND", @"no tail window for CANARYFAILED.flac (0 bytes): CANARYERROR",
-                              @"could not index CANARYFOLDER"]) {
+                              @"could not index CANARYFOLDER: No such file or directory"]) {
         XCTAssertTrue([named containsString:value], @"%@ is in no line of a client that logs names:\n%@", value, named);
     }
     HTTPTransferClient *client = [[PrivateTransferClient alloc] initWithConfiguration:_stub.configuration];
     NSString *quiet = LoggedDuring(^{ [self logEveryStoreLineWith:client]; });
     for (NSString *line in @[@"readable at", @"tail window for remote file at", @"downloaded remote file", @"over budget",
-                             @"dropped the tail window", @"no tail window", @"could not index"]) {
+                             @"dropped the tail window", @"no tail window", @"could not index remote file: 2"]) {
         XCTAssertTrue([quiet containsString:line], @"%@ is still logged:\n%@", line, quiet);
     }
-    for (NSString *value in @[@"CANARY", _stub.host, _root.lastPathComponent]) {
+    for (NSString *value in @[@"CANARY", @"No such file", _stub.host, _root.lastPathComponent]) {
         XCTAssertFalse([quiet containsString:value], @"%@ is in\n%@", value, quiet);
     }
 }
