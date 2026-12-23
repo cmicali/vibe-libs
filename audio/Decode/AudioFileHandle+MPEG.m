@@ -795,7 +795,6 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
         LogInfo(@"MP3 stream: %@ has no VBR header; opens on %lld packets estimated from its head's frames",
                 _url.lastPathComponent, estimate);
     }
-    BOOL whole = !estimate && packets == stated;
     // Apple's decoder removes its own synthesis delay, tagged or not, and so
     // the same frames are skipped here.
     _mpegDelay = frame.layer == 3 ? 529 : 241;
@@ -804,7 +803,9 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
     _headerFrameLength = vbr ? frame.framesPerPacket : 0;
     _headerFrameEncoder = encoder;
     _mpegPacketCount = packets;
-    _length = MAX(0, (estimate ?: packets) * frame.framesPerPacket - priming - (whole ? remainder : 0));
+    _mpegStated = stated;
+    _mpegRemainder = remainder;
+    _length = [self mpegLengthOfPackets:estimate ?: packets];
     return YES;
 }
 
@@ -823,6 +824,12 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
     return NO;
 }
 
+// The length of a stream of `packets`. The remainder is padding only when the
+// stream holds the packets the header counts.
+- (SInt64)mpegLengthOfPackets:(SInt64)packets {
+    return MAX(0, packets * _mpegFramesPerPacket - (_mpegSkip - _mpegDelay) - (packets == _mpegStated ? _mpegRemainder : 0));
+}
+
 // An uncounted stream's count, settling its length: where the reads reached
 // the stream's end, or once the rest of the file is here. The walk has counted
 // every frame either way.
@@ -832,7 +839,7 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
     // that sees the flag clear (lengthIsEstimated, acquire) then reads the
     // settled length. The other order let the player see NO, read the
     // estimate, take it as final and never republish the true duration.
-    __atomic_store_n(&_length, MAX(0, packets * _mpegFramesPerPacket - (_mpegSkip - _mpegDelay)), __ATOMIC_RELAXED);
+    __atomic_store_n(&_length, [self mpegLengthOfPackets:packets], __ATOMIC_RELAXED);
     atomic_store_explicit(&_lengthEstimated, false, memory_order_release);
     LogInfo(@"MP3 stream: %@ settled %@ at %lld packets; its estimate was %+.2f%% off", _url.lastPathComponent, when,
             packets, packets > 0 ? 100.0 * (_mpegEstimate - packets) / packets : 0.0);
@@ -917,6 +924,24 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
     float *const *planes = buffer.floatChannelData;
     AVAudioFrameCount total = 0;
     while (total < wanted && (_mpegPosition < _length || _mpegPacketCount == kVibeMPEGPacketsUncounted)) {
+        SInt64 left = _length - _mpegPosition;
+        if (_mpegPacketCount == kVibeMPEGPacketsUncounted) {
+            // What follows is the encoder's padding if the stream ends where
+            // its header says, so the walk looks there before it is played.
+            BOOL padded = _mpegStated > 0 && _mpegRemainder > 0;
+            left = padded ? [self mpegLengthOfPackets:_mpegStated] - _mpegPosition : INT64_MAX;
+            if (left <= 0) {
+                if ([self indexMPEGThrough:_mpegStated]) {
+                    _mpegRemainder = 0; // it holds more
+                } else if (_waitError) {
+                    buffer.frameLength = total;
+                    return [self reportWaitFault:error];
+                } else {
+                    [self settleMPEGPacketCount:_mpegIndexed when:@"at the end its header states"];
+                }
+                continue;
+            }
+        }
         if (_mpegPCMOffset == _mpegPCMFrames) {
             if (![self decodeNextMPEGPacket:error]) {
                 buffer.frameLength = total;
@@ -927,7 +952,6 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
             }
             continue;
         }
-        SInt64 left = _mpegPacketCount == kVibeMPEGPacketsUncounted ? INT64_MAX : _length - _mpegPosition;
         UInt32 frames = (UInt32)MIN((SInt64)MIN(_mpegPCMFrames - _mpegPCMOffset, wanted - total), left);
         const float *from = _mpegPCM + (size_t)_mpegPCMOffset * channels;
         if (interleaved || channels == 1) {

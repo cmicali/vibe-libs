@@ -792,6 +792,36 @@ static NSData *VibeMP3Joined(NSData *mp3, NSData *tail) {
     }
 }
 
+// An Info frame counting `counted` frames and all of these bytes, with a LAME
+// tag of a 576 frame priming and a remainder of `remainder`, before 100 of noise.
+static NSData *VibeMP3WithRemainder(uint32_t counted, uint32_t remainder) {
+    NSData *noise = VibeMP3OfNoise(100, YES);
+    NSMutableData *mp3 = [[VibeMP3WithInfoFrame(counted, NO) subdataWithRange:NSMakeRange(0, 1044)] mutableCopy];
+    uint8_t *info = mp3.mutableBytes;
+    OSWriteBigInt32(info, 48, (uint32_t)(1044 + noise.length));
+    memcpy(info + 52, "LAME3.99r", 9);
+    info[52 + 21] = 576 >> 4;
+    info[52 + 22] = (uint8_t)(remainder >> 8);
+    info[52 + 23] = (uint8_t)remainder;
+    [mp3 appendData:noise];
+    return mp3;
+}
+
+// The encoder's padding at the end is trimmed once the stream turns out to
+// hold the packets its header counts, and kept when it holds more.
+- (void)testAnUnsizedMP3WithALAMETagTrimsItsEndAsTheWholeFile {
+    for (NSNumber *remainder in @[@100, @529, @1000, @2500]) {
+        for (NSNumber *counted in @[@100, @99]) {
+            NSData *mp3 = VibeMP3WithRemainder(counted.unsignedIntValue, remainder.unsignedIntValue);
+            NSString *name = [NSString stringWithFormat:@"lame-%@-of-%@.mp3", remainder, counted];
+            [self assertUnsizedMP3:mp3 decodesAsTheWholeFileNamed:name];
+            if ([counted isEqual:@100]) {
+                XCTAssertEqual([self openWhole:[self sourceNamed:name]].length, 100 * 1152 - 576 - remainder.integerValue);
+            }
+        }
+    }
+}
+
 // Two frames after damage chain to the data's end, though no four follow it.
 - (void)testAnUnsizedMP3DamagedNearItsEndDecodesAsTheWholeFile {
     NSMutableData *mp3 = [VibeMP3OfNoise(100, YES) mutableCopy];
