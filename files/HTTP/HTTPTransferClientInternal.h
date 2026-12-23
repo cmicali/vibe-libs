@@ -90,8 +90,12 @@ FOUNDATION_EXPORT NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url);
 - (BOOL)keepsPartAfterError:(nullable NSError *)error;
 // The log lines' prefix.
 - (NSString *)logName;
+// Whether the log lines may name a host and a file. The default is YES. A
+// client whose addresses are private answers NO.
+- (BOOL)logsNames;
 // How the log lines name a target. Never a whole link, whose query or user
-// info can hold a key. The default omits both the host and the path.
+// info can hold a key. The default is an NSURL's host and last path
+// component, or neither when logsNames is NO.
 - (NSString *)descriptionOfTarget:(id)target;
 
 @end

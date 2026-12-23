@@ -278,8 +278,24 @@ NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
     return @"HTTP";
 }
 
+- (BOOL)logsNames {
+    return YES;
+}
+
 - (NSString *)descriptionOfTarget:(id)target {
-    return @"remote file";
+    if (!self.logsNames) {
+        return @"remote file";
+    }
+    NSURL *url = [target isKindOfClass:NSURL.class] ? target : nil;
+    NSString *name = url.lastPathComponent;
+    if (name.length == 0 || [name isEqualToString:@"/"]) {
+        return url.host ?: @"";
+    }
+    return [NSString stringWithFormat:@"%@/%@", url.host ?: @"", name];
+}
+
+- (NSString *)loggedHostOfURL:(NSURL *)url {
+    return self.logsNames ? url.host : @"a private host";
 }
 
 #pragma mark - Transfers
@@ -417,7 +433,7 @@ NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
             return;
         }
         if (![self allowsRequestFrom:nil to:request.URL]) {
-            LogWarn(@"%@: refused a request", self.logName);
+            LogWarn(@"%@: refused a request to %@", self.logName, [self loggedHostOfURL:request.URL]);
             [self finishTransfer:transfer result:nil
                            error:[self errorWithCode:VibeHTTPErrorRefusedURL description:@"the address is not allowed"]];
             return;
@@ -736,8 +752,9 @@ NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
     if (error) {
         if (download.file && download.networkRetries < kMaximumNetworkRetries && VibeHTTPIsConnectionError(error)) {
             download.networkRetries++;
-            LogInfo(@"%@: resuming %@ at byte %llu: error %ld", self.logName, [self descriptionOfTarget:download.target],
-                    download.bytesWritten, (long)error.code);
+            // A certificate error's text names its host.
+            LogInfo(@"%@: resuming %@ at byte %llu: %@", self.logName, [self descriptionOfTarget:download.target],
+                    download.bytesWritten, self.logsNames ? error.localizedDescription : @(error.code));
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
                                          (int64_t)(kNetworkRetryDelay * self.retryDelayScale * NSEC_PER_SEC)),
                            dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
@@ -793,7 +810,8 @@ NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
         completionHandler(request);
         return;
     }
-    LogWarn(@"%@: refused a redirect", self.logName);
+    LogWarn(@"%@: refused a redirect from %@ to %@", self.logName, [self loggedHostOfURL:response.URL],
+            [self loggedHostOfURL:request.URL]);
     [self transferForTask:task].failure = [self errorWithCode:VibeHTTPErrorRefusedURL
                                                   description:@"the redirect's address is not allowed"];
     completionHandler(nil);

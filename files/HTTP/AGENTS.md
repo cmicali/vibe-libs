@@ -41,7 +41,7 @@ Ranged HTTP transfers, for files an app fetches itself rather than through a fil
 
 **A ranged read streams through the delegate and stops at its bytes** (`readTarget:…`). It cancels its own task once it holds them. A server that ignores the range answers 200 with the whole file, and the read keeps only the bytes asked for. It never holds the file in memory. A 206 from another byte than the one asked for fails with `VibeHTTPErrorBadRange`. A failure status goes through `handleFailureStatus:…` like any other. **A probe is a read of the first bytes on the download session** (`probeTarget:length:`). Its completion also carries the response.
 
-**A log line never names a whole link** (`descriptionOfTarget:`). A query or user info can carry a key. The default omits the host and path. A subclass names its own targets.
+**A log line never names a whole link** (`descriptionOfTarget:`). A query or user info can carry a key. The default names a URL by its host and last path component. A subclass names its own targets. A subclass whose addresses are private answers NO to `logsNames`, and then no line names a host or a file.
 
 **The error domain is `vibe-libs.http`** (`VibeHTTPErrorDomain`). The client's queues are named `vibe-libs.http.<log name>.<session>`.
 

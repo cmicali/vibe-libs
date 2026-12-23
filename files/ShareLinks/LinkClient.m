@@ -238,4 +238,12 @@ static const NSTimeInterval kLookupNetworkRetryDelay = 1;
     return file;
 }
 
+// An iCloud share's id is its key: anyone holding it reads the file.
+- (NSString *)descriptionOfTarget:(id)target {
+    if ([target isKindOfClass:NSURL.class] && VibeICloudLinkShortGUID(target)) {
+        return [NSString stringWithFormat:@"%@/iclouddrive", [target host]];
+    }
+    return [super descriptionOfTarget:target];
+}
+
 @end

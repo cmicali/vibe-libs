@@ -12,6 +12,21 @@
 
 static const char *const kVersionAttribute = "com.commonwealthrecordings.Vibe.rev";
 
+@interface HTTPTransferClient (Logs)
+- (NSString *)loggedHostOfURL:(NSURL *)url;
+@end
+
+@interface HTTPTransferPrivateClient : HTTPTransferClient
+@end
+
+@implementation HTTPTransferPrivateClient
+
+- (BOOL)logsNames {
+    return NO;
+}
+
+@end
+
 // A client whose request hook waits for `hookGate` before answering, and
 // signals `hookDone` once the base has taken the answer.
 @interface HTTPTransferHeldClient : HTTPTransferClient
@@ -824,15 +839,23 @@ typedef struct {
 
 #pragma mark Logs
 
-- (void)testAPublicLogOmitsTheHostAndFile {
+- (void)testALogNamesALinkByItsHostAndFileOnly {
     NSURL *url = [NSURL URLWithString:@"https://user:secret@example.com/music/a.flac?token=key#t=10"];
     NSString *described = [_client descriptionOfTarget:url];
-    XCTAssertEqualObjects(described, @"remote file");
+    XCTAssertEqualObjects(described, @"example.com/a.flac");
     for (NSString *hidden in @[@"user", @"secret", @"token", @"key", @"t=10", @"music"]) {
         XCTAssertFalse([described containsString:hidden], @"%@", hidden);
     }
     XCTAssertEqualObjects([_client descriptionOfTarget:[NSURL URLWithString:@"https://example.com/?a=b"]],
-                          @"remote file");
+                          @"example.com");
+}
+
+- (void)testAPrivateClientsLogNamesNoHostOrFile {
+    HTTPTransferPrivateClient *client = [[HTTPTransferPrivateClient alloc] initWithConfiguration:_stub.configuration];
+    NSURL *url = [NSURL URLWithString:@"https://user:secret@example.com/music/a.flac?token=key#t=10"];
+    XCTAssertEqualObjects([client descriptionOfTarget:url], @"remote file");
+    XCTAssertEqualObjects([client loggedHostOfURL:url], @"a private host");
+    XCTAssertEqualObjects([_client loggedHostOfURL:url], @"example.com");
 }
 
 - (void)testAReadPastTheEndOfARangedAnswerFailsWithItsStatus {
