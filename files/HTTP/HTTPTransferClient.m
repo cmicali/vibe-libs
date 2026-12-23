@@ -298,6 +298,11 @@ NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
     return self.logsNames ? url.host : @"a private host";
 }
 
+// A version is the server's own text, which can name anything.
+- (NSString *)loggedVersion:(NSString *)version {
+    return self.logsNames ? version : @"withheld";
+}
+
 #pragma mark - Transfers
 
 - (NSError *)cancelledError {
@@ -638,7 +643,8 @@ NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
     BOOL continues = !(download.file || download.resumeVersion) || [version isEqualToString:pinned];
     if (!continues && download.file && [self isSameFileUnderAnotherETag:metadata asMetadata:download.metadata]) {
         LogInfo(@"%@: %@ answered another ETag with the same size and date (version %@, now %@); continuing",
-                self.logName, [self descriptionOfTarget:download.target], pinned, version);
+                self.logName, [self descriptionOfTarget:download.target], [self loggedVersion:pinned],
+                [self loggedVersion:version]);
         continues = YES;
     }
     // A partial answer naming no range is taken at its word. Bytes before the
@@ -651,7 +657,8 @@ NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
         if (download.file) {
             LogWarn(@"%@: %@ %@ during its download (version %@, now %@, from byte %llu of %llu)",
                     self.logName, [self descriptionOfTarget:download.target],
-                    continues ? @"skipped bytes" : @"changed", pinned, version, from, offset);
+                    continues ? @"skipped bytes" : @"changed", [self loggedVersion:pinned],
+                    [self loggedVersion:version], from, offset);
             download.failure = continues
                     ? [self errorWithCode:VibeHTTPErrorBadRange
                               description:@"the server answered another range than the one asked for"]
@@ -660,8 +667,8 @@ NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
         }
         else {
             LogInfo(@"%@: %@ does not continue its kept part (version %@, now %@, from byte %llu of %llu); "
-                    @"downloading it whole", self.logName, [self descriptionOfTarget:download.target], pinned,
-                    version, from, offset);
+                    @"downloading it whole", self.logName, [self descriptionOfTarget:download.target],
+                    [self loggedVersion:pinned], [self loggedVersion:version], from, offset);
             download.restart = YES;
         }
         return NSURLSessionResponseCancel;

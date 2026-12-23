@@ -231,6 +231,15 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
     return @"Remote";
 }
 
+// The client says whether a log line may name a file or quote a version.
+- (NSString *)loggedNameOfURL:(NSURL *)url {
+    return _client.logsNames ? url.lastPathComponent : @"remote file";
+}
+
+- (NSString *)loggedVersion:(NSString *)version {
+    return _client.logsNames ? version : @"withheld";
+}
+
 #pragma mark - The index
 
 // Keyed by the comparable spelling: a write through /var and a read through
@@ -268,7 +277,7 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
     NSData *data = [NSJSONSerialization dataWithJSONObject:index options:0 error:NULL];
     if (setxattr(directory.fileSystemRepresentation, _indexAttribute.UTF8String, data.bytes, data.length, 0,
                  XATTR_NOFOLLOW) != 0) {
-        LogWarn(@"%@: could not index %@: %s", self.logName, directory.lastPathComponent, strerror(errno));
+        LogWarn(@"%@: could not index %@: %s", self.logName, [self loggedNameOfURL:directory], strerror(errno));
         [_indexes removeObjectForKey:key];
         return;
     }
@@ -367,7 +376,7 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
         if ([self evictDownload:download]) {
             total -= [download[@"size"] longLongValue];
             LogInfo(@"%@: over budget, %@ back to a placeholder", self.logName,
-                    [download[@"url"] lastPathComponent]);
+                    [self loggedNameOfURL:download[@"url"]]);
         }
     }
     return total;
@@ -512,7 +521,7 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
         }
         if (!([error.domain isEqualToString:cancelled.domain] && error.code == cancelled.code)) {
             LogWarn(@"%@: no tail window for %@ (%lu bytes): %@", self.logName, name, (unsigned long)data.length,
-                    error.localizedDescription);
+                    self.client.logsNames ? error.localizedDescription : @(error.code));
         }
         landed(nil, nil);
     }];
@@ -533,7 +542,7 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
     }
     if (version.length == 0 || ![version isEqualToString:pinned] || stream.size != listed) {
         LogWarn(@"%@: dropped the tail window for %@: version %@ of %llu bytes, the download's version %@ of %llu",
-                self.logName, name, version, listed, pinned, stream.size);
+                self.logName, name, [self loggedVersion:version], listed, [self loggedVersion:pinned], stream.size);
         return;
     }
     [stream installWindow:bytes atOffset:listed - bytes.length];
@@ -642,7 +651,7 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
 - (dispatch_block_t)startFetch:(VibeRemoteFetch *)fetch target:(id)target url:(NSURL *)url key:(NSString *)key {
     CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
     NSURL *part = [PlaceholderFiles remotePlaceholderPartURL:url];
-    NSString *name = url.lastPathComponent;
+    NSString *name = [self loggedNameOfURL:url]; // for the log alone
     // The client's delivery queue's, and the completion runs after its last
     // progress call. The size is the response's, not the placeholder's: a
     // file changed since its placeholder was written is downloaded as it is

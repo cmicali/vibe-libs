@@ -90,8 +90,9 @@ FOUNDATION_EXPORT NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url);
 - (BOOL)keepsPartAfterError:(nullable NSError *)error;
 // The log lines' prefix.
 - (NSString *)logName;
-// Whether the log lines may name a host and a file. The default is YES. A
-// client whose addresses are private answers NO.
+// Whether the log lines may name a host and a file, and quote a version and
+// an error's text. The default is YES. A client whose addresses are private
+// answers NO. A placeholder store's lines follow its client.
 - (BOOL)logsNames;
 // How the log lines name a target. Never a whole link, whose query or user
 // info can hold a key. The default is an NSURL's host and last path

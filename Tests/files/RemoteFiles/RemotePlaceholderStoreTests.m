@@ -44,6 +44,8 @@ static NSURL *NoRoot(void) {
 @property (atomic) BOOL readsByRange;
 @property (atomic) BOOL unknownSize;
 @property (atomic) BOOL streamsUnsizedMP3;
+// Every ranged read fails with it, sending nothing.
+@property (atomic) NSError *rangedReadError;
 @property (atomic, readonly) NSArray<NSNumber *> *reportedTotals;
 @end
 
@@ -62,6 +64,14 @@ static NSURL *NoRoot(void) {
     return [super downloadTarget:target installingAtURL:url progress:^(uint64_t written, int64_t size, NSString *version) {
         if (progress) progress(written, self.unknownSize ? -1 : size, version);
     } completion:completion];
+}
+
+- (dispatch_block_t)readTarget:(id)target offset:(uint64_t)offset length:(uint64_t)length
+                    completion:(void (^)(NSData *, NSDictionary *, NSError *))completion {
+    NSError *failure = self.rangedReadError;
+    if (!failure) return [super readTarget:target offset:offset length:length completion:completion];
+    completion(nil, nil, failure);
+    return ^{};
 }
 
 - (BOOL)readsByRangeAtURL:(NSURL *)url {
@@ -94,6 +104,17 @@ static NSURL *NoRoot(void) {
     @synchronized (self) {
         return [_totals copy] ?: @[];
     }
+}
+
+@end
+
+@interface PrivateTransferClient : HTTPTransferClient
+@end
+
+@implementation PrivateTransferClient
+
+- (BOOL)logsNames {
+    return NO;
 }
 
 @end
@@ -721,6 +742,56 @@ static NSData *BytesStarting(const char *head, NSUInteger length) {
     XCTAssertNil([_store readPlaceholderAtURL:other offset:0 length:16 error:&error]);
     XCTAssertNotNil(error);
     XCTAssertEqual([_stub requestsToPath:@"/b.flac"].count, 0u);
+}
+
+#pragma mark Logs
+
+// Every line the store can log about a file, with a made-up value in each
+// private field.
+- (void)logEveryStoreLineWith:(HTTPTransferClient *)client {
+    _client = client;
+    client.retryDelayScale = 0.01;
+    _store = [self storeWithBudget:1024 * 1024];
+    // Readable, its tail window installed, and downloaded.
+    NSURL *url = [self placeholder:@"CANARYFILE.flac" bytes:PatternBytes(1024 * 1024)];
+    dispatch_semaphore_t gate = [self stallStreamOf:@"CANARYFILE.flac"];
+    FetchExpectations fetch = [self startFetch:url fetched:^(BOOL ok, NSError *error) { XCTAssertTrue(ok, @"%@", error); } cancel:nil];
+    [self waitForExpectations:@[fetch.readable] timeout:VIBE_TEST_HANG_TIMEOUT];
+    [self waitUntil:^BOOL { return [self->_store availabilityForURL:url].windowLength > 0; }];
+    dispatch_semaphore_signal(gate);
+    dispatch_semaphore_signal(gate);
+    [self waitForExpectations:@[fetch.returned] timeout:VIBE_TEST_HANG_TIMEOUT];
+    // The download and its tail read name different versions. The budget then
+    // evicts the first file.
+    url = [self placeholder:@"CANARYOTHER.flac" bytes:PatternBytes(1024 * 1024)];
+    [_stub queueStep:[HTTPStubStep changeHeaders:@{@"ETag": @"\"CANARYFIRST\""}] forPath:@"/CANARYOTHER.flac"];
+    [_stub queueStep:[HTTPStubStep changeHeaders:@{@"ETag": @"\"CANARYSECOND\""}] forPath:@"/CANARYOTHER.flac"];
+    XCTAssertTrue([self fetch:url]);
+    // The tail read fails.
+    _store.rangedReadError = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorServerCertificateUntrusted
+                                             userInfo:@{NSLocalizedDescriptionKey: @"CANARYERROR"}];
+    XCTAssertTrue([self fetch:[self placeholder:@"CANARYFAILED.flac" bytes:PatternBytes(1024 * 1024)]]);
+    [_store writeIndex:@{@"a": @1} ofDirectory:[_root URLByAppendingPathComponent:@"CANARYFOLDER"]];
+    [self measuredDownloads]; // the budget's pass is over
+}
+
+- (void)testAStoreOfAPrivateClientLogsNoNameVersionOrErrorText {
+    NSString *named = LoggedDuring(^{ [self logEveryStoreLineWith:self->_client]; });
+    for (NSString *value in @[@"CANARYFILE.flac readable at", @"tail window for CANARYFILE.flac at", @"downloaded CANARYFILE.flac",
+                              @"CANARYFILE.flac back to a placeholder", @"dropped the tail window for CANARYOTHER.flac: version ",
+                              @"CANARYFIRST", @"CANARYSECOND", @"no tail window for CANARYFAILED.flac (0 bytes): CANARYERROR",
+                              @"could not index CANARYFOLDER"]) {
+        XCTAssertTrue([named containsString:value], @"%@ is in no line of a client that logs names:\n%@", value, named);
+    }
+    HTTPTransferClient *client = [[PrivateTransferClient alloc] initWithConfiguration:_stub.configuration];
+    NSString *quiet = LoggedDuring(^{ [self logEveryStoreLineWith:client]; });
+    for (NSString *line in @[@"readable at", @"tail window for remote file at", @"downloaded remote file", @"over budget",
+                             @"dropped the tail window", @"no tail window", @"could not index"]) {
+        XCTAssertTrue([quiet containsString:line], @"%@ is still logged:\n%@", line, quiet);
+    }
+    for (NSString *value in @[@"CANARY", _stub.host, _root.lastPathComponent]) {
+        XCTAssertFalse([quiet containsString:value], @"%@ is in\n%@", value, quiet);
+    }
 }
 
 #pragma mark Ranged reads
