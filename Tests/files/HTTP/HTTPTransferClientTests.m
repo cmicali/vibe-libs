@@ -12,6 +12,21 @@
 
 static const char *const kVersionAttribute = "com.commonwealthrecordings.Vibe.rev";
 
+@interface HTTPTransferClient (Logs)
+- (NSString *)loggedHostOfURL:(NSURL *)url;
+@end
+
+@interface HTTPTransferPrivateClient : HTTPTransferClient
+@end
+
+@implementation HTTPTransferPrivateClient
+
+- (BOOL)logsNames {
+    return NO;
+}
+
+@end
+
 // A client whose request hook waits for `hookGate` before answering, and
 // signals `hookDone` once the base has taken the answer.
 @interface HTTPTransferHeldClient : HTTPTransferClient
@@ -539,6 +554,57 @@ typedef struct {
     XCTAssertEqual(_stub.requests.count, 1u);
 }
 
+- (void)testAResendAfterCancelDoesNotCreateATask {
+    for (NSNumber *read in @[@YES, @NO]) {
+        HTTPTransferParkedClient *client = [[HTTPTransferParkedClient alloc] initWithConfiguration:_stub.configuration];
+        client.parked = dispatch_semaphore_create(0);
+        [_stub queueStep:[HTTPStubStep status:503 headers:nil body:nil] forPath:@"/delay.flac"];
+        NSURL *url = [_stub URLForPath:@"/delay.flac"];
+        XCTestExpectation *done = [self expectationWithDescription:@"cancelled"];
+        void (^settled)(NSDictionary *, NSError *) = ^(NSDictionary *metadata, NSError *error) {
+            XCTAssertEqual(error.code, VibeHTTPErrorCancelled);
+            [done fulfill];
+        };
+        dispatch_block_t cancel = read.boolValue
+            ? [client readTarget:url offset:0 length:1 completion:^(NSData *bytes, NSDictionary *metadata, NSError *error) {
+                settled(metadata, error);
+            }]
+            : [client downloadTarget:url toURL:[self partURL] progress:nil completion:settled];
+        XCTAssertEqual(dispatch_semaphore_wait(client.parked, dispatch_time(DISPATCH_TIME_NOW,
+                (int64_t)(VIBE_TEST_HANG_TIMEOUT * NSEC_PER_SEC))), 0);
+        cancel();
+        [self waitForExpectations:@[done] timeout:VIBE_TEST_HANG_TIMEOUT];
+        [client.callSession invalidateAndCancel];
+        [client.downloadSession invalidateAndCancel];
+        XCTAssertNotNil(client.resend);
+        if (client.resend) XCTAssertNoThrow(client.resend(2));
+        client.resend = nil;
+    }
+    XCTAssertEqual(_stub.requests.count, 2u);
+}
+
+- (void)testInvalidationDuringARequestHookPreventsTaskCreation {
+    HTTPTransferHeldClient *client = [[HTTPTransferHeldClient alloc] initWithConfiguration:_stub.configuration];
+    client.hookGate = [self gate];
+    client.hookDone = dispatch_semaphore_create(0);
+    XCTestExpectation *done = [self expectationWithDescription:@"refused"];
+    NSURL *url = [_stub URLForPath:@"/a.flac"];
+    [client readTarget:url offset:0 length:1 completion:^(NSData *data, NSDictionary *metadata, NSError *error) {
+        XCTAssertEqual(error.code, VibeHTTPErrorCancelled);
+        [done fulfill];
+    }];
+    [client invalidateAndCancel];
+    dispatch_semaphore_signal(client.hookGate);
+    [self waitForExpectations:@[done] timeout:VIBE_TEST_HANG_TIMEOUT];
+    XCTestExpectation *refused = [self expectationWithDescription:@"new download refused"];
+    [client downloadTarget:url toURL:[self partURL] progress:nil completion:^(NSDictionary *metadata, NSError *error) {
+        XCTAssertEqual(error.code, VibeHTTPErrorCancelled);
+        [refused fulfill];
+    }];
+    [self waitForExpectations:@[refused] timeout:VIBE_TEST_HANG_TIMEOUT];
+    XCTAssertEqual(_stub.requests.count, 0u);
+}
+
 - (void)testACancelBeforeTheRequestNeverSendsIt {
     HTTPTransferHeldClient *client = [[HTTPTransferHeldClient alloc] initWithConfiguration:_stub.configuration];
     client.hookGate = [self gate];
@@ -782,6 +848,94 @@ typedef struct {
     }
     XCTAssertEqualObjects([_client descriptionOfTarget:[NSURL URLWithString:@"https://example.com/?a=b"]],
                           @"example.com");
+}
+
+- (void)testAPrivateClientsLogNamesNoHostOrFile {
+    HTTPTransferPrivateClient *client = [[HTTPTransferPrivateClient alloc] initWithConfiguration:_stub.configuration];
+    NSURL *url = [NSURL URLWithString:@"https://user:secret@example.com/music/a.flac?token=key#t=10"];
+    XCTAssertEqualObjects([client descriptionOfTarget:url], @"remote file");
+    XCTAssertEqualObjects([client loggedHostOfURL:url], @"a private host");
+    XCTAssertEqualObjects([_client loggedHostOfURL:url], @"example.com");
+}
+
+// Every line the client can log about a transfer, with a made-up value in
+// each private field.
+- (void)logEveryTransferLineOf:(HTTPTransferClient *)client {
+    _client = client;
+    client.retryDelayScale = 0.01;
+    NSString *path = @"/CANARYFOLDER/CANARYFILE.flac";
+    NSURL *url = [_stub URLForPath:path];
+    NSData *file = PatternBytes(1000000);
+    NSDictionary *first = @{@"ETag": @"\"CANARYFIRST\"", @"Last-Modified": @"Wed, 21 Oct 2015 07:28:00 GMT"};
+    NSDictionary *second = @{@"ETag": @"\"CANARYSECOND\""};
+    NSDictionary *third = @{@"ETag": @"\"CANARYTHIRD\"", @"Last-Modified": @"CANARYDATE"};
+    __block _Atomic uint64_t written = 0;
+    HTTPStubStep *drop = [HTTPStubStep dropAfter:300000 ready:^BOOL { return atomic_load(&written) >= 300000; }];
+    NSError *(^download)(NSArray<HTTPStubStep *> *) = ^NSError *(NSArray<HTTPStubStep *> *steps) {
+        [self->_stub serveData:file atPath:path headers:first];
+        atomic_store(&written, 0);
+        for (HTTPStubStep *step in steps) [self->_stub queueStep:step forPath:path];
+        NSError *error = [self download:url metadata:NULL progress:^(uint64_t bytes, int64_t size, NSString *version) {
+            atomic_store(&written, bytes);
+        }];
+        [NSFileManager.defaultManager removeItemAtURL:[self partURL] error:NULL];
+        return error;
+    };
+    HTTPStubStep *gap = [HTTPStubStep status:206 headers:@{@"ETag": first[@"ETag"],
+                                                           @"Content-Range": @"bytes 400000-999999/1000000"}
+                                        body:[file subdataWithRange:NSMakeRange(400000, 600000)]];
+    // A resend under another ETag of the same file continues, after a second
+    // drop whose error names a path.
+    NSError *lost = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorNetworkConnectionLost
+                                    userInfo:@{NSLocalizedDescriptionKey: @"CANARYERROR"}];
+    XCTAssertNil(download(@[drop, [HTTPStubStep failWithError:lost], [HTTPStubStep changeHeaders:second]]));
+    // Another version, and a range past the bytes held.
+    XCTAssertEqual(download(@[drop, [HTTPStubStep changeHeaders:third]]).code, VibeHTTPErrorVersionChanged);
+    XCTAssertEqual(download(@[drop, gap]).code, VibeHTTPErrorBadRange);
+    // Kept parts: another version's, one too long, and a whole one.
+    [self keepPart:[file subdataWithRange:NSMakeRange(0, 100000)] version:@"CANARYKEPT"];
+    XCTAssertNil(download(@[]));
+    [self keepPart:PatternBytes(1000001) version:first[@"ETag"]];
+    XCTAssertNil(download(@[]));
+    [self keepPart:file version:first[@"ETag"]];
+    XCTAssertNil(download(@[]));
+    // A failure status, a read answered from another byte, and refusals.
+    XCTAssertEqual(download(@[[HTTPStubStep status:403 headers:nil body:[@"CANARYBODY" dataUsingEncoding:NSUTF8StringEncoding]]]).code,
+                   VibeHTTPErrorStatus);
+    [_stub queueStep:gap forPath:path];
+    XCTAssertNil([self read:url offset:10 length:10 metadata:NULL error:NULL]);
+    client.allowsURL = ^BOOL(NSURL *from, NSURL *to) { return !from; };
+    [_stub queueStep:[HTTPStubStep redirectTo:[NSURL URLWithString:@"https://canaryredirect.test/CANARYFILE"]] forPath:path];
+    XCTAssertNil([self read:url offset:0 length:10 metadata:NULL error:NULL]);
+    client.allowsURL = ^BOOL(NSURL *from, NSURL *to) { return NO; };
+    XCTAssertNil([self read:url offset:0 length:10 metadata:NULL error:NULL]);
+}
+
+- (void)testAPrivateClientLogsNothingAServerOrItsAddressSays {
+    NSString *host = _stub.host;
+    NSString *named = LoggedDuring(^{ [self logEveryTransferLineOf:self->_client]; });
+    for (NSString *value in @[host, @"CANARYFILE.flac", @"CANARYFIRST", @"CANARYSECOND", @"CANARYTHIRD", @"CANARYKEPT",
+                              @"CANARYERROR", @"canaryredirect.test"]) {
+        XCTAssertTrue([named containsString:value], @"%@ is in no line of a client that logs names:\n%@", value, named);
+    }
+    NSString *file = [host stringByAppendingString:@"/CANARYFILE.flac"];
+    for (NSString *line in @[
+        @"HTTP: %@ answered another ETag with the same size and date (version \"CANARYFIRST\", now \"CANARYSECOND\"); continuing",
+        @"HTTP: %@ changed during its download (version \"CANARYFIRST\", now \"CANARYTHIRD\", from byte 300000 of 300000)",
+        @"HTTP: %@ skipped bytes during its download (version \"CANARYFIRST\", now \"CANARYFIRST\", from byte 400000 of 300000)",
+        @"HTTP: %@ does not continue its kept part (version CANARYKEPT, now \"CANARYFIRST\", from byte 100000 of 100000); downloading it whole",
+    ]) {
+        NSString *expected = [line stringByReplacingOccurrencesOfString:@"%@" withString:file];
+        XCTAssertTrue([named containsString:expected], @"%@\nis not in\n%@", expected, named);
+    }
+
+    HTTPTransferPrivateClient *client = [[HTTPTransferPrivateClient alloc] initWithConfiguration:_stub.configuration];
+    NSString *quiet = LoggedDuring(^{ [self logEveryTransferLineOf:client]; });
+    XCTAssertEqual([quiet componentsSeparatedByString:@"\n"].count, [named componentsSeparatedByString:@"\n"].count,
+                   @"every line is still logged:\n%@", quiet);
+    for (NSString *value in @[host, @"CANARY", @"canary", @"21 Oct"]) {
+        XCTAssertFalse([quiet containsString:value], @"%@ is in\n%@", value, quiet);
+    }
 }
 
 - (void)testAReadPastTheEndOfARangedAnswerFailsWithItsStatus {

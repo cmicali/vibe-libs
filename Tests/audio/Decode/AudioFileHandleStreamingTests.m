@@ -82,7 +82,8 @@
 
 @implementation VibeGrowingFile
 
-- (instancetype)initWithBytes:(NSData *)bytes url:(NSURL *)url prefix:(uint64_t)prefix window:(uint64_t)window {
+- (instancetype)initWithBytes:(NSData *)bytes url:(NSURL *)url prefix:(uint64_t)prefix
+                       window:(uint64_t)window unknownSize:(BOOL)unknown {
     self = [super init];
     if (self) {
         _bytes = bytes;
@@ -91,7 +92,7 @@
         NSURL *part = [url.URLByDeletingLastPathComponent
                 URLByAppendingPathComponent:[NSString stringWithFormat:@".%@.part", url.lastPathComponent]];
         [NSData.data writeToURL:part atomically:NO];
-        _availability = [[VibeSteppedAvailability alloc] initWithPartURL:part size:bytes.length];
+        _availability = [[VibeSteppedAvailability alloc] initWithPartURL:part size:unknown ? UINT64_MAX : bytes.length];
         __weak VibeGrowingFile *weakSelf = self;
         _availability.willBlock = ^(uint64_t end) {
             VibeGrowingFile *file = weakSelf;
@@ -177,10 +178,14 @@ enum { VibeFetchRunning = 0, VibeFetchCompleted, VibeFetchFailed, VibeFetchCance
 }
 
 - (VibeGrowingFile *)stream:(NSURL *)source prefix:(uint64_t)prefix window:(uint64_t)window {
+    return [self stream:source prefix:prefix window:window unknownSize:NO];
+}
+
+- (VibeGrowingFile *)stream:(NSURL *)source prefix:(uint64_t)prefix window:(uint64_t)window unknownSize:(BOOL)unknown {
     NSURL *url = [_directory URLByAppendingPathComponent:source.lastPathComponent];
     [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
     VibeGrowingFile *file = [[VibeGrowingFile alloc] initWithBytes:[NSData dataWithContentsOfURL:source] url:url
-                                                            prefix:prefix window:window];
+                                                            prefix:prefix window:window unknownSize:unknown];
     os_unfair_lock_lock(&_streamsLock);
     _streams[url.path] = file.availability;
     os_unfair_lock_unlock(&_streamsLock);
@@ -691,6 +696,138 @@ static NSData *VibeLongUnsizedWavPack(NSData *fixture, NSUInteger blocks) {
     XCTAssertEqual(end, whole.length, @"read to the stream's end");
     XCTAssertFalse(handle.lengthIsEstimated);
     XCTAssertEqual(handle.length, whole.length, @"settled there");
+}
+
+- (void)testAnMP3WithoutAContentLengthPlaysBeforeTheEnd {
+    NSURL *source = [self sourceNamed:@"chunked.mp3"];
+    XCTAssertTrue([VibeMP3WithoutVBRHeader(2000, 44100, ^uint8_t(uint32_t frame) { return 9; })
+                   writeToURL:source atomically:YES]);
+    NSData *reference = [self referenceOf:source from:0 frames:INT64_MAX];
+    VibeGrowingFile *file = [self stream:source prefix:64 * 1024 window:0 unknownSize:YES];
+    __block AudioFileHandle *handle;
+    __block NSData *first;
+    NSUInteger waits = [self drive:file step:0 reader:^{
+        handle = [[AudioFileHandle alloc] initForReading:file.url error:NULL];
+        if (handle) first = VibeDecode(handle, 4096, 4096, NULL);
+    }];
+    XCTAssertEqual(waits, 0u);
+    XCTAssertGreaterThan(first.length, 0u);
+    [file.availability noteSize:file.bytes.length];
+    [file complete];
+    if (!handle) return;
+    XCTAssertTrue([handle awaitExactLength:NULL]);
+    NSMutableData *pcm = first.mutableCopy;
+    [pcm appendData:VibeDecode(handle, 4096, INT64_MAX, NULL)];
+    [self assertPCM:pcm equals:reference context:@"unknown length"];
+}
+
+// Decodes `bytes` as a transfer of no known size delivers them, in steps of
+// several sizes, and expects the complete file's samples and length. The last
+// bytes land before the size does, as a store reports them.
+- (void)assertUnsizedMP3:(NSData *)bytes decodesAsTheWholeFileNamed:(NSString *)name {
+    NSURL *source = [self sourceNamed:name];
+    XCTAssertTrue([bytes writeToURL:source atomically:YES]);
+    NSData *reference = [self referenceOf:source from:0 frames:INT64_MAX];
+    AVAudioFramePosition length = [self openWhole:source].length;
+    for (NSNumber *step in @[@0, @4096, @(bytes.length)]) {
+        NSString *context = [NSString stringWithFormat:@"%@, step %@", name, step];
+        VibeGrowingFile *file = [self stream:source prefix:32 * 1024 window:0 unknownSize:YES];
+        __block AudioFileHandle *handle = nil;
+        __block NSData *pcm = nil;
+        __block NSError *failure = nil;
+        [self drive:file write:^{
+            [file writeTo:file.blockedEnd + step.unsignedLongLongValue];
+            if (file.written == file.bytes.length) {
+                [file.availability noteSize:file.bytes.length];
+                [file complete];
+            }
+        } reader:^{
+            NSError *error = nil;
+            handle = [[AudioFileHandle alloc] initForReading:file.url error:&error];
+            pcm = handle ? VibeDecode(handle, 4096, INT64_MAX, &error) : nil;
+            failure = error;
+        }];
+        XCTAssertNil(failure, @"%@", context);
+        XCTAssertFalse(handle.lengthIsEstimated, @"%@", context);
+        XCTAssertEqual(handle.length, length, @"%@", context);
+        [self assertPCM:pcm equals:reference context:context];
+    }
+}
+
+static NSData *VibeID3v1Tag(void) {
+    NSMutableData *tag = [NSMutableData dataWithLength:128];
+    memcpy(tag.mutableBytes, "TAG", 3);
+    return tag;
+}
+
+static NSData *VibeMP3Joined(NSData *mp3, NSData *tail) {
+    NSMutableData *joined = [mp3 mutableCopy];
+    [joined appendData:tail];
+    return joined;
+}
+
+- (void)testAnUnsizedMP3EndingInALyrics3TagDecodesAsTheWholeFile {
+    NSData *lyrics = [@"LYRICSBEGININD0000200LYR00005hello000034LYRICS200" dataUsingEncoding:NSASCIIStringEncoding];
+    NSData *mp3 = VibeMP3Joined(VibeMP3OfNoise(100, YES), lyrics);
+    [self assertUnsizedMP3:mp3 decodesAsTheWholeFileNamed:@"lyrics.mp3"];
+    [self assertUnsizedMP3:VibeMP3Joined(mp3, VibeID3v1Tag()) decodesAsTheWholeFileNamed:@"lyrics-id3v1.mp3"];
+}
+
+- (void)testAnUnsizedMP3EndingInAnID3v1TagDecodesAsTheWholeFile {
+    [self assertUnsizedMP3:VibeMP3Joined(VibeMP3OfNoise(100, YES), VibeID3v1Tag()) decodesAsTheWholeFileNamed:@"id3v1.mp3"];
+}
+
+// An ID3v2 header cut by the file's end.
+- (void)testAnUnsizedMP3EndingInACutID3v2TagDecodesAsTheWholeFile {
+    [self assertUnsizedMP3:VibeMP3Joined(VibeMP3OfNoise(100, YES), [NSData dataWithBytes:"ID3\4" length:5])
+ decodesAsTheWholeFileNamed:@"cut-id3v2.mp3"];
+}
+
+// Cut by a byte, in the middle of a frame, inside its header, and after it.
+- (void)testAnUnsizedMP3CutInItsLastFrameDecodesAsTheWholeFile {
+    NSData *whole = VibeMP3OfNoise(100, YES);
+    for (NSNumber *cut in @[@1, @500, @1030, @1042]) {
+        [self assertUnsizedMP3:[whole subdataWithRange:NSMakeRange(0, whole.length - cut.unsignedIntegerValue)]
+    decodesAsTheWholeFileNamed:[NSString stringWithFormat:@"cut-%@.mp3", cut]];
+    }
+}
+
+// An Info frame counting `counted` frames and all of these bytes, with a LAME
+// tag of a 576 frame priming and a remainder of `remainder`, before 100 of noise.
+static NSData *VibeMP3WithRemainder(uint32_t counted, uint32_t remainder) {
+    NSData *noise = VibeMP3OfNoise(100, YES);
+    NSMutableData *mp3 = [[VibeMP3WithInfoFrame(counted, NO) subdataWithRange:NSMakeRange(0, 1044)] mutableCopy];
+    uint8_t *info = mp3.mutableBytes;
+    OSWriteBigInt32(info, 48, (uint32_t)(1044 + noise.length));
+    memcpy(info + 52, "LAME3.99r", 9);
+    info[52 + 21] = 576 >> 4;
+    info[52 + 22] = (uint8_t)(remainder >> 8);
+    info[52 + 23] = (uint8_t)remainder;
+    [mp3 appendData:noise];
+    return mp3;
+}
+
+// The encoder's padding at the end is trimmed once the stream turns out to
+// hold the packets its header counts, and kept when it holds more.
+- (void)testAnUnsizedMP3WithALAMETagTrimsItsEndAsTheWholeFile {
+    for (NSNumber *remainder in @[@100, @529, @1000, @2500]) {
+        for (NSNumber *counted in @[@100, @99]) {
+            NSData *mp3 = VibeMP3WithRemainder(counted.unsignedIntValue, remainder.unsignedIntValue);
+            NSString *name = [NSString stringWithFormat:@"lame-%@-of-%@.mp3", remainder, counted];
+            [self assertUnsizedMP3:mp3 decodesAsTheWholeFileNamed:name];
+            if ([counted isEqual:@100]) {
+                XCTAssertEqual([self openWhole:[self sourceNamed:name]].length, 100 * 1152 - 576 - remainder.integerValue);
+            }
+        }
+    }
+}
+
+// Two frames after damage chain to the data's end, though no four follow it.
+- (void)testAnUnsizedMP3DamagedNearItsEndDecodesAsTheWholeFile {
+    NSMutableData *mp3 = [VibeMP3OfNoise(100, YES) mutableCopy];
+    NSUInteger tail = VibeMP3OfNoise(97, YES).length;
+    memset((uint8_t *)mp3.mutableBytes + tail, 0, 4);
+    [self assertUnsizedMP3:mp3 decodesAsTheWholeFileNamed:@"damaged.mp3"];
 }
 
 // A headerless MP3 whose head is one rate and the rest another, 320 kbps for

@@ -4,7 +4,8 @@
 //
 //  What dump_view_tree, dump_menu, and click_menu read: the windows and their
 //  view trees, the menu bar, and the menu item search. And the shown texts
-//  and buttons under a view, which the answer verbs read.
+//  and buttons under a view, which the answer verbs read. All leave out a
+//  secure text field and what is under it.
 //
 //  Compiled in every configuration. The .m wraps its body in #if DEBUG, so a
 //  release build has none of it, and a call from release code fails to link.

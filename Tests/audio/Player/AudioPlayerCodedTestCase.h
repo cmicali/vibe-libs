@@ -6,8 +6,9 @@
 //  exactly what played. A gain that is a power of two scales a sample
 //  exactly, so a sample divided by its gain still names where it came from.
 //  It runs no tests. AudioPlayerReparkTests, AudioPlayerFileGainTests,
-//  AudioPlayerCrossfadeTests, AudioPlayerStopTests, and
-//  AudioPlayerOutputLatencyTests subclass it.
+//  AudioPlayerCrossfadeTests, AudioPlayerStopTests,
+//  AudioPlayerOutputLatencyTests, and AudioPlayerExpectedDurationTests
+//  subclass it.
 //
 
 #import <XCTest/XCTest.h>

@@ -42,6 +42,10 @@ static NSURL *NoRoot(void) {
 // File name → the URL it stands for.
 @property (atomic, copy) NSDictionary<NSString *, NSURL *> *targets;
 @property (atomic) BOOL readsByRange;
+@property (atomic) BOOL unknownSize;
+@property (atomic) BOOL streamsUnsizedMP3;
+// Every ranged read fails with it, sending nothing.
+@property (atomic) NSError *rangedReadError;
 @property (atomic, readonly) NSArray<NSNumber *> *reportedTotals;
 @end
 
@@ -54,8 +58,28 @@ static NSURL *NoRoot(void) {
     return target ?: [super remoteTargetForURL:url error:error];
 }
 
+- (dispatch_block_t)downloadTarget:(id)target installingAtURL:(NSURL *)url
+                          progress:(void (^)(uint64_t, int64_t, NSString *))progress
+                        completion:(void (^)(NSError *))completion {
+    return [super downloadTarget:target installingAtURL:url progress:^(uint64_t written, int64_t size, NSString *version) {
+        if (progress) progress(written, self.unknownSize ? -1 : size, version);
+    } completion:completion];
+}
+
+- (dispatch_block_t)readTarget:(id)target offset:(uint64_t)offset length:(uint64_t)length
+                    completion:(void (^)(NSData *, NSDictionary *, NSError *))completion {
+    NSError *failure = self.rangedReadError;
+    if (!failure) return [super readTarget:target offset:offset length:length completion:completion];
+    completion(nil, nil, failure);
+    return ^{};
+}
+
 - (BOOL)readsByRangeAtURL:(NSURL *)url {
     return self.readsByRange;
+}
+
+- (BOOL)streamsUnsizedMP3AtURL:(NSURL *)url {
+    return self.streamsUnsizedMP3 || [super streamsUnsizedMP3AtURL:url];
 }
 
 // A CUE sheet is kept whole, as a subclass keeps the playlists it reads.
@@ -80,6 +104,17 @@ static NSURL *NoRoot(void) {
     @synchronized (self) {
         return [_totals copy] ?: @[];
     }
+}
+
+@end
+
+@interface PrivateTransferClient : HTTPTransferClient
+@end
+
+@implementation PrivateTransferClient
+
+- (BOOL)logsNames {
+    return NO;
 }
 
 @end
@@ -304,6 +339,312 @@ typedef struct {
 
 #pragma mark The fetch
 
+- (void)testASecondReaderJoinsAndCanCancelWithoutCancellingTheFirst {
+    _store.readsByRange = NO;
+    NSURL *url = [self placeholder:@"a.mp3" bytes:PatternBytes(1024 * 1024)];
+    dispatch_semaphore_t gate = [self stallStreamOf:@"a.mp3"];
+    FetchExpectations first = [self startFetch:url fetched:^(BOOL ok, NSError *error) {
+        XCTAssertTrue(ok);
+    } cancel:nil];
+    [self waitForExpectations:@[first.readable] timeout:VIBE_TEST_HANG_TIMEOUT];
+    CloudFileAvailability *head = [_store availabilityForURL:url];
+    __block dispatch_block_t leave;
+    XCTestExpectation *installed = [self expectationWithDescription:@"cancel installed"];
+    FetchExpectations second = [self startFetch:url fetched:^(BOOL ok, NSError *error) {
+        XCTAssertFalse(ok);
+        XCTAssertNotNil(error);
+    } cancel:^(dispatch_block_t block) {
+        leave = block;
+        [installed fulfill];
+    }];
+    [self waitForExpectations:@[installed, second.readable] timeout:VIBE_TEST_HANG_TIMEOUT];
+    XCTAssertEqual([_stub requestsToPath:@"/a.mp3"].count, 1u);
+    XCTAssertEqual([_store availabilityForURL:url], head);
+    if (leave) leave();
+    [self waitForExpectations:@[second.returned] timeout:VIBE_TEST_HANG_TIMEOUT];
+    dispatch_semaphore_signal(gate);
+    [self waitForExpectations:@[first.returned] timeout:VIBE_TEST_HANG_TIMEOUT];
+}
+
+// Waits until `count` readers of url have joined.
+- (void)waitForReaders:(NSUInteger)count of:(NSURL *)url {
+    NSCondition *condition = [_store valueForKey:@"_streamsCondition"];
+    __block NSUInteger readers = 0;
+    [self waitUntil:^BOOL {
+        [condition lock];
+        id fetch = [[self->_store valueForKey:@"_fetching"] allValues].firstObject;
+        readers = [[fetch valueForKey:@"readers"] unsignedIntegerValue];
+        [condition unlock];
+        return readers == count;
+    }];
+    XCTAssertEqual(readers, count);
+}
+
+// A fetch whose onReadable is `readable`. Answers its return, and hands its
+// cancel to `cancel` before it can wait.
+- (XCTestExpectation *)startFetch:(NSURL *)url readable:(dispatch_block_t)readable
+                           cancel:(void (^)(dispatch_block_t cancel))cancel
+                          fetched:(void (^)(BOOL fetched, NSError *error))fetched {
+    XCTestExpectation *returned = [self expectationWithDescription:@"fetch returned"];
+    TestPlaceholderStore *store = _store;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSError *error = nil;
+        BOOL answer = [store fetchPlaceholderAtURL:url onReadable:readable onCancel:cancel error:&error];
+        fetched(answer, error);
+        [returned fulfill];
+    });
+    return returned;
+}
+
+// A file whose download stops past readable until `gate`, and whose first
+// bytes reach the store only at `join`: the delivery queue is held till then.
+- (NSURL *)placeholderHeldForReaders:(dispatch_semaphore_t *)join gate:(dispatch_semaphore_t *)gate {
+    _store.readsByRange = NO;
+    NSURL *url = [self placeholder:@"a.flac" bytes:PatternBytes(1024 * 1024)];
+    *gate = [self gate];
+    [_stub queueStep:[HTTPStubStep stallAfter:kStallBytes gate:*gate] forPath:@"/a.flac"];
+    dispatch_semaphore_t joined = *join = [self gate];
+    [_client.downloadSession.delegateQueue addOperationWithBlock:^{
+        dispatch_semaphore_wait(joined, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(VIBE_TEST_GATE_TIMEOUT * NSEC_PER_SEC)));
+    }];
+    return url;
+}
+
+- (void)testEveryReaderIsToldOnTheDeliveryQueue {
+    dispatch_semaphore_t joined, gate;
+    NSURL *url = [self placeholderHeldForReaders:&joined gate:&gate];
+    NSOperationQueue *delivery = _client.downloadSession.delegateQueue;
+    NSMutableArray<XCTestExpectation *> *told = [NSMutableArray array], *returned = [NSMutableArray array];
+    void (^join)(void) = ^{
+        XCTestExpectation *readable = [self expectationWithDescription:@"readable"];
+        [told addObject:readable];
+        [returned addObject:[self startFetch:url readable:^{
+            XCTAssertEqual(NSOperationQueue.currentQueue, delivery);
+            [readable fulfill];
+        } cancel:^(dispatch_block_t cancel) {} fetched:^(BOOL ok, NSError *error) {
+            XCTAssertTrue(ok, @"%@", error);
+        }]];
+    };
+    join();
+    join();
+    [self waitForReaders:2 of:url];
+    dispatch_semaphore_signal(joined);
+    [self waitForExpectations:told timeout:VIBE_TEST_HANG_TIMEOUT];
+    [told removeAllObjects];
+    join(); // the file is readable already
+    [self waitForExpectations:told timeout:VIBE_TEST_HANG_TIMEOUT];
+    dispatch_semaphore_signal(gate);
+    [self waitForExpectations:returned timeout:VIBE_TEST_HANG_TIMEOUT];
+    XCTAssertEqual([_stub requestsToPath:@"/a.flac"].count, 1u);
+}
+
+// Two readers wait. The first one told holds the delivery queue while the
+// other cancels and returns. The other's block must then never run.
+- (void)testAReaderThatLeavesWhileAnotherIsToldIsNeverTold {
+    dispatch_semaphore_t joined, gate;
+    NSURL *url = [self placeholderHeldForReaders:&joined gate:&gate];
+    dispatch_semaphore_t hold = [self gate];
+    XCTestExpectation *entered = [self expectationWithDescription:@"a reader is told"];
+    NSArray<NSMutableArray *> *cancels = @[[NSMutableArray array], [NSMutableArray array]];
+    __block _Atomic int told = 0, first = -1;
+    __block _Atomic int succeeded = 0;
+    NSMutableArray<XCTestExpectation *> *returned = [NSMutableArray array];
+    for (int i = 0; i < 2; i++) {
+        [returned addObject:[self startFetch:url readable:^{
+            if (atomic_fetch_add(&told, 1) > 0) return;
+            atomic_store(&first, i);
+            [entered fulfill];
+            dispatch_semaphore_wait(hold, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(VIBE_TEST_GATE_TIMEOUT * NSEC_PER_SEC)));
+        } cancel:^(dispatch_block_t cancel) {
+            [cancels[(NSUInteger)i] addObject:cancel];
+        } fetched:^(BOOL ok, NSError *error) {
+            if (ok) atomic_fetch_add(&succeeded, 1);
+            else XCTAssertEqual(error.code, VibeHTTPErrorCancelled);
+        }]];
+    }
+    [self waitForReaders:2 of:url];
+    dispatch_semaphore_signal(joined);
+    [self waitForExpectations:@[entered] timeout:VIBE_TEST_HANG_TIMEOUT];
+    NSUInteger other = atomic_load(&first) == 0 ? 1 : 0;
+    ((dispatch_block_t)cancels[other].firstObject)();
+    [self waitForExpectations:@[returned[other]] timeout:VIBE_TEST_HANG_TIMEOUT];
+    dispatch_semaphore_signal(hold);
+    dispatch_semaphore_signal(gate);
+    [self waitForExpectations:@[returned[1 - other]] timeout:VIBE_TEST_HANG_TIMEOUT];
+    XCTAssertEqual(atomic_load(&told), 1, @"told after it returned");
+    XCTAssertEqual(atomic_load(&succeeded), 1);
+}
+
+// A reader that cancels while its own block runs returns only after it.
+- (void)testAFetchNeverReturnsWhileItsReaderIsBeingTold {
+    dispatch_semaphore_t joined, gate;
+    NSURL *url = [self placeholderHeldForReaders:&joined gate:&gate];
+    dispatch_semaphore_t hold = [self gate];
+    XCTestExpectation *entered = [self expectationWithDescription:@"told"];
+    __block dispatch_block_t leave = nil;
+    __block _Atomic bool ended = false;
+    XCTestExpectation *stays = [self startFetch:url readable:nil cancel:^(dispatch_block_t cancel) {}
+                                       fetched:^(BOOL ok, NSError *error) { XCTAssertTrue(ok, @"%@", error); }];
+    [self waitForReaders:1 of:url];
+    XCTestExpectation *leaves = [self startFetch:url readable:^{
+        [entered fulfill];
+        dispatch_semaphore_wait(hold, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(VIBE_TEST_GATE_TIMEOUT * NSEC_PER_SEC)));
+        atomic_store(&ended, true);
+    } cancel:^(dispatch_block_t cancel) { leave = cancel; } fetched:^(BOOL ok, NSError *error) {
+        XCTAssertFalse(ok);
+        XCTAssertTrue(atomic_load(&ended), @"returned while its block ran");
+    }];
+    [self waitForReaders:2 of:url];
+    dispatch_semaphore_signal(joined);
+    [self waitForExpectations:@[entered] timeout:VIBE_TEST_HANG_TIMEOUT];
+    leave();
+    usleep(50000); // a fetch that does not wait returns well within this
+    dispatch_semaphore_signal(hold);
+    dispatch_semaphore_signal(gate);
+    [self waitForExpectations:@[leaves, stays] timeout:VIBE_TEST_HANG_TIMEOUT];
+}
+
+// The last reader cancels before the file is readable. It is told nothing,
+// returns once, and leaves the next reader a fetch of its own.
+// A reader cancels from its own onReadable, on the delivery queue: as the only
+// one, and beside one that stays.
+- (void)testACancelOnTheDeliveryQueueReturnsAndEndsItsFetch {
+    for (NSUInteger others = 0; others < 2; others++) {
+        dispatch_semaphore_t joined, gate;
+        NSURL *url = [self placeholderHeldForReaders:&joined gate:&gate];
+        NSMutableArray<XCTestExpectation *> *stays = [NSMutableArray array];
+        if (others) {
+            [stays addObject:[self startFetch:url readable:nil cancel:^(dispatch_block_t cancel) {}
+                                      fetched:^(BOOL ok, NSError *error) { XCTAssertTrue(ok, @"%@", error); }]];
+            [self waitForReaders:1 of:url];
+        }
+        XCTestExpectation *cancelled = [self expectationWithDescription:@"the cancel returned"];
+        __block dispatch_block_t leave = nil;
+        XCTestExpectation *left = [self startFetch:url readable:^{
+            leave();
+            [cancelled fulfill];
+        } cancel:^(dispatch_block_t cancel) { leave = cancel; } fetched:^(BOOL ok, NSError *error) {
+            XCTAssertFalse(ok);
+            XCTAssertEqual(error.code, VibeHTTPErrorCancelled);
+        }];
+        [self waitForReaders:others + 1 of:url];
+        dispatch_semaphore_signal(joined);
+        // The rest of the body is still held.
+        [self waitForExpectations:@[cancelled, left] timeout:VIBE_TEST_HANG_TIMEOUT];
+        dispatch_semaphore_signal(gate);
+        [self waitForExpectations:stays timeout:VIBE_TEST_HANG_TIMEOUT];
+        XCTAssertFalse([_store isFetchingURL:url]);
+        [NSFileManager.defaultManager removeItemAtURL:[PlaceholderFiles remotePlaceholderPartURL:url] error:nil];
+    }
+}
+
+- (void)testTheLastReaderLeavingIsToldNothingAndReturnsOnce {
+    dispatch_semaphore_t joined, gate;
+    NSURL *url = [self placeholderHeldForReaders:&joined gate:&gate];
+    __block dispatch_block_t leave = nil;
+    __block _Atomic int told = 0;
+    XCTestExpectation *left = [self startFetch:url readable:^{ atomic_fetch_add(&told, 1); }
+                                       cancel:^(dispatch_block_t cancel) { leave = cancel; }
+                                      fetched:^(BOOL ok, NSError *error) {
+        XCTAssertFalse(ok);
+        XCTAssertEqual(error.code, VibeHTTPErrorCancelled);
+    }];
+    [self waitForReaders:1 of:url];
+    leave();
+    leave();
+    dispatch_semaphore_signal(joined);
+    [self waitForExpectations:@[left] timeout:VIBE_TEST_HANG_TIMEOUT];
+    XCTAssertFalse([_store isFetchingURL:url]);
+    XCTAssertTrue([self fetch:url]);
+    XCTAssertEqual(atomic_load(&told), 0);
+}
+
+static NSData *BytesStarting(const char *head, NSUInteger length) {
+    NSMutableData *bytes = [PatternBytes(1024 * 1024) mutableCopy];
+    [bytes replaceBytesInRange:NSMakeRange(0, length) withBytes:head];
+    return bytes;
+}
+
+- (void)testAnUnknownLengthMP3DownloadsWholeUnlessTheStoreStreamsIt {
+    _store.unknownSize = YES;
+    _store.readsByRange = NO;
+    NSData *bytes = BytesStarting("ID3", 3);
+    NSURL *url = [self placeholder:@"whole.mp3" bytes:bytes];
+    dispatch_semaphore_t gate = [self stallStreamOf:@"whole.mp3"];
+    FetchExpectations fetch = [self startFetch:url fetched:^(BOOL ok, NSError *error) {
+        XCTAssertTrue(ok);
+    } cancel:nil];
+    fetch.readable.inverted = YES;
+    NSURL *part = [PlaceholderFiles remotePlaceholderPartURL:url];
+    [self waitUntil:^BOOL{
+        return [part checkResourceIsReachableAndReturnError:NULL]
+                && [NSData dataWithContentsOfURL:part].length >= kStallBytes;
+    }];
+    XCTAssertNil([_store availabilityForURL:url]);
+    dispatch_semaphore_signal(gate);
+    [self waitForExpectations:@[fetch.returned] timeout:VIBE_TEST_HANG_TIMEOUT];
+    [self waitForExpectations:@[fetch.readable] timeout:0.01];
+    XCTAssertEqualObjects([NSData dataWithContentsOfURL:url], bytes);
+}
+
+- (void)testAnUnknownLengthMP3PublishesItsHeadAndSettlesItsSize {
+    _store.unknownSize = YES;
+    _store.streamsUnsizedMP3 = YES;
+    _store.readsByRange = NO;
+    NSData *bytes = BytesStarting("ID3", 3);
+    NSURL *url = [self placeholder:@"a.mp3" bytes:bytes];
+    dispatch_semaphore_t gate = [self stallStreamOf:@"a.mp3"];
+    FetchExpectations fetch = [self startFetch:url fetched:^(BOOL ok, NSError *error) {
+        XCTAssertTrue(ok);
+    } cancel:nil];
+    [self waitForExpectations:@[fetch.readable] timeout:VIBE_TEST_HANG_TIMEOUT];
+    CloudFileAvailability *stream = [_store availabilityForURL:url];
+    XCTAssertEqual(stream.size, UINT64_MAX);
+    dispatch_semaphore_signal(gate);
+    [self waitForExpectations:@[fetch.returned] timeout:VIBE_TEST_HANG_TIMEOUT];
+    XCTAssertEqual(stream.size, bytes.length);
+}
+
+// Only an MP3 decodes before its end is known. Published at its head, a file
+// that is something else failed to open.
+- (void)testOnlyARealMP3StreamsWithoutALength {
+    _store.unknownSize = YES;
+    _store.streamsUnsizedMP3 = YES;
+    _store.readsByRange = NO;
+    NSDictionary<NSString *, NSData *> *files = @{
+        @"frame.mp3": BytesStarting("\xFF\xFB\x90", 3),
+        @"wav.mp3": BytesStarting("RIFF", 4),
+        @"m4a.mp3": BytesStarting("\0\0\0\x20" "ftyp", 8),
+        @"adts.mp3": BytesStarting("\xFF\xF1\x50", 3),
+    };
+    for (NSString *name in files) {
+        BOOL streams = [name isEqualToString:@"frame.mp3"];
+        NSURL *url = [self placeholder:name bytes:files[name]];
+        dispatch_semaphore_t gate = [self stallStreamOf:name];
+        __block BOOL whole = NO;
+        FetchExpectations fetch = [self startFetch:url fetched:^(BOOL ok, NSError *error) {
+            whole = ok;
+        } cancel:nil];
+        fetch.readable.inverted = !streams;
+        if (streams) {
+            [self waitForExpectations:@[fetch.readable] timeout:VIBE_TEST_HANG_TIMEOUT];
+        } else {
+            NSURL *part = [PlaceholderFiles remotePlaceholderPartURL:url];
+            [self waitUntil:^BOOL{
+                return [part checkResourceIsReachableAndReturnError:NULL]
+                        && [NSData dataWithContentsOfURL:part].length >= kStallBytes;
+            }];
+        }
+        XCTAssertEqual([_store availabilityForURL:url] != nil, streams, @"%@", name);
+        dispatch_semaphore_signal(gate);
+        [self waitForExpectations:@[fetch.returned] timeout:VIBE_TEST_HANG_TIMEOUT];
+        // Inverted: it was never readable before its end.
+        if (!streams) [self waitForExpectations:@[fetch.readable] timeout:0.01];
+        XCTAssertTrue(whole, @"%@", name);
+        XCTAssertEqualObjects([NSData dataWithContentsOfURL:url], files[name]);
+    }
+}
+
 - (void)testAFetchIsReadableAtItsHeadWithItsTailWindowAndKeepsTheCacheKey {
     NSData *bytes = PatternBytes(1024 * 1024);
     NSURL *url = [self placeholder:@"a.flac" bytes:bytes];
@@ -435,6 +776,56 @@ typedef struct {
     XCTAssertEqual([_stub requestsToPath:@"/b.flac"].count, 0u);
 }
 
+#pragma mark Logs
+
+// Every line the store can log about a file, with a made-up value in each
+// private field.
+- (void)logEveryStoreLineWith:(HTTPTransferClient *)client {
+    _client = client;
+    client.retryDelayScale = 0.01;
+    _store = [self storeWithBudget:1024 * 1024];
+    // Readable, its tail window installed, and downloaded.
+    NSURL *url = [self placeholder:@"CANARYFILE.flac" bytes:PatternBytes(1024 * 1024)];
+    dispatch_semaphore_t gate = [self stallStreamOf:@"CANARYFILE.flac"];
+    FetchExpectations fetch = [self startFetch:url fetched:^(BOOL ok, NSError *error) { XCTAssertTrue(ok, @"%@", error); } cancel:nil];
+    [self waitForExpectations:@[fetch.readable] timeout:VIBE_TEST_HANG_TIMEOUT];
+    [self waitUntil:^BOOL { return [self->_store availabilityForURL:url].windowLength > 0; }];
+    dispatch_semaphore_signal(gate);
+    dispatch_semaphore_signal(gate);
+    [self waitForExpectations:@[fetch.returned] timeout:VIBE_TEST_HANG_TIMEOUT];
+    // The download and its tail read name different versions. The budget then
+    // evicts the first file.
+    url = [self placeholder:@"CANARYOTHER.flac" bytes:PatternBytes(1024 * 1024)];
+    [_stub queueStep:[HTTPStubStep changeHeaders:@{@"ETag": @"\"CANARYFIRST\""}] forPath:@"/CANARYOTHER.flac"];
+    [_stub queueStep:[HTTPStubStep changeHeaders:@{@"ETag": @"\"CANARYSECOND\""}] forPath:@"/CANARYOTHER.flac"];
+    XCTAssertTrue([self fetch:url]);
+    // The tail read fails.
+    _store.rangedReadError = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorServerCertificateUntrusted
+                                             userInfo:@{NSLocalizedDescriptionKey: @"CANARYERROR"}];
+    XCTAssertTrue([self fetch:[self placeholder:@"CANARYFAILED.flac" bytes:PatternBytes(1024 * 1024)]]);
+    [_store writeIndex:@{@"a": @1} ofDirectory:[_root URLByAppendingPathComponent:@"CANARYFOLDER"]];
+    [self measuredDownloads]; // the budget's pass is over
+}
+
+- (void)testAStoreOfAPrivateClientLogsNoNameVersionOrErrorText {
+    NSString *named = LoggedDuring(^{ [self logEveryStoreLineWith:self->_client]; });
+    for (NSString *value in @[@"CANARYFILE.flac readable at", @"tail window for CANARYFILE.flac at", @"downloaded CANARYFILE.flac",
+                              @"CANARYFILE.flac back to a placeholder", @"dropped the tail window for CANARYOTHER.flac: version ",
+                              @"CANARYFIRST", @"CANARYSECOND", @"no tail window for CANARYFAILED.flac (0 bytes): CANARYERROR",
+                              @"could not index CANARYFOLDER: No such file or directory"]) {
+        XCTAssertTrue([named containsString:value], @"%@ is in no line of a client that logs names:\n%@", value, named);
+    }
+    HTTPTransferClient *client = [[PrivateTransferClient alloc] initWithConfiguration:_stub.configuration];
+    NSString *quiet = LoggedDuring(^{ [self logEveryStoreLineWith:client]; });
+    for (NSString *line in @[@"readable at", @"tail window for remote file at", @"downloaded remote file", @"over budget",
+                             @"dropped the tail window", @"no tail window", @"could not index remote file: 2"]) {
+        XCTAssertTrue([quiet containsString:line], @"%@ is still logged:\n%@", line, quiet);
+    }
+    for (NSString *value in @[@"CANARY", @"No such file", _stub.host, _root.lastPathComponent]) {
+        XCTAssertFalse([quiet containsString:value], @"%@ is in\n%@", value, quiet);
+    }
+}
+
 #pragma mark Ranged reads
 
 - (void)testARangedReadOfAPlaceholderAsksForItsRange {
@@ -557,6 +948,21 @@ typedef struct {
     XCTAssertEqual([self measuredDownloads], 3);
     XCTAssertTrue(IsPlaceholder(one), @"the oldest went back");
     XCTAssertEqualObjects(_store.reportedTotals.lastObject, @3);
+}
+
+- (void)testAStampedDownloadIsEvictedLast {
+    NSData *bytes = [NSData dataWithBytes:"12345" length:5];
+    NSURL *one = [self placeholder:@"one.flac" bytes:bytes];
+    NSURL *two = [self placeholder:@"two.flac" bytes:bytes];
+    XCTAssertTrue([self fetch:one]);
+    XCTAssertTrue([self fetch:two]);
+    // The pass after the second fetch protects that file. Let it end first.
+    XCTAssertEqual([self measuredDownloads], 10);
+    [RemotePlaceholderStore stampDownloadAtURL:one usedAt:NSDate.date.timeIntervalSince1970 + 60];
+    _store.downloadBudget = 5;
+    XCTAssertEqual([self measuredDownloads], 5);
+    XCTAssertFalse(IsPlaceholder(one));
+    XCTAssertTrue(IsPlaceholder(two));
 }
 
 - (void)testLegacyDownloadWithoutAnEntryStampUsesItsLocalChangeDate {

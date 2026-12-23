@@ -91,6 +91,10 @@ static inline NSData *PatternBytes(NSUInteger count) {
     return data;
 }
 
+// Every line this process logs through VibeMacros.h while `work` runs, as the
+// log holds it.
+NSString *LoggedDuring(void (NS_NOESCAPE ^work)(void));
+
 static inline struct stat StatOf(NSURL *url) {
     struct stat st = {0};
     lstat(url.fileSystemRepresentation, &st);
