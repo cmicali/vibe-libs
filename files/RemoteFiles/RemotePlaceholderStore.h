@@ -67,7 +67,8 @@ NS_ASSUME_NONNULL_BEGIN
 // availabilityForURL: meanwhile. onReadable as CloudFileRemoteFetch says, on
 // the client's delivery queue, never after this returns. Concurrent callers
 // share a writer, and only the last cancel stops the transfer. A cancel stops
-// its own caller's onReadable unless it already runs. Background threads only.
+// its own caller's onReadable unless it already runs, and never blocks.
+// Background threads only, and never the delivery queue, whose work it awaits.
 - (BOOL)fetchPlaceholderAtURL:(NSURL *)url
                    onReadable:(nullable dispatch_block_t)onReadable
                      onCancel:(void (^)(dispatch_block_t cancel))onCancel

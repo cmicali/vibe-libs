@@ -59,10 +59,10 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
 @interface VibeRemoteFetch : NSObject
 @property (nonatomic) NSUInteger readers;
 @property (nonatomic) BOOL readable;
-// Each reader's onReadable until it is called, and the readers whose block
-// runs now. A reader's fetch never returns while its block runs.
+// Each reader's onReadable until it is called, and the reader whose block runs
+// now, one at a time. A reader's fetch never returns while its block runs.
 @property (nonatomic) NSMutableDictionary<NSUUID *, dispatch_block_t> *callbacks;
-@property (nonatomic) NSMutableSet<NSUUID *> *calling;
+@property (nonatomic) NSUUID *calling;
 @property (nonatomic) BOOL finished;
 @property (nonatomic) NSError *failure;
 @property (nonatomic, copy) dispatch_block_t cancel;
@@ -604,7 +604,6 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
     if (start) {
         _fetching[key] = fetch = [VibeRemoteFetch new];
         fetch.callbacks = [NSMutableDictionary dictionary];
-        fetch.calling = [NSMutableSet set];
     }
     fetch.readers++;
     if (onReadable) fetch.callbacks[reader] = [onReadable copy];
@@ -621,7 +620,7 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
     }
 
     [_streamsCondition lock];
-    while ((!fetch.finished && (!left || !fetch.readers)) || [fetch.calling containsObject:reader]) {
+    while ((!fetch.finished && (!left || !fetch.readers)) || fetch.calling == reader) {
         [_streamsCondition wait];
     }
     NSError *failure = fetch.failure;
@@ -638,11 +637,11 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
     for (NSUUID *reader; (reader = fetch.callbacks.keyEnumerator.nextObject);) {
         dispatch_block_t callback = fetch.callbacks[reader];
         [fetch.callbacks removeObjectForKey:reader];
-        [fetch.calling addObject:reader];
+        fetch.calling = reader;
         [_streamsCondition unlock];
         callback();
         [_streamsCondition lock];
-        [fetch.calling removeObject:reader];
+        fetch.calling = nil;
         [_streamsCondition broadcast];
     }
     [_streamsCondition unlock];

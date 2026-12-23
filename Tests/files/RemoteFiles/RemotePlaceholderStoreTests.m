@@ -506,6 +506,38 @@ typedef struct {
 
 // The last reader cancels before the file is readable. It is told nothing,
 // returns once, and leaves the next reader a fetch of its own.
+// A reader cancels from its own onReadable, on the delivery queue: as the only
+// one, and beside one that stays.
+- (void)testACancelOnTheDeliveryQueueReturnsAndEndsItsFetch {
+    for (NSUInteger others = 0; others < 2; others++) {
+        dispatch_semaphore_t joined, gate;
+        NSURL *url = [self placeholderHeldForReaders:&joined gate:&gate];
+        NSMutableArray<XCTestExpectation *> *stays = [NSMutableArray array];
+        if (others) {
+            [stays addObject:[self startFetch:url readable:nil cancel:^(dispatch_block_t cancel) {}
+                                      fetched:^(BOOL ok, NSError *error) { XCTAssertTrue(ok, @"%@", error); }]];
+            [self waitForReaders:1 of:url];
+        }
+        XCTestExpectation *cancelled = [self expectationWithDescription:@"the cancel returned"];
+        __block dispatch_block_t leave = nil;
+        XCTestExpectation *left = [self startFetch:url readable:^{
+            leave();
+            [cancelled fulfill];
+        } cancel:^(dispatch_block_t cancel) { leave = cancel; } fetched:^(BOOL ok, NSError *error) {
+            XCTAssertFalse(ok);
+            XCTAssertEqual(error.code, VibeHTTPErrorCancelled);
+        }];
+        [self waitForReaders:others + 1 of:url];
+        dispatch_semaphore_signal(joined);
+        // The rest of the body is still held.
+        [self waitForExpectations:@[cancelled, left] timeout:VIBE_TEST_HANG_TIMEOUT];
+        dispatch_semaphore_signal(gate);
+        [self waitForExpectations:stays timeout:VIBE_TEST_HANG_TIMEOUT];
+        XCTAssertFalse([_store isFetchingURL:url]);
+        [NSFileManager.defaultManager removeItemAtURL:[PlaceholderFiles remotePlaceholderPartURL:url] error:nil];
+    }
+}
+
 - (void)testTheLastReaderLeavingIsToldNothingAndReturnsOnce {
     dispatch_semaphore_t joined, gate;
     NSURL *url = [self placeholderHeldForReaders:&joined gate:&gate];
