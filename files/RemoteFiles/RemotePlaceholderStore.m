@@ -63,6 +63,9 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
 @property (nonatomic) BOOL finished;
 @property (nonatomic) NSError *failure;
 @property (nonatomic, copy) dispatch_block_t cancel;
+// What the part file holds, from the first response on. Nil for a response
+// that names no size, unless it is an MP3 that can play as it arrives.
+@property (nonatomic) CloudFileAvailability *stream;
 @end
 
 @implementation VibeRemoteFetch
@@ -77,13 +80,10 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
     // Parsed directory indexes by path, NSNull for "none"; a ranged read asks
     // for one per block. Every write replaces its entry.
     NSCache<NSString *, id> *_indexes;
-    // Each fetch's availability while its transfer writes the part file, by
-    // the file's comparable path; removed only once finished. _fetching holds
-    // the same keys from the fetch's start, before its first response makes
-    // the availability, to its end; both under the condition, broadcast at
-    // each of those three edges, which a tag read waits on.
+    // Each fetch by the file's comparable path, from its start to its end.
+    // Under the condition, broadcast at the start, at the first response, and
+    // at the end, which a tag read waits on.
     NSCondition *_streamsCondition;
-    NSMutableDictionary<NSString *, CloudFileAvailability *> *_streams;
     NSMutableDictionary<NSString *, VibeRemoteFetch *> *_fetching;
 }
 
@@ -99,7 +99,6 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
         _downloadBudget = downloadBudget;
         _indexes = [[NSCache alloc] init];
         _streamsCondition = [[NSCondition alloc] init];
-        _streams = [NSMutableDictionary dictionary];
         _fetching = [NSMutableDictionary dictionary];
         _streamedTagWait = kStreamedTagWaitSeconds;
         NSString *label = [NSString stringWithFormat:@"vibe-libs.remotefiles.%@-store",
@@ -178,14 +177,17 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
     }
     // APFS can move the creation date back to the remote modification date.
     // Stamp the part so the rename publishes the bytes and their age together.
-    NSTimeInterval installed = NSDate.date.timeIntervalSince1970;
-    setxattr(part.fileSystemRepresentation, kCacheEntryTime, &installed, sizeof(installed), 0, XATTR_NOFOLLOW);
+    [self stampDownloadAtURL:part usedAt:NSDate.date.timeIntervalSince1970];
     if (rename(part.fileSystemRepresentation, url.fileSystemRepresentation) != 0) {
         if (error) *error = VibePOSIXError();
         unlink(part.fileSystemRepresentation);
         return NO;
     }
     return YES;
+}
+
++ (void)stampDownloadAtURL:(NSURL *)url usedAt:(NSTimeInterval)time {
+    setxattr(url.fileSystemRepresentation, kCacheEntryTime, &time, sizeof(time), 0, XATTR_NOFOLLOW);
 }
 
 #pragma mark - Hooks
@@ -209,6 +211,10 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
 
 - (BOOL)readsByRangeAtURL:(NSURL *)url {
     return YES;
+}
+
+- (BOOL)streamsUnsizedMP3AtURL:(NSURL *)url {
+    return NO;
 }
 
 - (NSURL *)budgetRootURL {
@@ -419,9 +425,9 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
     NSString *key = VibeComparablePath(url.path);
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:self.streamedTagWait];
     [_streamsCondition lock];
-    CloudFileAvailability *stream = _streams[key];
+    CloudFileAvailability *stream = _fetching[key].stream;
     while (!stream && _fetching[key] && [_streamsCondition waitUntilDate:deadline]) {
-        stream = _streams[key];
+        stream = _fetching[key].stream;
     }
     [_streamsCondition unlock];
     if (!stream) {
@@ -535,7 +541,7 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
 - (CloudFileAvailability *)availabilityForURL:(NSURL *)url {
     NSString *key = VibeComparablePath(url.path);
     [_streamsCondition lock];
-    CloudFileAvailability *availability = _streams[key];
+    CloudFileAvailability *availability = _fetching[key].stream;
     [_streamsCondition unlock];
     return availability;
 }
@@ -658,14 +664,14 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
         if (!headKnown) {
             // Only the MP3 decoder can walk frames without a known end. A WAV,
             // M4A, or AAC file named .mp3 opens only once it is whole.
-            BOOL unknown = size < 0, named = [url.pathExtension.lowercaseString isEqual:@"mp3"];
-            if (unknown && named && written < kMP3StartBytes) return;
-            CloudFileAvailability *made = unknown && !(named && VibePartStartsAsMP3(part)) ? nil
+            BOOL unknown = size < 0;
+            BOOL unsizedMP3 = unknown && [url.pathExtension.lowercaseString isEqual:@"mp3"]
+                    && [self streamsUnsizedMP3AtURL:url];
+            if (unsizedMP3 && written < kMP3StartBytes) return;
+            CloudFileAvailability *made = unknown && !(unsizedMP3 && VibePartStartsAsMP3(part)) ? nil
                     : [[CloudFileAvailability alloc] initWithPartURL:part size:unknown ? UINT64_MAX : (uint64_t)size];
             [self->_streamsCondition lock];
-            if (made) {
-                self->_streams[key] = made;
-            }
+            fetch.stream = made;
             stream = made;
             headKnown = YES;
             headVersion = version;
@@ -710,9 +716,6 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
         if (!downloadError) [stream noteSize:stream.writtenBytes];
         [stream finishWithError:downloadError];
         [self->_streamsCondition lock];
-        if (stream && self->_streams[key] == stream) {
-            [self->_streams removeObjectForKey:key];
-        }
         fetch.failure = downloadError;
         fetch.finished = YES;
         fetch.cancel = nil;
@@ -720,6 +723,9 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
         [self->_fetching removeObjectForKey:key];
         [self->_streamsCondition broadcast];
         [self->_streamsCondition unlock];
+        if (!downloadError) {
+            LogInfo(@"%@: downloaded %@ in %.1fs", self.logName, name, CFAbsoluteTimeGetCurrent() - start);
+        }
         // The reader can open the file now. Finish this budget pass before
         // the next install, so an older pass never protects the wrong song.
         if (!downloadError) {

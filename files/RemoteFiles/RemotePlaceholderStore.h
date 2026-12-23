@@ -74,7 +74,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 // CloudFileMaterializer's streaming lookup: the availability of url's fetch
 // from its first response until it has finished, after the install or the
-// failure. Nil otherwise. MP3 can stream with an unknown size. Any thread.
+// failure. Nil otherwise, and for a response naming no size unless the store
+// streams unsized MP3s (streamsUnsizedMP3AtURL:). Any thread.
 - (nullable CloudFileAvailability *)availabilityForURL:(NSURL *)url;
 
 // CloudFileMaterializer's remote read: bytes of the file a placeholder stands

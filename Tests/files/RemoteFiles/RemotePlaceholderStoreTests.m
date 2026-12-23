@@ -43,6 +43,7 @@ static NSURL *NoRoot(void) {
 @property (atomic, copy) NSDictionary<NSString *, NSURL *> *targets;
 @property (atomic) BOOL readsByRange;
 @property (atomic) BOOL unknownSize;
+@property (atomic) BOOL streamsUnsizedMP3;
 @property (atomic, readonly) NSArray<NSNumber *> *reportedTotals;
 @end
 
@@ -65,6 +66,10 @@ static NSURL *NoRoot(void) {
 
 - (BOOL)readsByRangeAtURL:(NSURL *)url {
     return self.readsByRange;
+}
+
+- (BOOL)streamsUnsizedMP3AtURL:(NSURL *)url {
+    return self.streamsUnsizedMP3 || [super streamsUnsizedMP3AtURL:url];
 }
 
 // A CUE sheet is kept whole, as a subclass keeps the playlists it reads.
@@ -346,8 +351,31 @@ static NSData *BytesStarting(const char *head, NSUInteger length) {
     return bytes;
 }
 
+- (void)testAnUnknownLengthMP3DownloadsWholeUnlessTheStoreStreamsIt {
+    _store.unknownSize = YES;
+    _store.readsByRange = NO;
+    NSData *bytes = BytesStarting("ID3", 3);
+    NSURL *url = [self placeholder:@"whole.mp3" bytes:bytes];
+    dispatch_semaphore_t gate = [self stallStreamOf:@"whole.mp3"];
+    FetchExpectations fetch = [self startFetch:url fetched:^(BOOL ok, NSError *error) {
+        XCTAssertTrue(ok);
+    } cancel:nil];
+    fetch.readable.inverted = YES;
+    NSURL *part = [PlaceholderFiles remotePlaceholderPartURL:url];
+    [self waitUntil:^BOOL{
+        return [part checkResourceIsReachableAndReturnError:NULL]
+                && [NSData dataWithContentsOfURL:part].length >= kStallBytes;
+    }];
+    XCTAssertNil([_store availabilityForURL:url]);
+    dispatch_semaphore_signal(gate);
+    [self waitForExpectations:@[fetch.returned] timeout:VIBE_TEST_HANG_TIMEOUT];
+    [self waitForExpectations:@[fetch.readable] timeout:0.01];
+    XCTAssertEqualObjects([NSData dataWithContentsOfURL:url], bytes);
+}
+
 - (void)testAnUnknownLengthMP3PublishesItsHeadAndSettlesItsSize {
     _store.unknownSize = YES;
+    _store.streamsUnsizedMP3 = YES;
     _store.readsByRange = NO;
     NSData *bytes = BytesStarting("ID3", 3);
     NSURL *url = [self placeholder:@"a.mp3" bytes:bytes];
@@ -367,6 +395,7 @@ static NSData *BytesStarting(const char *head, NSUInteger length) {
 // that is something else failed to open.
 - (void)testOnlyARealMP3StreamsWithoutALength {
     _store.unknownSize = YES;
+    _store.streamsUnsizedMP3 = YES;
     _store.readsByRange = NO;
     NSDictionary<NSString *, NSData *> *files = @{
         @"frame.mp3": BytesStarting("\xFF\xFB\x90", 3),
@@ -655,6 +684,21 @@ static NSData *BytesStarting(const char *head, NSUInteger length) {
     XCTAssertEqual([self measuredDownloads], 3);
     XCTAssertTrue(IsPlaceholder(one), @"the oldest went back");
     XCTAssertEqualObjects(_store.reportedTotals.lastObject, @3);
+}
+
+- (void)testAStampedDownloadIsEvictedLast {
+    NSData *bytes = [NSData dataWithBytes:"12345" length:5];
+    NSURL *one = [self placeholder:@"one.flac" bytes:bytes];
+    NSURL *two = [self placeholder:@"two.flac" bytes:bytes];
+    XCTAssertTrue([self fetch:one]);
+    XCTAssertTrue([self fetch:two]);
+    // The pass after the second fetch protects that file. Let it end first.
+    XCTAssertEqual([self measuredDownloads], 10);
+    [RemotePlaceholderStore stampDownloadAtURL:one usedAt:NSDate.date.timeIntervalSince1970 + 60];
+    _store.downloadBudget = 5;
+    XCTAssertEqual([self measuredDownloads], 5);
+    XCTAssertFalse(IsPlaceholder(one));
+    XCTAssertTrue(IsPlaceholder(two));
 }
 
 - (void)testLegacyDownloadWithoutAnEntryStampUsesItsLocalChangeDate {
