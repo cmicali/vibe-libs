@@ -32,7 +32,7 @@ Without `readProperties`, no audio properties are parsed. The art read never use
 
 **With a `VibeTagByteRangeRead`, the wrapper reads the file's bytes through the caller's block instead of from disk.** The caller passes the file's length too. `media/Metadata` passes one for a remote placeholder, a file whose bytes are on a server, so its tags and art are read without downloading the song. The block runs on the reading thread and blocks.
 
-`VibeRangedStream` fetches 64 KiB blocks, one request per run of missing blocks, and keeps them for the stream's life. A metadata read prefetches 128 KiB at the head, leaving another 128 KiB for tail blocks under a 256 KiB budget. An artwork read prefetches 384 KiB so nearby art costs no second request. Later requests follow the parser's reads. A tail read can therefore fetch the file's end alone. A server must honor ranges, or the reader the app passes must skip to the offset itself.
+`VibeRangedStream` fetches 64 KiB blocks, one request per run of missing blocks, and keeps them for the stream's life. The first read fetches up to 384 KiB, so nearby art costs no second request. Later requests follow the parser's reads. A tail read can therefore fetch the file's end alone. A server must honor ranges, or the reader the app passes must skip to the offset itself.
 
 **TRAP: a failed or short fetch throws.** The parse's `try` turns it into a failed parse. Returning short would let TagLib build a tag from bytes that were never read.
 

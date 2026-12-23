@@ -76,25 +76,6 @@
     return url;
 }
 
-- (void)testRangedMetadataLeavesRoomForTheTailInA256KiBBudget {
-    NSURL *url = [self write:@"mp3"];
-    NSData *frames = [NSData dataWithContentsOfURL:url];
-    NSMutableData *song = [NSMutableData data];
-    for (NSUInteger i = 0; i < 64; i++) [song appendData:frames];
-    __block uint64_t fetched = 0;
-    VibeTagByteRangeRead read = ^NSData *(NSURL *source, uint64_t offset, uint64_t length, NSError **error) {
-        fetched += length;
-        return [song subdataWithRange:NSMakeRange(offset, length)];
-    };
-    TagLibAudioFile file(url.fileSystemRepresentation, true, read, song.length);
-    XCTAssertFalse(file.isNull());
-    XCTAssertTrue(file.file() && file.file()->audioProperties());
-    // An unaligned 64 KiB tail spans two blocks.
-    file.stream()->seek(-64 * 1024, TagLib::IOStream::End);
-    XCTAssertEqual(file.stream()->readBlock(64 * 1024).size(), 64u * 1024);
-    XCTAssertLessThanOrEqual(fetched, 256u * 1024);
-}
-
 #pragma mark - Detection
 
 static VibeAudioFileFormat Detected(NSURL *url) {

@@ -69,9 +69,8 @@ public:
 // build a tag from bytes that were never read.
 class VibeRangedStream : public TagLib::IOStream {
 public:
-    VibeRangedStream(NSURL *url, VibeTagByteRangeRead read, TagLib::offset_t length, bool readProperties)
-        : _url(url), _read(read), _length(length), _headBlocks(readProperties ? 2 : 6),
-          _name(url.path.UTF8String ?: "") {}
+    VibeRangedStream(NSURL *url, VibeTagByteRangeRead read, TagLib::offset_t length)
+        : _url(url), _read(read), _length(length), _name(url.path.UTF8String ?: "") {}
 
     ~VibeRangedStream() override {
         if (_requests > 0) {
@@ -122,6 +121,8 @@ public:
 
 private:
     static constexpr TagLib::offset_t kBlockSize = 64 * 1024;
+    // Fetch the first 384 KiB together to avoid another request for nearby art.
+    static constexpr TagLib::offset_t kHeadBlocks = 6;
 
     // One request from the first missing block to the last, so a tag read
     // in one readBlock is one round trip.
@@ -134,7 +135,7 @@ private:
             return;
         }
         if (first == 0) {
-            last = MAX(last, MIN(_headBlocks, (_length + kBlockSize - 1) / kBlockSize) - 1);
+            last = MAX(last, MIN(kHeadBlocks, (_length + kBlockSize - 1) / kBlockSize) - 1);
         }
         TagLib::offset_t from = first * kBlockSize;
         TagLib::offset_t to = MIN((last + 1) * kBlockSize, _length);
@@ -156,9 +157,6 @@ private:
     NSURL *_url;
     VibeTagByteRangeRead _read;
     TagLib::offset_t _length;
-    // Prefetch two blocks for metadata so the caller can also read the tail.
-    // Artwork reads fetch six blocks to pick up nearby pictures in one request.
-    const TagLib::offset_t _headBlocks;
     std::string _name;
     TagLib::offset_t _position = 0;
     std::map<TagLib::offset_t, TagLib::ByteVector> _blocks;
@@ -226,10 +224,10 @@ namespace {
 
 // The stream a parse reads: the file, or its bytes through the caller's reader.
 static std::unique_ptr<TagLib::IOStream> VibeOpenTagStream(const char *path, VibeTagByteRangeRead rangeRead,
-                                                           uint64_t rangeLength, bool writable, bool readProperties) {
+                                                           uint64_t rangeLength, bool writable) {
     if (rangeRead) {
         NSURL *url = [NSURL fileURLWithPath:@(path) isDirectory:NO];
-        return std::make_unique<VibeRangedStream>(url, rangeRead, (TagLib::offset_t)rangeLength, readProperties);
+        return std::make_unique<VibeRangedStream>(url, rangeRead, (TagLib::offset_t)rangeLength);
     }
     if (writable) {
         return std::make_unique<VibeCheckedFileStream>(path);
@@ -250,7 +248,7 @@ void VibeInstallTagLibDebugListener(void) {
 
 TagLibAudioFile::TagLibAudioFile(const char *path, bool readProperties, VibeTagByteRangeRead rangeRead,
                                  uint64_t rangeLength, bool writable)
-    : _stream(VibeOpenTagStream(path, rangeRead, rangeLength, writable, readProperties)) {
+    : _stream(VibeOpenTagStream(path, rangeRead, rangeLength, writable)) {
     VibeInstallInfoStringHandler();
     if (!_stream->isOpen()) {
         return;
