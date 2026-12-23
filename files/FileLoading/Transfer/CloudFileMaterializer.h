@@ -33,8 +33,8 @@ NS_ASSUME_NONNULL_BEGIN
 // holds its bytes.
 // onCancel hands over the block -cancel runs, from any thread; a cancel that
 // came first runs it at once. Only the last reader to cancel stops the
-// transfer. onReadable, when given, is called at most once from a backend
-// thread and so must return at once, when the
+// transfer. onReadable, when given, is called at most once, from the
+// transfer's own thread and so must return at once, when the
 // file can be opened before it is complete: availabilityForURL: answers it
 // and enough of its head is written. A file that completes first never calls
 // it, and the return still says whether the transfer completed.

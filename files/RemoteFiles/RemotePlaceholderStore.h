@@ -64,9 +64,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 // CloudFileMaterializer's remote fetch: blocks until url's bytes have
 // replaced its placeholder, the part file they stream into readable through
-// availabilityForURL: meanwhile. Concurrent callers share a writer. Each
-// gets onReadable on the delivery queue or, if already readable, the
-// joining thread. Only the last cancel stops the transfer. Background threads only.
+// availabilityForURL: meanwhile. onReadable as CloudFileRemoteFetch says, on
+// the client's delivery queue, never after this returns. Concurrent callers
+// share a writer, and only the last cancel stops the transfer. A cancel stops
+// its own caller's onReadable unless it already runs. Background threads only.
 - (BOOL)fetchPlaceholderAtURL:(NSURL *)url
                    onReadable:(nullable dispatch_block_t)onReadable
                      onCancel:(void (^)(dispatch_block_t cancel))onCancel

@@ -59,7 +59,10 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
 @interface VibeRemoteFetch : NSObject
 @property (nonatomic) NSUInteger readers;
 @property (nonatomic) BOOL readable;
+// Each reader's onReadable until it is called, and the readers whose block
+// runs now. A reader's fetch never returns while its block runs.
 @property (nonatomic) NSMutableDictionary<NSUUID *, dispatch_block_t> *callbacks;
+@property (nonatomic) NSMutableSet<NSUUID *> *calling;
 @property (nonatomic) BOOL finished;
 @property (nonatomic) NSError *failure;
 @property (nonatomic, copy) dispatch_block_t cancel;
@@ -592,12 +595,13 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
     if (start) {
         _fetching[key] = fetch = [VibeRemoteFetch new];
         fetch.callbacks = [NSMutableDictionary dictionary];
+        fetch.calling = [NSMutableSet set];
     }
     fetch.readers++;
-    BOOL ready = fetch.readable;
-    if (onReadable && !ready) fetch.callbacks[reader] = [onReadable copy];
+    if (onReadable) fetch.callbacks[reader] = [onReadable copy];
+    BOOL ready = onReadable && fetch.readable;
     [_streamsCondition unlock];
-    if (onReadable && ready) onReadable();
+    if (ready) [_client.downloadSession.delegateQueue addOperationWithBlock:^{ [self callReadersOfFetch:fetch]; }];
     if (start) {
         dispatch_block_t cancel = [self startFetch:fetch target:target url:url key:key];
         [_streamsCondition lock];
@@ -608,12 +612,31 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
     }
 
     [_streamsCondition lock];
-    while (!fetch.finished && (!left || !fetch.readers)) [_streamsCondition wait];
+    while ((!fetch.finished && (!left || !fetch.readers)) || [fetch.calling containsObject:reader]) {
+        [_streamsCondition wait];
+    }
     NSError *failure = fetch.failure;
     [_streamsCondition unlock];
     if (left && !failure) failure = [_client errorWithCode:VibeHTTPErrorCancelled description:@"cancelled"];
     if (error && failure) *error = failure;
     return !failure;
+}
+
+// The client's delivery queue. Each block is taken as it is called, so one
+// whose reader left first, or whose fetch finished, is never called.
+- (void)callReadersOfFetch:(VibeRemoteFetch *)fetch {
+    [_streamsCondition lock];
+    for (NSUUID *reader; (reader = fetch.callbacks.keyEnumerator.nextObject);) {
+        dispatch_block_t callback = fetch.callbacks[reader];
+        [fetch.callbacks removeObjectForKey:reader];
+        [fetch.calling addObject:reader];
+        [_streamsCondition unlock];
+        callback();
+        [_streamsCondition lock];
+        [fetch.calling removeObject:reader];
+        [_streamsCondition broadcast];
+    }
+    [_streamsCondition unlock];
 }
 
 - (dispatch_block_t)startFetch:(VibeRemoteFetch *)fetch target:(id)target url:(NSURL *)url key:(NSString *)key {
@@ -695,12 +718,10 @@ static BOOL VibePartStartsAsMP3(NSURL *part) {
                     written, stream.size, CFAbsoluteTimeGetCurrent() - start);
             [self->_streamsCondition lock];
             fetch.readable = YES;
-            NSArray *callbacks = fetch.callbacks.allValues;
-            fetch.callbacks = nil;
             [self->_streamsCondition unlock];
-            // Publish synchronously before the next chunk or the install.
-            // A reader joining later sees the flag and publishes itself.
-            for (dispatch_block_t callback in callbacks) callback();
+            // Before the next chunk or the install. A reader joining later
+            // sees the flag and queues its own call.
+            [self callReadersOfFetch:fetch];
         }
     } completion:^(NSError *downloadError) {
         if (cancelTail) {

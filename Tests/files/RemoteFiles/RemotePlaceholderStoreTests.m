@@ -345,6 +345,167 @@ typedef struct {
     [self waitForExpectations:@[first.returned] timeout:VIBE_TEST_HANG_TIMEOUT];
 }
 
+// Waits until `count` readers of url have joined.
+- (void)waitForReaders:(NSUInteger)count of:(NSURL *)url {
+    NSCondition *condition = [_store valueForKey:@"_streamsCondition"];
+    __block NSUInteger readers = 0;
+    [self waitUntil:^BOOL {
+        [condition lock];
+        id fetch = [[self->_store valueForKey:@"_fetching"] allValues].firstObject;
+        readers = [[fetch valueForKey:@"readers"] unsignedIntegerValue];
+        [condition unlock];
+        return readers == count;
+    }];
+    XCTAssertEqual(readers, count);
+}
+
+// A fetch whose onReadable is `readable`. Answers its return, and hands its
+// cancel to `cancel` before it can wait.
+- (XCTestExpectation *)startFetch:(NSURL *)url readable:(dispatch_block_t)readable
+                           cancel:(void (^)(dispatch_block_t cancel))cancel
+                          fetched:(void (^)(BOOL fetched, NSError *error))fetched {
+    XCTestExpectation *returned = [self expectationWithDescription:@"fetch returned"];
+    TestPlaceholderStore *store = _store;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSError *error = nil;
+        BOOL answer = [store fetchPlaceholderAtURL:url onReadable:readable onCancel:cancel error:&error];
+        fetched(answer, error);
+        [returned fulfill];
+    });
+    return returned;
+}
+
+// A file whose download stops past readable until `gate`, and whose first
+// bytes reach the store only at `join`: the delivery queue is held till then.
+- (NSURL *)placeholderHeldForReaders:(dispatch_semaphore_t *)join gate:(dispatch_semaphore_t *)gate {
+    _store.readsByRange = NO;
+    NSURL *url = [self placeholder:@"a.flac" bytes:PatternBytes(1024 * 1024)];
+    *gate = [self gate];
+    [_stub queueStep:[HTTPStubStep stallAfter:kStallBytes gate:*gate] forPath:@"/a.flac"];
+    dispatch_semaphore_t joined = *join = [self gate];
+    [_client.downloadSession.delegateQueue addOperationWithBlock:^{
+        dispatch_semaphore_wait(joined, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(VIBE_TEST_GATE_TIMEOUT * NSEC_PER_SEC)));
+    }];
+    return url;
+}
+
+- (void)testEveryReaderIsToldOnTheDeliveryQueue {
+    dispatch_semaphore_t joined, gate;
+    NSURL *url = [self placeholderHeldForReaders:&joined gate:&gate];
+    NSOperationQueue *delivery = _client.downloadSession.delegateQueue;
+    NSMutableArray<XCTestExpectation *> *told = [NSMutableArray array], *returned = [NSMutableArray array];
+    void (^join)(void) = ^{
+        XCTestExpectation *readable = [self expectationWithDescription:@"readable"];
+        [told addObject:readable];
+        [returned addObject:[self startFetch:url readable:^{
+            XCTAssertEqual(NSOperationQueue.currentQueue, delivery);
+            [readable fulfill];
+        } cancel:^(dispatch_block_t cancel) {} fetched:^(BOOL ok, NSError *error) {
+            XCTAssertTrue(ok, @"%@", error);
+        }]];
+    };
+    join();
+    join();
+    [self waitForReaders:2 of:url];
+    dispatch_semaphore_signal(joined);
+    [self waitForExpectations:told timeout:VIBE_TEST_HANG_TIMEOUT];
+    [told removeAllObjects];
+    join(); // the file is readable already
+    [self waitForExpectations:told timeout:VIBE_TEST_HANG_TIMEOUT];
+    dispatch_semaphore_signal(gate);
+    [self waitForExpectations:returned timeout:VIBE_TEST_HANG_TIMEOUT];
+    XCTAssertEqual([_stub requestsToPath:@"/a.flac"].count, 1u);
+}
+
+// Two readers wait. The first one told holds the delivery queue while the
+// other cancels and returns. The other's block must then never run.
+- (void)testAReaderThatLeavesWhileAnotherIsToldIsNeverTold {
+    dispatch_semaphore_t joined, gate;
+    NSURL *url = [self placeholderHeldForReaders:&joined gate:&gate];
+    dispatch_semaphore_t hold = [self gate];
+    XCTestExpectation *entered = [self expectationWithDescription:@"a reader is told"];
+    NSArray<NSMutableArray *> *cancels = @[[NSMutableArray array], [NSMutableArray array]];
+    __block _Atomic int told = 0, first = -1;
+    __block _Atomic int succeeded = 0;
+    NSMutableArray<XCTestExpectation *> *returned = [NSMutableArray array];
+    for (int i = 0; i < 2; i++) {
+        [returned addObject:[self startFetch:url readable:^{
+            if (atomic_fetch_add(&told, 1) > 0) return;
+            atomic_store(&first, i);
+            [entered fulfill];
+            dispatch_semaphore_wait(hold, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(VIBE_TEST_GATE_TIMEOUT * NSEC_PER_SEC)));
+        } cancel:^(dispatch_block_t cancel) {
+            [cancels[(NSUInteger)i] addObject:cancel];
+        } fetched:^(BOOL ok, NSError *error) {
+            if (ok) atomic_fetch_add(&succeeded, 1);
+            else XCTAssertEqual(error.code, VibeHTTPErrorCancelled);
+        }]];
+    }
+    [self waitForReaders:2 of:url];
+    dispatch_semaphore_signal(joined);
+    [self waitForExpectations:@[entered] timeout:VIBE_TEST_HANG_TIMEOUT];
+    NSUInteger other = atomic_load(&first) == 0 ? 1 : 0;
+    ((dispatch_block_t)cancels[other].firstObject)();
+    [self waitForExpectations:@[returned[other]] timeout:VIBE_TEST_HANG_TIMEOUT];
+    dispatch_semaphore_signal(hold);
+    dispatch_semaphore_signal(gate);
+    [self waitForExpectations:@[returned[1 - other]] timeout:VIBE_TEST_HANG_TIMEOUT];
+    XCTAssertEqual(atomic_load(&told), 1, @"told after it returned");
+    XCTAssertEqual(atomic_load(&succeeded), 1);
+}
+
+// A reader that cancels while its own block runs returns only after it.
+- (void)testAFetchNeverReturnsWhileItsReaderIsBeingTold {
+    dispatch_semaphore_t joined, gate;
+    NSURL *url = [self placeholderHeldForReaders:&joined gate:&gate];
+    dispatch_semaphore_t hold = [self gate];
+    XCTestExpectation *entered = [self expectationWithDescription:@"told"];
+    __block dispatch_block_t leave = nil;
+    __block _Atomic bool ended = false;
+    XCTestExpectation *stays = [self startFetch:url readable:nil cancel:^(dispatch_block_t cancel) {}
+                                       fetched:^(BOOL ok, NSError *error) { XCTAssertTrue(ok, @"%@", error); }];
+    [self waitForReaders:1 of:url];
+    XCTestExpectation *leaves = [self startFetch:url readable:^{
+        [entered fulfill];
+        dispatch_semaphore_wait(hold, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(VIBE_TEST_GATE_TIMEOUT * NSEC_PER_SEC)));
+        atomic_store(&ended, true);
+    } cancel:^(dispatch_block_t cancel) { leave = cancel; } fetched:^(BOOL ok, NSError *error) {
+        XCTAssertFalse(ok);
+        XCTAssertTrue(atomic_load(&ended), @"returned while its block ran");
+    }];
+    [self waitForReaders:2 of:url];
+    dispatch_semaphore_signal(joined);
+    [self waitForExpectations:@[entered] timeout:VIBE_TEST_HANG_TIMEOUT];
+    leave();
+    usleep(50000); // a fetch that does not wait returns well within this
+    dispatch_semaphore_signal(hold);
+    dispatch_semaphore_signal(gate);
+    [self waitForExpectations:@[leaves, stays] timeout:VIBE_TEST_HANG_TIMEOUT];
+}
+
+// The last reader cancels before the file is readable. It is told nothing,
+// returns once, and leaves the next reader a fetch of its own.
+- (void)testTheLastReaderLeavingIsToldNothingAndReturnsOnce {
+    dispatch_semaphore_t joined, gate;
+    NSURL *url = [self placeholderHeldForReaders:&joined gate:&gate];
+    __block dispatch_block_t leave = nil;
+    __block _Atomic int told = 0;
+    XCTestExpectation *left = [self startFetch:url readable:^{ atomic_fetch_add(&told, 1); }
+                                       cancel:^(dispatch_block_t cancel) { leave = cancel; }
+                                      fetched:^(BOOL ok, NSError *error) {
+        XCTAssertFalse(ok);
+        XCTAssertEqual(error.code, VibeHTTPErrorCancelled);
+    }];
+    [self waitForReaders:1 of:url];
+    leave();
+    leave();
+    dispatch_semaphore_signal(joined);
+    [self waitForExpectations:@[left] timeout:VIBE_TEST_HANG_TIMEOUT];
+    XCTAssertFalse([_store isFetchingURL:url]);
+    XCTAssertTrue([self fetch:url]);
+    XCTAssertEqual(atomic_load(&told), 0);
+}
+
 static NSData *BytesStarting(const char *head, NSUInteger length) {
     NSMutableData *bytes = [PatternBytes(1024 * 1024) mutableCopy];
     [bytes replaceBytesInRange:NSMakeRange(0, length) withBytes:head];
