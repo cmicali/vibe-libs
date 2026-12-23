@@ -11,6 +11,12 @@
 #import "NSImage+Util.h"
 #import "NSURL+Hash.h"
 
+// A field for a password, by its cell, which any text field can take. No dump
+// reads one or looks under it, where its field editor is.
+static BOOL VibeViewIsSecure(NSView *view) {
+    return [view isKindOfClass:NSTextField.class] && [((NSTextField *)view).cell isKindOfClass:NSSecureTextFieldCell.class];
+}
+
 static NSDictionary *VibeViewDictionary(NSView *view) {
     NSMutableDictionary *node = [NSMutableDictionary dictionary];
     node[@"class"] = view.className;
@@ -31,7 +37,9 @@ static NSDictionary *VibeViewDictionary(NSView *view) {
     if (view.subviews.count) {
         NSMutableArray *subviews = [NSMutableArray array];
         for (NSView *subview in view.subviews) {
-            [subviews addObject:VibeViewDictionary(subview)];
+            if (!VibeViewIsSecure(subview)) {
+                [subviews addObject:VibeViewDictionary(subview)];
+            }
         }
         node[@"subviews"] = subviews;
     }
@@ -139,7 +147,7 @@ static NSArray<NSView *> *VibeDebugShownViewsUnder(NSView *root) {
     while (views.count) {
         NSView *view = views.firstObject;
         [views removeObjectAtIndex:0];
-        if (!view.hidden) {
+        if (!view.hidden && !VibeViewIsSecure(view)) {
             [shown addObject:view];
             [views addObjectsFromArray:view.subviews];
         }

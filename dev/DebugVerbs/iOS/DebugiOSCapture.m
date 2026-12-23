@@ -49,7 +49,11 @@ static NSDictionary *VibeViewDictionary(UIView *view) {
     if (view.subviews.count) {
         NSMutableArray *subviews = [NSMutableArray array];
         for (UIView *subview in view.subviews) {
-            [subviews addObject:VibeViewDictionary(subview)];
+            // A field for a password is left out, with what is under it.
+            if (![subview respondsToSelector:@selector(isSecureTextEntry)]
+                || !((id<UITextInputTraits>)subview).isSecureTextEntry) {
+                [subviews addObject:VibeViewDictionary(subview)];
+            }
         }
         node[@"subviews"] = subviews;
     }
