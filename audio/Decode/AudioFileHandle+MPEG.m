@@ -107,6 +107,20 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
 
 @implementation AudioFileHandle (MPEG)
 
+// Takes the data's end once it is known, when the data ends at or before `at`.
+// A transfer of no stated size (_mpegDataEnd INT64_MAX) waits here for the
+// byte at `at`, or for its end. Any other stream knows its end already.
+// TRAP: whatever compares a place with _mpegDataEnd asks this first. Against
+// INT64_MAX a cut frame counted as whole, and its decode failed the read.
+- (void)findMPEGEndBy:(SInt64)at {
+    uint8_t byte;
+    UInt32 got = 0;
+    if (_mpegDataEnd == INT64_MAX && VibeHandleRead((__bridge void *)self, at, 1, &byte, &got) != noErr && !_waitError
+            && _availability.size <= INT64_MAX) {
+        _mpegDataEnd = (SInt64)_availability.size;
+    }
+}
+
 // A header of the stream at `at`, or any header while no stream is known
 // (_mpegFixed 0). A read that waited and lost reads as none.
 - (BOOL)mpegHeaderAt:(SInt64)at frame:(VibeMPEGFrame *)frame {
@@ -120,6 +134,7 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
 // header of the stream whose own frame another header follows.
 - (BOOL)mpegFreeFrameEndsAt:(SInt64)next {
     VibeMPEGFrame other, third;
+    [self findMPEGEndBy:next];
     if (next == _mpegDataEnd) {
         return YES;
     }
@@ -127,6 +142,7 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
         return NO;
     }
     SInt64 after = next + other.bytes;
+    [self findMPEGEndBy:after];
     return other.bytes == 0 || after == _mpegDataEnd || [self mpegHeaderAt:after frame:&third];
 }
 
@@ -144,6 +160,7 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
     }
     if (frame->bytes == 0) {
         uint8_t window[4 + DRMP3_MAX_FREE_FORMAT_FRAME_SIZE + 1];
+        [self findMPEGEndBy:at + frame->padding + DRMP3_MAX_FREE_FORMAT_FRAME_SIZE];
         SInt64 limit = MIN(at + frame->padding + DRMP3_MAX_FREE_FORMAT_FRAME_SIZE, _mpegDataEnd);
         UInt32 got = 0;
         if (VibeHandleRead((__bridge void *)self, at, (UInt32)MIN((SInt64)sizeof window, limit - at + 1), window, &got) != noErr) {
@@ -154,6 +171,10 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
                 frame->bytes = (UInt32)(next - at);
             }
         }
+    }
+    [self findMPEGEndBy:at + frame->bytes - 1];
+    if (_waitError && _mpegDataEnd == INT64_MAX) {
+        return NO; // it may be cut
     }
     return frame->bytes > 4 && at + frame->bytes <= _mpegDataEnd;
 }
@@ -168,6 +189,14 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
     if (VibeHandleRead((__bridge void *)self, at, sizeof h, h, &got) != noErr || got < 3) {
         return 0;
     }
+    BOOL lyrics = got >= 8 && memcmp(h, "LYRICSBE", 8) == 0;
+    if (_mpegDataEnd == INT64_MAX) {
+        // Lyrics3 runs to the data's end, which only the whole transfer tells.
+        if (lyrics && !VibeHandleAwaitWhole(self, YES)) {
+            return 0;
+        }
+        [self findMPEGEndBy:lyrics ? (SInt64)_availability.writtenBytes : at + got];
+    }
     SInt64 left = _mpegDataEnd - at, bytes = 0;
     if (memcmp(h, "TAG", 3) == 0) {
         bytes = 128;
@@ -175,7 +204,7 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
         bytes = got >= 10 ? VibeID3v2TagBytes(h) : left;
     } else if (got == sizeof h && memcmp(h, "APETAGEX", 8) == 0) {
         bytes = 32 + (SInt64)OSReadLittleInt32(h, 12);
-    } else if (got >= 8 && memcmp(h, "LYRICSBE", 8) == 0) {
+    } else if (lyrics) {
         bytes = left;
     }
     return MIN(bytes, left);
@@ -187,6 +216,7 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
 - (BOOL)mpegFramesChainFrom:(SInt64)at {
     VibeMPEGFrame frame;
     for (int n = 0; n < kVibeMPEGSyncFrames; n++) {
+        [self findMPEGEndBy:at];
         if (at == _mpegDataEnd || (n > 0 && [self mpegTagBytesAt:at] > 0)) {
             return n > 0;
         }

@@ -721,6 +721,85 @@ static NSData *VibeLongUnsizedWavPack(NSData *fixture, NSUInteger blocks) {
     [self assertPCM:pcm equals:reference context:@"unknown length"];
 }
 
+// Decodes `bytes` as a transfer of no known size delivers them, in steps of
+// several sizes, and expects the complete file's samples and length. The last
+// bytes land before the size does, as a store reports them.
+- (void)assertUnsizedMP3:(NSData *)bytes decodesAsTheWholeFileNamed:(NSString *)name {
+    NSURL *source = [self sourceNamed:name];
+    XCTAssertTrue([bytes writeToURL:source atomically:YES]);
+    NSData *reference = [self referenceOf:source from:0 frames:INT64_MAX];
+    AVAudioFramePosition length = [self openWhole:source].length;
+    for (NSNumber *step in @[@0, @4096, @(bytes.length)]) {
+        NSString *context = [NSString stringWithFormat:@"%@, step %@", name, step];
+        VibeGrowingFile *file = [self stream:source prefix:32 * 1024 window:0 unknownSize:YES];
+        __block AudioFileHandle *handle = nil;
+        __block NSData *pcm = nil;
+        __block NSError *failure = nil;
+        [self drive:file write:^{
+            [file writeTo:file.blockedEnd + step.unsignedLongLongValue];
+            if (file.written == file.bytes.length) {
+                [file.availability noteSize:file.bytes.length];
+                [file complete];
+            }
+        } reader:^{
+            NSError *error = nil;
+            handle = [[AudioFileHandle alloc] initForReading:file.url error:&error];
+            pcm = handle ? VibeDecode(handle, 4096, INT64_MAX, &error) : nil;
+            failure = error;
+        }];
+        XCTAssertNil(failure, @"%@", context);
+        XCTAssertFalse(handle.lengthIsEstimated, @"%@", context);
+        XCTAssertEqual(handle.length, length, @"%@", context);
+        [self assertPCM:pcm equals:reference context:context];
+    }
+}
+
+static NSData *VibeID3v1Tag(void) {
+    NSMutableData *tag = [NSMutableData dataWithLength:128];
+    memcpy(tag.mutableBytes, "TAG", 3);
+    return tag;
+}
+
+static NSData *VibeMP3Joined(NSData *mp3, NSData *tail) {
+    NSMutableData *joined = [mp3 mutableCopy];
+    [joined appendData:tail];
+    return joined;
+}
+
+- (void)testAnUnsizedMP3EndingInALyrics3TagDecodesAsTheWholeFile {
+    NSData *lyrics = [@"LYRICSBEGININD0000200LYR00005hello000034LYRICS200" dataUsingEncoding:NSASCIIStringEncoding];
+    NSData *mp3 = VibeMP3Joined(VibeMP3OfNoise(100, YES), lyrics);
+    [self assertUnsizedMP3:mp3 decodesAsTheWholeFileNamed:@"lyrics.mp3"];
+    [self assertUnsizedMP3:VibeMP3Joined(mp3, VibeID3v1Tag()) decodesAsTheWholeFileNamed:@"lyrics-id3v1.mp3"];
+}
+
+- (void)testAnUnsizedMP3EndingInAnID3v1TagDecodesAsTheWholeFile {
+    [self assertUnsizedMP3:VibeMP3Joined(VibeMP3OfNoise(100, YES), VibeID3v1Tag()) decodesAsTheWholeFileNamed:@"id3v1.mp3"];
+}
+
+// An ID3v2 header cut by the file's end.
+- (void)testAnUnsizedMP3EndingInACutID3v2TagDecodesAsTheWholeFile {
+    [self assertUnsizedMP3:VibeMP3Joined(VibeMP3OfNoise(100, YES), [NSData dataWithBytes:"ID3\4" length:5])
+ decodesAsTheWholeFileNamed:@"cut-id3v2.mp3"];
+}
+
+// Cut by a byte, in the middle of a frame, inside its header, and after it.
+- (void)testAnUnsizedMP3CutInItsLastFrameDecodesAsTheWholeFile {
+    NSData *whole = VibeMP3OfNoise(100, YES);
+    for (NSNumber *cut in @[@1, @500, @1030, @1042]) {
+        [self assertUnsizedMP3:[whole subdataWithRange:NSMakeRange(0, whole.length - cut.unsignedIntegerValue)]
+    decodesAsTheWholeFileNamed:[NSString stringWithFormat:@"cut-%@.mp3", cut]];
+    }
+}
+
+// Two frames after damage chain to the data's end, though no four follow it.
+- (void)testAnUnsizedMP3DamagedNearItsEndDecodesAsTheWholeFile {
+    NSMutableData *mp3 = [VibeMP3OfNoise(100, YES) mutableCopy];
+    NSUInteger tail = VibeMP3OfNoise(97, YES).length;
+    memset((uint8_t *)mp3.mutableBytes + tail, 0, 4);
+    [self assertUnsizedMP3:mp3 decodesAsTheWholeFileNamed:@"damaged.mp3"];
+}
+
 // A headerless MP3 whose head is one rate and the rest another, 320 kbps for
 // its first 80 frames and 128 after: a stream opening inside its head walks
 // one rate, whose count is far short of the file's, and is an estimate all
