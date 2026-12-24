@@ -901,6 +901,50 @@ static bool VibeSectionEntry(const std::vector<float> &high, const std::vector<f
     return true;
 }
 
+// A fill can peak a sixteenth before the downbeat. Once the beat
+// times are settled, let a clear entrance resolve that ambiguity.
+static bool VibeSectionBar(const std::vector<float> &high, const std::vector<float> &low,
+                           const VibeGridLine &line, const VibeBar &bar, double *barTime) {
+    const double period = VibeStepOfTime(line.period);
+    if (low.size() < kConsensusMinimumBars * kBeatsPerBar * period) {
+        return false;
+    }
+    const double bass = VibeMeanEnergy(low), treble = VibeMeanEnergy(high);
+    if (bass <= 0 || treble <= 0) {
+        return false;
+    }
+    const long firstBeat = VibeFirstBeat(line);
+    const double first = line.start + firstBeat * line.period;
+    int votes[kSixteenthsPerBar] = {};
+    VibeSectionVotes(high, low, treble, bass, first, period / 4, votes);
+    const double entry = VibeEnergyEntry(high, low, treble, bass, 0.1) - VibeStepOfTime(first);
+    const long beat = std::lround(entry / period);
+    long place = VibeModulo(beat, kBeatsPerBar);
+    const long at = 4 * place;
+    const int nearby = votes[VibeModulo(at - 1, kSixteenthsPerBar)] + votes[at] + votes[at + 1];
+    const long current = VibeModulo(bar.place - firstBeat, kBeatsPerBar);
+    // A later entrance can be a pickup. Require every window to
+    // support it. At the first fitted beat two windows suffice.
+    const bool aligned = std::fabs(entry - beat * period) <= kConfidenceSpan * period;
+    if (!aligned || nearby < (beat == 0 ? 2 : 4)) {
+        // If the opening was taken for beat one, an exact consensus
+        // can identify a pickup that starts in the first bar.
+        if (current != 0 || beat < 0 || beat >= kBeatsPerBar) {
+            return false;
+        }
+        const long winner = std::max_element(votes, votes + kSixteenthsPerBar) - votes;
+        if (votes[winner] != 4 || winner % 4 != 0) {
+            return false;
+        }
+        place = winner / 4;
+    }
+    if (place == current) {
+        return false;
+    }
+    *barTime = first + place * line.period;
+    return true;
+}
+
 // A line as a grid of one anchor, on its first beat at or after 0. Its bars
 // start on the line's beat at barTime, a time when a bar starts, so the three
 // grids start their bars together. A half-tempo grid whose beats skip
@@ -1108,6 +1152,9 @@ static inline double VibeFilterInput(float sample) {
         onBeats = VibeLowBandOnBeats(low, line, 0.0);
         offBeats = VibeLowBandOnBeats(low, line, 0.5);
         barTime = line.start;
+        barConfidence = kSectionBarConfidence;
+    } else if (!recovered && fit >= kConsensusMinimumConfidence &&
+               VibeSectionBar(_highEnergy, _lowEnergy, line, bar, &barTime)) {
         barConfidence = kSectionBarConfidence;
     }
     const double confidence = beatConfidence(share, onBeats, offBeats);

@@ -322,6 +322,30 @@ static VibeBeatGrid *VibeTestBassEntry(double bpm, double first, double delay) {
     XCTAssertEqual([grid barBeatOfBeat:2], 0);
 }
 
+// The loudest kick falls on beat three. All four section comparisons
+// put the start of the bar two beats later.
+- (void)testSectionChangesKeepTheBeatsWhenThePickupHasTheLoudestKick {
+    VibeTestDrums drums;
+    drums.seconds = 264;
+    std::vector<float> audio((size_t)(drums.seconds * drums.rate), 0.0f);
+    for (long i = 0; drums.timeOfBeat(i) < drums.seconds; i++) {
+        const double level = ((i + 30) / 32) % 2 ? 1 : 0.1;
+        const double at = drums.timeOfBeat(i);
+        drums.add(audio, at, level * 0.4, 60, 0.08);
+        drums.add(audio, at, level * 0.3, 5000, 0.004);
+        if (i % 4 == 0) {
+            drums.add(audio, at, level * 0.8, 90, 0.05);
+        }
+    }
+    VibeBeatGrid *grid = VibeTestGrids(audio, {4096}).firstObject;
+    XCTAssertNotNil(grid);
+    XCTAssertEqualWithAccuracy(grid.finalTempo, drums.bpm, 0.01);
+    XCTAssertEqualWithAccuracy([grid timeOfBeat:0], drums.first, 0.002);
+    XCTAssertEqual([grid barBeatOfBeat:0], 2);
+    XCTAssertEqualWithAccuracy([grid timeOfBeat:2], drums.timeOfBeat(2), 0.002);
+    XCTAssertEqual([grid barBeatOfBeat:2], 0);
+}
+
 // Each hat has a brief bass attack louder than the kick. The kick
 // lasts longer, and the section changes fall on it after a faint pickup.
 - (void)testSustainedKicksOutweighShortOffbeatBassAttacks {
