@@ -661,13 +661,42 @@ static long VibeSectionPlace(const std::vector<double> &high, const std::vector<
     return std::count(scores, scores + kSixteenthsPerBar, *best) == 1 ? best - scores : -1;
 }
 
+// Where the music comes in: the first step where either band reaches a share
+// of its track mean, and the sound goes on. A click or a pop before the music
+// is over in a few ms, and the low band's filter rings for 20 ms after it. So
+// half of the next 50 steps must stay within 10 dB of that share. Without
+// this, one loud step before the music moved the beats of one track in twelve.
+static const size_t kEntryHoldSteps = 50;
+static const double kEntryHoldShare = 0.1;
+// The shares the rules below read it at: a faint sound, 30 dB under the mean,
+// and a clear one, 10 dB under.
+static const double kFaintEntryShare = 0.001;
+static const double kClearEntryShare = 0.1;
+// A fit from the opening keeps its tempo within this share of the estimate.
+static const double kRefitPeriodTolerance = 0.01;
+// The bass-only checks run on shorter tracks than the other section checks.
+static const size_t kBassMinimumBars = 96;
+// Below this beat confidence a fit is weak, and above it a second fit must
+// land to replace one.
+static const double kWeakFitConfidence = 0.3;
 static size_t VibeEnergyEntry(const std::vector<float> &high, const std::vector<float> &low,
                               double treble, double bass, double fraction) {
-    size_t start = 0;
-    while (start < low.size() && low[start] < bass * fraction && high[start] < treble * fraction) {
-        start++;
+    const size_t n = low.size();
+    const double held = kEntryHoldShare * fraction;
+    for (size_t start = 0; start < n; start++) {
+        if (low[start] < bass * fraction && high[start] < treble * fraction) {
+            continue;
+        }
+        const size_t end = std::min(n, start + kEntryHoldSteps);
+        size_t sounding = 0;
+        for (size_t m = start; m < end; m++) {
+            sounding += low[m] >= bass * held || high[m] >= treble * held;
+        }
+        if (2 * sounding >= end - start) {
+            return start;
+        }
     }
-    return start;
+    return n;
 }
 
 // A fit at three beats for two or four for three can put the opening
@@ -704,7 +733,7 @@ static bool VibeOpeningFit(const VibeGridEnergy &bands,
     if (bass <= 0 || treble <= 0) {
         return false;
     }
-    const size_t start = VibeEnergyEntry(high, low, treble, bass, 0.001);
+    const size_t start = VibeEnergyEntry(high, low, treble, bass, kFaintEntryShare);
     const double entry = VibeTimeOfStep(start);
     const double miss = std::fabs(std::remainder(entry - line->start, line->period));
     if (entry >= period || miss <= kFitRounds[0].span * line->period) {
@@ -723,7 +752,7 @@ static bool VibeOpeningFit(const VibeGridEnergy &bands,
 
     const VibeGridLine trial = VibeFitFromAttack(attacks, entry, period);
     if (trial.start < 0 || std::fabs(trial.start - entry) > kConfidenceSpan * trial.period ||
-        std::fabs(trial.period - period) > 0.01 * period) {
+        std::fabs(trial.period - period) > kRefitPeriodTolerance * period) {
         return false;
     }
     *line = trial;
@@ -777,7 +806,7 @@ static bool VibeKickPhase(const VibeGridEnergy &bands,
     int votes[kSixteenthsPerBar] = {};
     VibeSectionVotes(high, low, treble, bass, VibeTimeOfStep(first), step, votes);
     const long winner = std::max_element(votes, votes + kSixteenthsPerBar) - votes;
-    const double start = VibeEnergyEntry(high, low, treble, bass, 0.1);
+    const double start = VibeEnergyEntry(high, low, treble, bass, kClearEntryShare);
     const long subdivision = std::lround((start - first) / step);
     const long entry = VibeModulo(subdivision, kSixteenthsPerBar);
     const bool aligned = std::fabs(start - first - subdivision * step) <= kConfidenceSpan * period;
@@ -811,7 +840,7 @@ static bool VibeSectionFit(const VibeGridEnergy &bands,
     if (bass <= 0 || treble <= 0) {
         return false;
     }
-    const size_t start = VibeEnergyEntry(high, low, treble, bass, 0.1);
+    const size_t start = VibeEnergyEntry(high, low, treble, bass, kClearEntryShare);
     const double entry = VibeTimeOfStep(start);
     // A steady offbeat can have sharper attacks than the beat. Keep
     // a supported line when a clear entrance already falls on it.
@@ -823,7 +852,7 @@ static bool VibeSectionFit(const VibeGridEnergy &bands,
         return false;
     }
     const VibeGridLine trial = VibeFitFromAttack(attacks, entry, period);
-    if (std::fabs(trial.period - period) > 0.01 * period) {
+    if (std::fabs(trial.period - period) > kRefitPeriodTolerance * period) {
         return false;
     }
     const double first = trial.start + VibeFirstBeat(trial) * trial.period;
@@ -865,7 +894,7 @@ static bool VibeSectionEntry(const VibeGridEnergy &bands,
     if (bass <= 0 || treble <= 0) {
         return false;
     }
-    const size_t start = VibeEnergyEntry(high, low, treble, bass, 0.001);
+    const size_t start = VibeEnergyEntry(high, low, treble, bass, kFaintEntryShare);
     const long firstBeat = VibeFirstBeat(line);
     const double first = VibeStepOfTime(line.start + firstBeat * line.period);
     const double step = period / 4;
@@ -918,7 +947,7 @@ static bool VibeSectionBar(const VibeGridEnergy &bands,
     const double first = line.start + firstBeat * line.period;
     int votes[kSixteenthsPerBar] = {};
     VibeSectionVotes(high, low, treble, bass, first, period / 4, votes);
-    const double entry = VibeEnergyEntry(high, low, treble, bass, 0.1) - VibeStepOfTime(first);
+    const double entry = VibeEnergyEntry(high, low, treble, bass, kClearEntryShare) - VibeStepOfTime(first);
     const long beat = std::lround(entry / period);
     long place = VibeModulo(beat, kBeatsPerBar);
     const long at = 4 * place;
@@ -952,14 +981,14 @@ static bool VibeBassSections(const VibeGridEnergy &bands,
                              VibeGridLine *line, double *barTime) {
     const auto &[high, low, treble, bass] = bands;
     const double period = VibeStepOfTime(line->period);
-    if (low.size() < 96 * kBeatsPerBar * period) {
+    if (low.size() < kBassMinimumBars * kBeatsPerBar * period) {
         return false;
     }
     if (bass <= 0 || treble <= 0) {
         return false;
     }
     const double first = VibeStepOfTime(line->start + VibeFirstBeat(*line) * line->period);
-    const double entry = VibeEnergyEntry(high, low, treble, bass, 0.1) - first;
+    const double entry = VibeEnergyEntry(high, low, treble, bass, kClearEntryShare) - first;
     if (std::fabs(std::remainder(entry, period)) <= period / 8) {
         return false;
     }
@@ -1006,19 +1035,19 @@ static bool VibeWeakFit(const VibeGridEnergy &bands,
                         double period, VibeGridLine *line) {
     const auto &[high, low, treble, bass] = bands;
     const double length = VibeEnvelopeSeconds(low);
-    if (length < 96 * kBeatsPerBar * line->period) {
+    if (length < kBassMinimumBars * kBeatsPerBar * line->period) {
         return false;
     }
     if (bass <= 0 || treble <= 0) {
         return false;
     }
-    const double entry = VibeTimeOfStep(VibeEnergyEntry(high, low, treble, bass, 0.1));
+    const double entry = VibeTimeOfStep(VibeEnergyEntry(high, low, treble, bass, kClearEntryShare));
     const double miss = std::fabs(std::remainder(entry - line->start, line->period));
     if (miss > kFitRounds[0].span * line->period && entry < 4 * kBeatsPerBar * period) {
         const VibeGridLine trial = VibeFitFromAttack(attacks, entry, period);
         const double first = trial.start + VibeFirstBeat(trial) * trial.period;
         const double step = VibeStepOfTime(trial.period);
-        if (std::fabs(trial.period - period) <= 0.01 * period &&
+        if (std::fabs(trial.period - period) <= kRefitPeriodTolerance * period &&
             VibeShareOnLine(attacks, trial) >= 0.9 &&
             VibeLowBandOnBeats(kicks, trial, 0) > VibeLowBandOnBeats(kicks, trial, 0.5) &&
             VibeKickEnergy(low, VibeStepOfTime(first), step) > VibeKickEnergy(low, VibeStepOfTime(first) + step / 2, step)) {
@@ -1057,69 +1086,22 @@ static bool VibeWeakFit(const VibeGridEnergy &bands,
     return true;
 }
 
-// A whole-track fit can put the opening downbeat just before zero.
-// Restore it only when the attack and later sections support that bar.
-static double VibeOpeningDownbeat(const VibeGridEnergy &bands,
-                                  const VibeGridLine &line, double barTime) {
-    const auto &[high, low, treble, bass] = bands;
-    const double first = line.start + VibeFirstBeat(line) * line.period;
-    const double previous = first - line.period;
-    if (previous < -kConfidenceSpan * line.period ||
-        VibeModulo(std::lround((barTime - previous) / line.period), kBeatsPerBar) != 0 ||
-        VibeEnvelopeSeconds(low) < kConsensusMinimumBars * kBeatsPerBar * line.period) {
-        return -1;
-    }
-    if (bass <= 0 || treble <= 0) {
-        return -1;
-    }
-    const double entry = VibeTimeOfStep(VibeEnergyEntry(high, low, treble, bass, 0.1));
-    if (entry > line.period / 8) {
-        return -1;
-    }
-    int votes[kSixteenthsPerBar] = {};
-    VibeSectionVotes(high, low, treble, bass, first, VibeStepOfTime(line.period) / 4, votes);
-    const long at = kSixteenthsPerBar - 4;
-    if (!votes[at] && votes[at - 1] + votes[at + 1] < 2) {
-        return -1;
-    }
-    // Within the attack window, keep the fitted time as close as
-    // possible to the line. A later attack has a distinct start.
-    return entry - previous <= kConfidenceSpan * line.period ? 0 : entry;
-}
-
 // Anchor the fitted line on its first beat at or after zero. Its bars
 // start on the line's beat at barTime, a time when a bar starts, so the three
 // grids start their bars together. A half-tempo grid whose beats skip
 // barTime starts its bars on the beat half its beat before it.
 static VibeBeatGrid *_Nullable VibeGridOfLine(const VibeGridLine &line, double barTime, double confidence,
-                                               double barConfidence, double opening) {
+                                               double barConfidence) {
     const long first = VibeFirstBeat(line);
     const long bar = std::lround((barTime - line.start) / line.period - 0.25);
     const NSInteger barBeat = (NSInteger)VibeModulo(first - bar, kBeatsPerBar);
     const double time = line.start + (double)first * line.period;
-    // A half-tempo grid may skip this downbeat. Leave its beats alone.
-    const bool restore = opening >= 0 && barBeat == 1 && time - opening > line.period / 2;
     VibeBeatGridAnchor *anchor =
-        [[VibeBeatGridAnchor alloc] initWithTime:time
-                                             beat:(restore ? 1 : 0)
-                                          barBeat:barBeat
-                                      beatsPerBar:kBeatsPerBar];
+        [[VibeBeatGridAnchor alloc] initWithTime:time beat:0 barBeat:barBeat beatsPerBar:kBeatsPerBar];
     if (!anchor) {
         return nil;
     }
-    NSArray<VibeBeatGridAnchor *> *anchors;
-    if (restore) {
-        // Resume the original fit on the very next beat.
-        VibeBeatGridAnchor *start =
-            [[VibeBeatGridAnchor alloc] initWithTime:opening beat:0 barBeat:0 beatsPerBar:kBeatsPerBar];
-        if (!start) {
-            return nil;
-        }
-        anchors = @[start, anchor];
-    } else {
-        anchors = @[anchor];
-    }
-    return [[VibeBeatGrid alloc] initWithAnchors:anchors
+    return [[VibeBeatGrid alloc] initWithAnchors:@[anchor]
                                        finalTempo:60.0 / line.period
                                        confidence:confidence
                                     barConfidence:barConfidence];
@@ -1276,7 +1258,7 @@ static inline double VibeFilterInput(float sample) {
         const double hit = VibeShareOnLine(high, opening);
         const double on = VibeLowBandOnBeats(low, opening, 0.0);
         const double off = VibeLowBandOnBeats(low, opening, 0.5);
-        if (hit >= 0.35 && beatConfidence(hit, on, off) >= 0.3 &&
+        if (hit >= 0.35 && beatConfidence(hit, on, off) >= kWeakFitConfidence &&
             !VibeSlowerPulseFitsBetter(high, low, opening, hit, on)) {
             line = opening;
             share = hit;
@@ -1288,7 +1270,13 @@ static inline double VibeFilterInput(float sample) {
 
     // The opening fit starts its first bar at the attack. In development
     // 19 of 19 such grids put most marked downbeats on beat one.
-    const VibeBar bar = recovered ? VibeBar{0, 0.9} : VibeBarPlace(high, low, _highEnergy, _lowEnergy, line);
+    VibeBar bar = VibeBarPlace(high, low, _highEnergy, _lowEnergy, line);
+    // A bar of three beats stays a guess, whichever rule places it.
+    const double ruleConfidence =
+        bar.confidence > kGuessedBarConfidence ? kSectionBarConfidence : kGuessedBarConfidence;
+    if (recovered) {
+        bar = {0, ruleConfidence};
+    }
     double barTime = line.start + (double)bar.place * line.period;
     double barConfidence = bar.confidence;
     const double fit = beatConfidence(share, onBeats, offBeats);
@@ -1303,23 +1291,23 @@ static inline double VibeFilterInput(float sample) {
             onBeats = VibeLowBandOnBeats(low, line, 0.0);
             offBeats = VibeLowBandOnBeats(low, line, 0.5);
         }
-        barConfidence = kSectionBarConfidence;
+        barConfidence = ruleConfidence;
     } else if (!recovered && fit < kConsensusMinimumConfidence &&
                (VibeSectionFit(bands, high, low, 60.0 / (double)_tempo, share, &line) ||
-                (fit < 0.3 && VibeWeakFit(bands, high, low, 60.0 / (double)_tempo, &line)))) {
+                (fit < kWeakFitConfidence && VibeWeakFit(bands, high, low, 60.0 / (double)_tempo, &line)))) {
         share = VibeShareOnLine(high, line);
         onBeats = VibeLowBandOnBeats(low, line, 0.0);
         offBeats = VibeLowBandOnBeats(low, line, 0.5);
         barTime = line.start;
-        barConfidence = kSectionBarConfidence;
+        barConfidence = ruleConfidence;
     } else if (!recovered && fit >= kConsensusMinimumConfidence &&
                VibeSectionBar(bands, line, bar, &barTime)) {
-        barConfidence = kSectionBarConfidence;
-    } else if (!recovered && fit >= 0.3 && VibeBassSections(bands, &line, &barTime)) {
+        barConfidence = ruleConfidence;
+    } else if (!recovered && fit >= kWeakFitConfidence && VibeBassSections(bands, &line, &barTime)) {
         share = VibeShareOnLine(high, line);
         onBeats = VibeLowBandOnBeats(low, line, 0.0);
         offBeats = VibeLowBandOnBeats(low, line, 0.5);
-        barConfidence = kSectionBarConfidence;
+        barConfidence = ruleConfidence;
     }
     const double confidence = beatConfidence(share, onBeats, offBeats);
 
@@ -1330,13 +1318,12 @@ static inline double VibeFilterInput(float sample) {
         half.start += line.period;
     }
     const VibeGridLine twice = {line.start, 0.5 * line.period};
-    const double downbeat = VibeOpeningDownbeat(bands, line, barTime);
     _highEnergy = {};
     _lowEnergy = {};
 
     NSMutableArray<VibeBeatGrid *> *grids = [NSMutableArray arrayWithCapacity:3];
     for (const VibeGridLine &grid : {line, half, twice}) {
-        VibeBeatGrid *made = VibeGridOfLine(grid, barTime, confidence, barConfidence, downbeat);
+        VibeBeatGrid *made = VibeGridOfLine(grid, barTime, confidence, barConfidence);
         if (!made) {
             return @[];
         }
