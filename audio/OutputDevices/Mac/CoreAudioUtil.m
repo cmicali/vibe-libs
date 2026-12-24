@@ -20,6 +20,25 @@ static BOOL VibeLayoutFits(const AudioChannelLayout *layout, UInt32 size) {
             && size >= VibeLayoutSize(layout->mNumberChannelDescriptions);
 }
 
+// The layout with a label for each channel, however it was stated.
+static NSMutableData *VibeLabeledLayout(const AudioChannelLayout *layout) {
+    if (layout->mChannelLayoutTag == kAudioChannelLayoutTag_UseChannelDescriptions) {
+        UInt32 count = layout->mNumberChannelDescriptions;
+        return count <= 256 ? [NSMutableData dataWithBytes:layout length:VibeLayoutSize(count)] : nil;
+    }
+    BOOL bitmap = layout->mChannelLayoutTag == kAudioChannelLayoutTag_UseChannelBitmap;
+    AudioFormatPropertyID property = bitmap ? kAudioFormatProperty_ChannelLayoutForBitmap
+                                            : kAudioFormatProperty_ChannelLayoutForTag;
+    UInt32 value = bitmap ? layout->mChannelBitmap : layout->mChannelLayoutTag;
+    UInt32 size = 0;
+    if (AudioFormatGetPropertyInfo(property, sizeof(value), &value, &size) != noErr
+            || size > VibeLayoutSize(256)) return nil;
+    NSMutableData *expanded = [NSMutableData dataWithLength:size];
+    if (AudioFormatGetProperty(property, sizeof(value), &value, &size, expanded.mutableBytes) != noErr
+            || !VibeLayoutFits(expanded.bytes, size)) return nil;
+    return expanded;
+}
+
 @implementation CoreAudioUtil
 
 + (NSArray<NSNumber *> *)surroundMapForLayout:(const AudioChannelLayout *)layout {
@@ -33,20 +52,9 @@ static BOOL VibeLayoutFits(const AudioChannelLayout *layout, UInt32 size) {
 
 // Zero asks for a complete device layout. A file may use a subset of speakers.
 + (NSArray<NSNumber *> *)speakerOrder:(const AudioChannelLayout *)layout sourceChannels:(UInt32)channels {
-    NSMutableData *expanded = nil;
-    if (layout->mChannelLayoutTag != kAudioChannelLayoutTag_UseChannelDescriptions) {
-        BOOL bitmap = layout->mChannelLayoutTag == kAudioChannelLayoutTag_UseChannelBitmap;
-        AudioFormatPropertyID property = bitmap ? kAudioFormatProperty_ChannelLayoutForBitmap
-                                                : kAudioFormatProperty_ChannelLayoutForTag;
-        UInt32 value = bitmap ? layout->mChannelBitmap : layout->mChannelLayoutTag;
-        UInt32 size = 0;
-        if (AudioFormatGetPropertyInfo(property, sizeof(value), &value, &size) != noErr
-                || size > VibeLayoutSize(256)) return nil;
-        expanded = [NSMutableData dataWithLength:size];
-        if (AudioFormatGetProperty(property, sizeof(value), &value, &size, expanded.mutableBytes) != noErr) return nil;
-        layout = expanded.bytes;
-        if (!VibeLayoutFits(layout, size)) return nil;
-    }
+    NSData *labeled = VibeLabeledLayout(layout);
+    if (!labeled) return nil;
+    layout = labeled.bytes;
     UInt32 count = layout->mNumberChannelDescriptions;
     if (channels ? count != channels : (count < 6 || count > 256)) return nil;
     NSMutableArray *map = [NSMutableArray arrayWithCapacity:count];
@@ -87,6 +95,39 @@ static BOOL VibeLayoutFits(const AudioChannelLayout *layout, UInt32 size) {
         [map addObject:@(channel)];
     }
     return channels || seen == 63 ? [map copy] : nil;
+}
+
+// TRAP: AudioToolbox plays the pair labeled surround at full level and the
+// others at -3 dB. The WAVE bits give that label to the rear pair and call the
+// side pair direct, so 7.1, 7.0, and 6.1 stated in bits would mix wrongly.
++ (NSData *)surroundMixLayout:(const AudioChannelLayout *)source {
+    NSMutableData *labeled = source ? VibeLabeledLayout(source) : nil;
+    if (!labeled) return nil;
+    AudioChannelLayout *layout = labeled.mutableBytes;
+    layout->mChannelLayoutTag = kAudioChannelLayoutTag_UseChannelDescriptions;
+    layout->mChannelBitmap = 0;
+    NSMutableIndexSet *labels = [NSMutableIndexSet indexSet];
+    for (UInt32 i = 0; i < layout->mNumberChannelDescriptions; i++) {
+        [labels addIndex:layout->mChannelDescriptions[i].mChannelLabel];
+    }
+    BOOL bits = source->mChannelLayoutTag == kAudioChannelLayoutTag_UseChannelBitmap;
+    BOOL sides = bits && [labels containsIndex:kAudioChannelLabel_LeftSurroundDirect]
+            && [labels containsIndex:kAudioChannelLabel_RightSurroundDirect];
+    BOOL onlyRear = ![labels containsIndex:kAudioChannelLabel_LeftSurround]
+            && ![labels containsIndex:kAudioChannelLabel_LeftSurroundDirect];
+    for (UInt32 i = 0; i < layout->mNumberChannelDescriptions; i++) {
+        AudioChannelLabel *label = &layout->mChannelDescriptions[i].mChannelLabel;
+        switch (*label) {
+            case kAudioChannelLabel_LeftSurroundDirect: if (sides) *label = kAudioChannelLabel_LeftSurround; break;
+            case kAudioChannelLabel_RightSurroundDirect: if (sides) *label = kAudioChannelLabel_RightSurround; break;
+            case kAudioChannelLabel_LeftSurround: if (sides) *label = kAudioChannelLabel_RearSurroundLeft; break;
+            case kAudioChannelLabel_RightSurround: if (sides) *label = kAudioChannelLabel_RearSurroundRight; break;
+            case kAudioChannelLabel_RearSurroundLeft: if (onlyRear) *label = kAudioChannelLabel_LeftSurround; break;
+            case kAudioChannelLabel_RearSurroundRight: if (onlyRear) *label = kAudioChannelLabel_RightSurround; break;
+            default: break;
+        }
+    }
+    return labeled;
 }
 
 + (NSArray<NSNumber *> *)surroundMapForDevice:(AudioDeviceID)deviceID {

@@ -163,12 +163,13 @@ static const NSTimeInterval kDeviceReadWaitSeconds = 0.5;
 
 // Before a settlement builds its segment: a song with more than two channels
 // takes the device's 5.1 speakers if it names them, and a mono or stereo song
-// takes the stereo pair back. A change stops the output.
-- (void)followSongChannelsOnQueueForFile:(AudioFileHandle *)file;
+// takes the stereo pair back, as no song does. A change stops the output.
+- (void)followSongChannelsOnQueueForFile:(nullable AudioFileHandle *)file;
 // Whether `file` needs that change, so it cannot join the current song's bus
 // by a splice or a crossfade.
 - (BOOL)songChangesSpeakersOnQueueForFile:(AudioFileHandle *)file;
-// The song joined the current bus, by a splice or a crossfade.
+// The song joined the current bus, by a splice or a crossfade. A surround one
+// asks for the speakers again, off the queue, and moves to them if they differ.
 - (void)noteSongChannelsOnQueueForFile:(AudioFileHandle *)file;
 
 // AudioPlayer+BitPerfect.m calls these.

@@ -525,7 +525,7 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
 - (void)followSongChannelsOnQueueForFile:(AudioFileHandle *)file {
     BOOL surround = VibeFormatIsSurround(file.processingFormat);
     if (surround == _surroundSong && (surround || !_surroundMap)) return;
-    [self noteSongChannelsOnQueueForFile:file];
+    [self watchSpeakersOnQueue:surround];
     if (surround) {
         [self followOutputDeviceRateOnQueue];
     }
@@ -551,6 +551,14 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
 
 - (void)noteSongChannelsOnQueueForFile:(AudioFileHandle *)file {
     BOOL surround = VibeFormatIsSurround(file.processingFormat);
+    if (surround == _surroundSong) return;
+    [self watchSpeakersOnQueue:surround];
+    // Nothing watched the speakers while this song waited, and they may not
+    // have answered. Unasked now, every later surround song stays in stereo.
+    if (surround && _boundDeviceListener) _boundDeviceListener(0, &(AudioObjectPropertyAddress){0});
+}
+
+- (void)watchSpeakersOnQueue:(BOOL)surround {
     if (surround == _surroundSong) return;
     _surroundSong = surround;
     if (_boundDeviceListener) {

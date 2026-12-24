@@ -441,6 +441,156 @@ static VibeBitPerfectReport Perfect(void) {
     }
 }
 
+// The unit is simulated, so what the player reads from its device is too.
+- (void)withLiveDevice:(dispatch_block_t)run {
+    NSDictionary<NSString *, id> *answers = @{
+        @"addBoundDeviceListener:queue:forDeviceID:": ^BOOL(id cls, id listener, dispatch_queue_t queue, AudioDeviceID device) { return YES; },
+        @"removeBoundDeviceListener:queue:forDeviceID:": ^BOOL(id cls, id listener, dispatch_queue_t queue, AudioDeviceID device) { return YES; },
+        @"listenToSpeakers:listener:queue:forDeviceID:": ^(id cls, BOOL listen, id listener, dispatch_queue_t queue, AudioDeviceID device) {},
+        @"readNominalSampleRate:forDeviceID:": ^BOOL(id cls, Float64 *rate, AudioDeviceID device) { *rate = kCodedRate; return YES; },
+        @"deviceIsConfirmedDead:": ^BOOL(id cls, AudioDeviceID device) { return NO; },
+        @"deviceIsHeldByAnotherProcess:": ^BOOL(id cls, AudioDeviceID device) { return NO; },
+    };
+    NSMutableDictionary<NSString *, NSValue *> *originals = [NSMutableDictionary dictionary];
+    for (NSString *name in answers) {
+        Method method = class_getClassMethod(CoreAudioUtil.class, NSSelectorFromString(name));
+        XCTAssertTrue(method != NULL, @"%@", name);
+        originals[name] = [NSValue valueWithPointer:method_setImplementation(method, imp_implementationWithBlock(answers[name]))];
+    }
+    @try {
+        run();
+    } @finally {
+        for (NSString *name in originals) {
+            Method method = class_getClassMethod(CoreAudioUtil.class, NSSelectorFromString(name));
+            imp_removeBlock(method_setImplementation(method, (IMP)originals[name].pointerValue));
+        }
+    }
+}
+
+// The device did not answer while the surround song waited, or its layout
+// changed before the song joined. Neither may leave surround songs in stereo.
+- (void)testASurroundSongThatJoinedInStereoFindsTheSpeakers {
+    NSArray *map = @[@0,@1,@4,@5,@2,@3];
+    for (NSArray *waiting in @[NSNull.null, @[]]) {
+        VibeDelayedMapUnit *unit = [VibeDelayedMapUnit new];
+        [_player debugShutdown];
+        [_events removeAllObjects];
+        VibeMapPlayer *player = [self makeMapPlayerWithUnit:unit];
+        [player runSyncOnQueue:^{ player.speakers = map; }];
+        [self withLiveDevice:^{
+            [player runSyncOnQueue:^{ [player watchBoundDeviceOnQueue:unit.deviceID]; }];
+            [self withDeviceSpeakers:(id)waiting == NSNull.null ? nil : waiting run:^{
+                [self playTrack:[VibeTestTrack withURL:self->_files[1]]];
+                [self queueTrack:[self surroundTrack:2]];
+            }];
+            [self withDeviceSpeakers:map run:^{
+                // A fixed length: the move restarts the voice's own count.
+                [self render:kCodedFrames + 256];
+                [self settleUntil:^BOOL { return [self count:@"advance"] == 1; }];
+                [self settleUntil:^BOOL { return player.stereoToolsUnavailable; }];
+                [unit waitUntilIdle];
+                XCTAssertEqual(unit.format.channelCount, 6u, @"%@", waiting);
+                XCTAssertEqualObjects(unit.requestedChannelMap, map, @"%@", waiting);
+                XCTAssertTrue(player.isPlaying, @"%@", waiting);
+                XCTAssertEqual(atomic_load(&self->_speakerReads), 1, @"the song asks once as it joins");
+            }];
+            [player runSyncOnQueue:^{ [player stopWatchingBoundDeviceOnQueue]; [player detachTestOutput]; }];
+        }];
+    }
+}
+
+// Nothing surround is loaded once the song has stopped, ended, or failed to
+// open, so the stereo tools come back then, not at the next stereo song.
+- (void)testTheStereoToolsReturnOnceASurroundSongIsOver {
+    NSArray *map = @[@0,@1,@4,@5,@2,@3];
+    NSDictionary<NSString *, dispatch_block_t> *endings = @{
+        @"stopped": ^{ [self->_player stop]; },
+        @"played to its end": ^{
+            [self->_player finishCurrentTrack];
+            [self settleUntil:^BOOL { return [self count:@"finish"] == 1; }];
+        },
+        @"followed by a file that does not open": ^{
+            [self->_player play:[VibeTestTrack withURL:[self->_temporary URLByAppendingPathComponent:@"missing.wav"]]
+                     atPosition:0 startPaused:NO];
+            [self settleUntil:^BOOL { return self->_error != nil; }];
+            self->_error = nil;
+        },
+    };
+    for (NSString *ending in endings) {
+        VibeDelayedMapUnit *unit = [VibeDelayedMapUnit new];
+        [_player debugShutdown];
+        [_events removeAllObjects];
+        VibeMapPlayer *player = [self makeMapPlayerWithUnit:unit];
+        [player runSyncOnQueue:^{ player.speakers = map; }];
+        [self playTrack:[self surroundTrack:2]];
+        [unit waitUntilIdle];
+        XCTAssertTrue(player.stereoToolsUnavailable, @"%@", ending);
+        endings[ending]();
+        [player runSyncOnQueue:^{}];
+        [self render:(NSUInteger)(kCodedRate / 2)];
+        [unit waitUntilIdle];
+        [player runSyncOnQueue:^{
+            XCTAssertFalse(player.stereoToolsUnavailable, @"%@", ending);
+            XCTAssertTrue([player fxWantedOnQueue], @"%@", ending);
+            XCTAssertEqual(unit.format.channelCount, 2u, @"%@", ending);
+            XCTAssertNil(unit.requestedChannelMap, @"%@", ending);
+        }];
+        [self settleUntil:^BOOL { return [self count:@"stereoTools"] == 2; }];
+
+        [self playTrack:[self surroundTrack:4]];
+        [unit waitUntilIdle];
+        XCTAssertEqual(unit.format.channelCount, 6u, @"the next surround song after one %@", ending);
+        [player runSyncOnQueue:^{ [player detachTestOutput]; }];
+    }
+}
+
+// A paused surround song is still loaded, and one that follows another at
+// once keeps the speakers.
+- (void)testAPausedOrFollowedSurroundSongKeepsTheSpeakers {
+    VibeDelayedMapUnit *unit = [VibeDelayedMapUnit new];
+    VibeMapPlayer *player = [self makeMapPlayerWithUnit:unit];
+    [player runSyncOnQueue:^{ player.speakers = @[@0,@1,@4,@5,@2,@3]; }];
+    @try {
+        [self playTrack:[self surroundTrack:2]];
+        [unit waitUntilIdle];
+        NSUInteger configured = unit.configurations;
+        [player finishCurrentTrack];
+        [self settleUntil:^BOOL { return [self count:@"finish"] == 1; }];
+        [self playTrack:[self surroundTrack:4]];
+        [self render:(NSUInteger)(kCodedRate / 2)];
+        [player pause];
+        [self settleUntil:^BOOL { return [self count:@"pause"] == 1; }];
+        [self render:(NSUInteger)(kCodedRate * 7) block:4096];
+        XCTAssertEqualObjects(player.debugRenderCounts[@"running"], @NO, @"the output is idle");
+        [unit waitUntilIdle];
+        XCTAssertEqual(unit.configurations, configured);
+        XCTAssertTrue(player.stereoToolsUnavailable);
+    } @finally {
+        [unit waitUntilIdle];
+        [player runSyncOnQueue:^{ [player detachTestOutput]; }];
+    }
+}
+
+// The path names a 5.1 song's speakers only while they are what plays it.
+- (void)testTheSourceIsNamedSurroundOnlyOnSurroundSpeakers {
+    for (NSArray *speakers in @[@[@0,@1,@2,@3,@4,@5], @[]]) {
+        VibeDelayedMapUnit *unit = [VibeDelayedMapUnit new];
+        [_player debugShutdown];
+        [_events removeAllObjects];
+        VibeMapPlayer *player = [self makeMapPlayerWithUnit:unit];
+        [player runSyncOnQueue:^{ player.speakers = speakers; }];
+        [self playTrack:[self surroundTrack:2]];
+        [unit waitUntilIdle];
+        [player runSyncOnQueue:^{
+            NSDictionary *source = [player audioPathOnQueue].firstObject;
+            XCTAssertEqualObjects(source[@"stage"], @"source");
+            XCTAssertEqualObjects(source[@"channels"], @6);
+            XCTAssertEqualObjects(source[@"speakerLayout"], speakers.count ? kVibeSpeakerLayoutSurround51 : nil);
+            [player detachTestOutput];
+        }];
+    }
+}
+
 - (void)testASpliceStaysWithinOneSpeakerLayout {
     VibeTestTrack *stereo = [VibeTestTrack withURL:_files[1]], *stereo2 = [VibeTestTrack withURL:_files[3]];
     VibeTestTrack *surround = [self surroundTrack:2], *surround2 = [self surroundTrack:4];

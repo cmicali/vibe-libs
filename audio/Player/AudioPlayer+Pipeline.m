@@ -22,6 +22,9 @@
 
 // Give the next track time to open before releasing the idle output.
 static const NSTimeInterval kOutputIdleStopDelaySeconds = 6.0;
+// Long enough for the last fade, and for the next song of an album to start
+// loading, which keeps the 5.1 bus.
+static const NSTimeInterval kSurroundIdleStopDelaySeconds = 0.25;
 // A send's tail still ringing at the delay keeps the output, re-checked at
 // this interval for at most the chain's longest tail past the delay: a
 // released send rests on its own before that, and one held through the
@@ -827,7 +830,11 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     if (_terminating) {
         return;
     }
-    [self armOutputIdleStopOnQueueAfter:kOutputIdleStopDelaySeconds generation:++_outputIdleStopGeneration waited:0];
+    // The stereo tools are off while the bus is 5.1, so it goes back to stereo
+    // once no surround song is loaded.
+    BOOL surroundOver = _state == VibePlayerStateStopped && VibeFormatIsSurround(_masterFormat);
+    [self armOutputIdleStopOnQueueAfter:surroundOver ? kSurroundIdleStopDelaySeconds : kOutputIdleStopDelaySeconds
+                             generation:++_outputIdleStopGeneration waited:0];
 }
 
 // `waited` is how long the stop has already held for a tail past the delay.
@@ -860,6 +867,11 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
             return;
         }
         [strongSelf stopOutputOnQueue];
+#if TARGET_OS_OSX
+        if (state == VibePlayerStateStopped && VibeFormatIsSurround(strongSelf->_masterFormat)) {
+            [strongSelf followSongChannelsOnQueueForFile:nil];
+        }
+#endif
         // On iOS the release returns with the unit's stop landed. That lets
         // the app release the session on the edge below.
         [strongSelf releaseIdleOutputUnitOnQueue];

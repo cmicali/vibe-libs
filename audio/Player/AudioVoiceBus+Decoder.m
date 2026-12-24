@@ -49,12 +49,6 @@ static AVAudioChannelLayout *VibeAssumedLayout(AVAudioFormat *format) {
 // A missing matrix must leave the destination clear for the fallback.
 static BOOL VibeReadMixMap(AVAudioChannelLayout *from, AVAudioChannelLayout *to, NSMutableData *map) {
     if (!from || !to) return NO;
-    // TRAP: 7.1 is mixed by its tag, whichever way its file states it. CoreAudio
-    // mixes the bits to 5.1 with the rear pair at unity and the side pair at
-    // -3 dB, and the tag the other way around.
-    if (from.layoutTag == kAudioChannelLayoutTag_UseChannelBitmap && from.layout->mChannelBitmap == 0x63F) {
-        from = [AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_WAVE_7_1];
-    }
     const AudioChannelLayout *layouts[] = { from.layout, to.layout };
     UInt32 size = (UInt32)map.length;
     if (AudioFormatGetProperty(kAudioFormatProperty_MatrixMixMap, sizeof(layouts), layouts,
@@ -87,6 +81,13 @@ static NSData *VibeStandardMixMap(AVAudioFormat *source, AVAudioFormat *target) 
     return map;
 }
 
+#if TARGET_OS_OSX
+static AVAudioChannelLayout *VibeSurroundMixLayout(AVAudioChannelLayout *layout) {
+    NSData *named = [CoreAudioUtil surroundMixLayout:layout.layout];
+    return named ? [[AVAudioChannelLayout alloc] initWithLayout:named.bytes] : nil;
+}
+#endif
+
 NSData *VibeMixMap(AVAudioFormat *source, AVAudioFormat *target, BOOL *routesOnly) {
 #if TARGET_OS_OSX
     if (target.channelCount == 6 && target.channelLayout.layoutTag == kAudioChannelLayoutTag_MPEG_5_1_A) {
@@ -101,8 +102,8 @@ NSData *VibeMixMap(AVAudioFormat *source, AVAudioFormat *target, BOOL *routesOnl
                 m[i * outputs + order[i].unsignedIntValue] = 1;
             }
         }
-        else if (inputs != 8 || !VibeReadMixMap(layout, target.channelLayout, map)) {
-            // Without a 7.1 downmix, use the same front pair as a stereo device.
+        else if (inputs < 3 || !VibeReadMixMap(VibeSurroundMixLayout(layout), target.channelLayout, map)) {
+            // Without a 5.1 downmix, use the same front pair as a stereo device.
             AVAudioFormat *stereo = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:source.sampleRate channels:2];
             NSData *fold = VibeStandardMixMap(source, stereo);
             const float *pair = fold.bytes;

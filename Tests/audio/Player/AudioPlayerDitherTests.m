@@ -78,6 +78,61 @@
     }
 }
 
+// A speaker that 5.1 lacks joins its neighbors, whichever way a file states
+// it. The first surround pair plays at full level, and a second pair and the
+// back center at -3 dB, as FFmpeg's rematrix has them.
+- (void)testSpeakersBeyondFivePointOneFoldIntoTheSurrounds {
+    AVAudioFormat *bus = VibeSurroundFormat(kCodedRate);
+    enum { L = 1, R = 2, C = 4, LFE = 8, RearL = 0x10, RearR = 0x20, Back = 0x100, SideL = 0x200, SideR = 0x400 };
+    const uint32_t rear = RearL | RearR, side = SideL | SideR;
+    void (^check)(AVAudioChannelLayout *, NSArray<NSNumber *> *, NSString *) =
+            ^(AVAudioChannelLayout *layout, NSArray<NSNumber *> *speakers, NSString *name) {
+        AVAudioFormat *source = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate channelLayout:layout];
+        XCTAssertEqual(source.channelCount, speakers.count, @"%@", name);
+        BOOL routes = YES, sides = [speakers containsObject:@(SideL)];
+        const float *matrix = VibeMixMap(source, bus, &routes).bytes;
+        XCTAssertFalse(routes, @"%@", name);
+        for (UInt32 i = 0; i < source.channelCount; i++) {
+            uint32_t speaker = speakers[i].unsignedIntValue;
+            float rearGain = sides ? M_SQRT1_2 : 1;
+            float gains[6] = {speaker == L, speaker == R, speaker == C, speaker == LFE,
+                speaker == SideL ? 1 : speaker == RearL ? rearGain : speaker == Back ? M_SQRT1_2 : 0,
+                speaker == SideR ? 1 : speaker == RearR ? rearGain : speaker == Back ? M_SQRT1_2 : 0};
+            for (UInt32 j = 0; j < 6; j++) {
+                XCTAssertEqualWithAccuracy(matrix[i * 6 + j], gains[j], 1e-3, @"%@ %u to %u", name, i, j);
+            }
+        }
+    };
+    NSUInteger masks = 0;
+    for (NSNumber *middle in @[@0, @(C), @(LFE), @(C | LFE)]) {
+        for (NSNumber *around in @[@(Back), @(rear | Back), @(side | Back), @(rear | side), @(rear | side | Back)]) {
+            uint32_t mask = L | R | middle.unsignedIntValue | around.unsignedIntValue;
+            NSMutableArray *speakers = [NSMutableArray array];
+            for (uint32_t bit = 1; bit <= SideR; bit <<= 1) {
+                if (mask & bit) [speakers addObject:@(bit)];
+            }
+            AudioChannelLayout layout = {.mChannelLayoutTag = kAudioChannelLayoutTag_UseChannelBitmap, .mChannelBitmap = mask};
+            check([[AVAudioChannelLayout alloc] initWithLayout:&layout], speakers, [NSString stringWithFormat:@"bits 0x%x", mask]);
+            masks++;
+        }
+    }
+    XCTAssertEqual(masks, 20u);
+    // A tag calls the side pair the surrounds.
+    NSDictionary<NSNumber *, NSArray *> *tags = @{
+        @(kAudioChannelLayoutTag_MPEG_4_0_A): @[@(L), @(R), @(C), @(Back)],
+        @(kAudioChannelLayoutTag_AAC_6_0): @[@(C), @(L), @(R), @(SideL), @(SideR), @(Back)],
+        @(kAudioChannelLayoutTag_AAC_6_1): @[@(C), @(L), @(R), @(SideL), @(SideR), @(Back), @(LFE)],
+        @(kAudioChannelLayoutTag_MPEG_6_1_A): @[@(L), @(R), @(C), @(LFE), @(SideL), @(SideR), @(Back)],
+        @(kAudioChannelLayoutTag_WAVE_6_1): @[@(L), @(R), @(C), @(LFE), @(Back), @(SideL), @(SideR)],
+        @(kAudioChannelLayoutTag_AAC_7_0): @[@(C), @(L), @(R), @(SideL), @(SideR), @(RearL), @(RearR)],
+        // Its only pair is labeled rear, and is the surrounds.
+        @(kAudioChannelLayoutTag_DTS_6_0_C): @[@(C), @(Back), @(L), @(R), @(RearL), @(RearR)],
+    };
+    for (NSNumber *tag in tags) {
+        check([AVAudioChannelLayout layoutWithLayoutTag:tag.unsignedIntValue], tags[tag], [NSString stringWithFormat:@"tag %@", tag]);
+    }
+}
+
 // What each container's reader calls the speakers must not change the mix.
 - (void)testSurroundFilesMixTheSameFromEveryContainer {
     AVAudioFormat *bus = VibeSurroundFormat(kCodedRate);
