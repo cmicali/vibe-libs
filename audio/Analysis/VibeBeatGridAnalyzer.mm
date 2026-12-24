@@ -945,24 +945,69 @@ static bool VibeSectionBar(const std::vector<float> &high, const std::vector<flo
     return true;
 }
 
-// A line as a grid of one anchor, on its first beat at or after 0. Its bars
+// A whole-track fit can put the opening downbeat just before zero.
+// Restore it only when the attack and later sections support that bar.
+static double VibeOpeningDownbeat(const std::vector<float> &high, const std::vector<float> &low,
+                                  const VibeGridLine &line, double barTime) {
+    const double first = line.start + VibeFirstBeat(line) * line.period;
+    const double previous = first - line.period;
+    if (previous < -kConfidenceSpan * line.period ||
+        VibeModulo(std::lround((barTime - previous) / line.period), kBeatsPerBar) != 0 ||
+        VibeEnvelopeSeconds(low) < kConsensusMinimumBars * kBeatsPerBar * line.period) {
+        return -1;
+    }
+    const double bass = VibeMeanEnergy(low), treble = VibeMeanEnergy(high);
+    if (bass <= 0 || treble <= 0) {
+        return -1;
+    }
+    const double entry = VibeTimeOfStep(VibeEnergyEntry(high, low, treble, bass, 0.1));
+    if (entry > line.period / 8) {
+        return -1;
+    }
+    int votes[kSixteenthsPerBar] = {};
+    VibeSectionVotes(high, low, treble, bass, first, VibeStepOfTime(line.period) / 4, votes);
+    const long at = kSixteenthsPerBar - 4;
+    if (!votes[at] && votes[at - 1] + votes[at + 1] < 2) {
+        return -1;
+    }
+    // Within the attack window, keep the fitted time as close as
+    // possible to the line. A later attack has a distinct start.
+    return entry - previous <= kConfidenceSpan * line.period ? 0 : entry;
+}
+
+// Anchor the fitted line on its first beat at or after zero. Its bars
 // start on the line's beat at barTime, a time when a bar starts, so the three
 // grids start their bars together. A half-tempo grid whose beats skip
 // barTime starts its bars on the beat half its beat before it.
 static VibeBeatGrid *_Nullable VibeGridOfLine(const VibeGridLine &line, double barTime, double confidence,
-                                               double barConfidence) {
+                                               double barConfidence, double opening) {
     const long first = VibeFirstBeat(line);
     const long bar = std::lround((barTime - line.start) / line.period - 0.25);
     const NSInteger barBeat = (NSInteger)VibeModulo(first - bar, kBeatsPerBar);
+    const double time = line.start + (double)first * line.period;
+    // A half-tempo grid may skip this downbeat. Leave its beats alone.
+    const bool restore = opening >= 0 && barBeat == 1 && time - opening > line.period / 2;
     VibeBeatGridAnchor *anchor =
-        [[VibeBeatGridAnchor alloc] initWithTime:line.start + (double)first * line.period
-                                             beat:0
+        [[VibeBeatGridAnchor alloc] initWithTime:time
+                                             beat:(restore ? 1 : 0)
                                           barBeat:barBeat
                                       beatsPerBar:kBeatsPerBar];
     if (!anchor) {
         return nil;
     }
-    return [[VibeBeatGrid alloc] initWithAnchors:@[anchor]
+    NSArray<VibeBeatGridAnchor *> *anchors;
+    if (restore) {
+        // Resume the original fit on the very next beat.
+        VibeBeatGridAnchor *start =
+            [[VibeBeatGridAnchor alloc] initWithTime:opening beat:0 barBeat:0 beatsPerBar:kBeatsPerBar];
+        if (!start) {
+            return nil;
+        }
+        anchors = @[start, anchor];
+    } else {
+        anchors = @[anchor];
+    }
+    return [[VibeBeatGrid alloc] initWithAnchors:anchors
                                        finalTempo:60.0 / line.period
                                        confidence:confidence
                                     barConfidence:barConfidence];
@@ -1166,12 +1211,13 @@ static inline double VibeFilterInput(float sample) {
         half.start += line.period;
     }
     const VibeGridLine twice = {line.start, 0.5 * line.period};
+    const double downbeat = VibeOpeningDownbeat(_highEnergy, _lowEnergy, line, barTime);
     _highEnergy = {};
     _lowEnergy = {};
 
     NSMutableArray<VibeBeatGrid *> *grids = [NSMutableArray arrayWithCapacity:3];
     for (const VibeGridLine &grid : {line, half, twice}) {
-        VibeBeatGrid *made = VibeGridOfLine(grid, barTime, confidence, barConfidence);
+        VibeBeatGrid *made = VibeGridOfLine(grid, barTime, confidence, barConfidence, downbeat);
         if (!made) {
             return @[];
         }

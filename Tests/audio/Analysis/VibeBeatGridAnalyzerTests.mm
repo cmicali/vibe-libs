@@ -322,6 +322,37 @@ static VibeBeatGrid *VibeTestBassEntry(double bpm, double first, double delay) {
     XCTAssertEqual([grid barBeatOfBeat:2], 0);
 }
 
+// The fit through the rest of the track puts beat one before zero.
+// With an opening kick, keep it. With silence, leave the pickup alone.
+- (void)testAnOpeningKickJustOutsideTheFitKeepsTheNextBeatInPlace {
+    VibeTestDrums drums;
+    drums.seconds = 264;
+    drums.first = -0.015;
+    for (long start : {0, 1}) {
+        std::vector<float> audio((size_t)(drums.seconds * drums.rate), 0.0f);
+        for (long i = start; drums.timeOfBeat(i) < drums.seconds; i++) {
+            const double level = (i / 32) % 2 ? 0.1 : 1;
+            const double at = i == 0 ? 0 : drums.timeOfBeat(i);
+            drums.add(audio, at, level * 0.4, 60, 0.08);
+            drums.add(audio, at, level * 0.3, 5000, 0.004);
+            if (i % 4 == 0) {
+                drums.add(audio, at, level * 0.5, 90, 0.05);
+            }
+        }
+        VibeBeatGrid *grid = VibeTestGrids(audio, {4096}).firstObject;
+        XCTAssertNotNil(grid);
+        XCTAssertEqual(grid.anchors.count, start == 0 ? 2u : 1u);
+        XCTAssertEqualWithAccuracy(grid.finalTempo, drums.bpm, 0.01);
+        XCTAssertEqual([grid barBeatOfBeat:0], start);
+        if (start == 0) {
+            XCTAssertEqual([grid timeOfBeat:0], 0.0);
+        }
+        XCTAssertEqualWithAccuracy([grid timeOfBeat:1 - start], drums.timeOfBeat(1), 0.002);
+        XCTAssertEqualWithAccuracy([grid timeOfBeat:400 - start], drums.timeOfBeat(400), 0.002);
+        XCTAssertEqual([grid barBeatOfBeat:400 - start], 0);
+    }
+}
+
 // The loudest kick falls on beat three. All four section comparisons
 // put the start of the bar two beats later.
 - (void)testSectionChangesKeepTheBeatsWhenThePickupHasTheLoudestKick {
