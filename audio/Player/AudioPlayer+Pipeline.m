@@ -22,6 +22,9 @@
 
 // Give the next track time to open before releasing the idle output.
 static const NSTimeInterval kOutputIdleStopDelaySeconds = 6.0;
+// Long enough for the last fade, and for the next song of an album to start
+// loading, which keeps the 5.1 bus.
+static const NSTimeInterval kSurroundIdleStopDelaySeconds = 0.25;
 // A send's tail still ringing at the delay keeps the output, re-checked at
 // this interval for at most the chain's longest tail past the delay: a
 // released send rests on its own before that, and one held through the
@@ -77,6 +80,24 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     _outputUnit = unit;
     __weak AudioPlayer *weakSelf = self;
     dispatch_queue_t queue = _queue;
+#if TARGET_OS_OSX
+    __weak AudioOutputUnit *weakUnit = unit;
+    unit.channelMapReadyHandler = ^{
+        dispatch_async(queue, ^{
+            AudioPlayer *player = weakSelf;
+            AudioOutputUnit *current = weakUnit;
+            if (!player || player->_terminating || !current || player->_outputUnit != current || current.channelMapPending) return;
+            NSArray *map = player->_surroundMap;
+            if (map && [current.requestedChannelMap isEqual:map] && ![current.channelMap isEqual:map]) {
+                // Reuse the rebind path to retain the current play intent and position.
+                LogWarn(@"AudioPlayer: device %u refused its speaker map, using stereo", current.deviceID);
+                player->_refusedSurroundMap = map;
+                [player configureOutputDeviceOnQueue:kAudioObjectUnknown];
+            }
+            [player publishBitPerfectReportOnQueue];
+        });
+    };
+#endif
     unit.failureHandler = ^(NSError *error, uint64_t runGeneration, BOOL bindRefused) {
         dispatch_async(queue, ^{
             [weakSelf outputUnitFailedOnQueue:error runGeneration:runGeneration bindRefused:bindRefused];
@@ -153,12 +174,20 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
             }
         });
     }
-    atomic_store_explicit(&_masterBus->channels, format.channelCount < 2 ? 1 : 2, memory_order_relaxed);
+    atomic_store_explicit(&_masterBus->channels, format.channelCount, memory_order_relaxed);
     mach_timebase_info_data_t timebase = {0};
     mach_timebase_info(&timebase);
     atomic_store_explicit(&_masterBus->hostTicksPerFrame, 1e9 * timebase.denom / ((double)timebase.numer * format.sampleRate),
                           memory_order_relaxed);
     [self reconcileFXOnQueue];
+    if (VibeFormatIsSurround(old) != VibeFormatIsSurround(format)) {
+        run_on_main_thread({
+            id<AudioPlayerDelegate> delegate = self.delegate;
+            if ([delegate respondsToSelector:@selector(audioPlayerDidChangeStereoToolsUnavailable:)]) {
+                [delegate audioPlayerDidChangeStereoToolsUnavailable:self];
+            }
+        });
+    }
     if (_levelMeter && _levelMeter.sampleRate != format.sampleRate) {
         [self dropLevelMeterOnQueue];
         [self applyLevelMeterOnQueue];
@@ -170,7 +199,7 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
 }
 
 - (BOOL)fxWantedOnQueue {
-    return _fxEnabled && ![self bitPerfectOnQueue];
+    return _fxEnabled && !VibeFormatIsSurround(_masterFormat) && ![self bitPerfectOnQueue];
 }
 
 // The chain is in the render only while it is connected: the pointer is
@@ -186,14 +215,6 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     if (self.fx.connected) {
         atomic_store_explicit(&_masterBus->chain, self.fx.chain, memory_order_release);
     }
-}
-
-- (void)clearFXIntent {
-    // A cutoff or level written directly clears its stage's toggles with it.
-    self.fx.lowKillCutoffHz = 0;
-    self.fx.reverbSendLevel = 0;
-    self.fx.delaySendLevel = 0;
-    self.fx.shortDelaySendEnabled = NO;
 }
 
 - (BOOL)resumeOutputAfterEditOnQueue:(BOOL)wasPlaying reason:(NSString *)reason {
@@ -692,8 +713,8 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
 #else
     BOOL allowed = format != nil;
 #endif
-    VibeListeningSettings *settings = self.listening;
     uint32_t channels = VibeMasterBusChannels(_masterBus);
+    VibeListeningSettings *settings = VibeFormatIsSurround(format) ? self.listening.settingsWithoutChannelTools : self.listening;
     VibeListeningStage *listening = atomic_load_explicit(&_masterBus->listening, memory_order_relaxed);
     BOOL fits = listening && VibeListeningStageChannels(listening) == channels
             && VibeListeningStageSampleRate(listening) == format.sampleRate;
@@ -809,7 +830,11 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     if (_terminating) {
         return;
     }
-    [self armOutputIdleStopOnQueueAfter:kOutputIdleStopDelaySeconds generation:++_outputIdleStopGeneration waited:0];
+    // The stereo tools are off while the bus is 5.1, so it goes back to stereo
+    // once no surround song is loaded.
+    BOOL surroundOver = _state == VibePlayerStateStopped && VibeFormatIsSurround(_masterFormat);
+    [self armOutputIdleStopOnQueueAfter:surroundOver ? kSurroundIdleStopDelaySeconds : kOutputIdleStopDelaySeconds
+                             generation:++_outputIdleStopGeneration waited:0];
 }
 
 // `waited` is how long the stop has already held for a tail past the delay.
@@ -842,6 +867,11 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
             return;
         }
         [strongSelf stopOutputOnQueue];
+#if TARGET_OS_OSX
+        if (state == VibePlayerStateStopped && VibeFormatIsSurround(strongSelf->_masterFormat)) {
+            [strongSelf followSongChannelsOnQueueForFile:nil];
+        }
+#endif
         // On iOS the release returns with the unit's stop landed. That lets
         // the app release the session on the edge below.
         [strongSelf releaseIdleOutputUnitOnQueue];

@@ -270,6 +270,16 @@ static double VibeHoldBalance(double balance) {
     return _crossfeed != VibeCrossfeedOff || _mono || _swapChannels || _balance != 0;
 }
 
+- (VibeListeningSettings *)settingsWithoutChannelTools {
+    if (!self.channelsChangeSamples) return self;
+    VibeMutableListeningSettings *settings = [self mutableCopy];
+    settings.crossfeed = VibeCrossfeedOff;
+    settings.mono = NO;
+    settings.swapChannels = NO;
+    settings.balance = 0;
+    return [settings copy];
+}
+
 - (BOOL)isNeutral {
     return !self.eqChangesSamples && !self.channelsChangeSamples;
 }

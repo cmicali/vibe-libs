@@ -81,6 +81,8 @@ typedef OSStatus (*VibeOutputRenderProc)(void * _Nullable refCon, const AudioTim
 // after the last bind or configure; nil before one, or when unreadable. For
 // the bit-perfect report, which must not wait on the unit's queue.
 @property (atomic, copy, readonly, nullable) NSArray<NSNumber *> *channelMap;
+// On the player queue, before configuring the stopped unit. nil uses the default map.
+@property (nonatomic, copy, nullable) NSArray<NSNumber *> *requestedChannelMap;
 // IO cycles the proc could not render, so silence was written. Cumulative.
 @property (nonatomic, readonly) uint64_t dropouts;
 // The callback's cost over the cycles the gate was open, in microseconds.
@@ -92,11 +94,17 @@ typedef OSStatus (*VibeOutputRenderProc)(void * _Nullable refCon, const AudioTim
 - (void)clearCounters;
 
 #if TARGET_OS_OSX
+// A bind or configure can finish after the player has announced playback.
+// The handler runs on the unit's queue once all queued map reads finish.
+@property (nonatomic, readonly) BOOL channelMapPending;
+@property (nonatomic, copy, nullable) dispatch_block_t channelMapReadyHandler;
+
 // Stopped only. Sets kAudioOutputUnitProperty_CurrentDevice on the unit's
 // queue, so it never refuses at once: a refusal fails the next start.
 - (void)bindToDevice:(AudioDeviceID)deviceID;
 // The bind is known not to have landed: the next bind is never a no-op.
 - (void)forgetDevice;
+- (void)refreshChannelMap;
 #endif
 
 // Stopped only: uninitialize, set the input stream format, remember the

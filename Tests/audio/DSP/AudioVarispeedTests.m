@@ -31,7 +31,7 @@ static OSStatus VibeTestRampInput(void *context, const AudioTimeStamp *stamp, UI
     for (UInt32 c = 0; c < into->mNumberBuffers; c++) {
         float *out = into->mBuffers[c].mData;
         for (UInt32 n = 0; n < frames; n++) {
-            out[n] = (float)((double)((*next + n) % kPeriod) * kStep);
+            out[n] = (float)((double)((*next + n) % kPeriod) * kStep) + (into->mNumberBuffers == 6 ? c * 0.125f : 0);
         }
     }
     *next += frames;
@@ -66,8 +66,11 @@ static double VibeTestStep(double previous, double current) {
         return (state >> 8) % bound;
     };
     VibeVarispeed *stage = VibeVarispeedCreate(channels, kMaxFrames);
-    float left[kMaxFrames], right[kMaxFrames];
-    VibeStereoBufferList out = { channels, {{ 1, (UInt32)sizeof(left), left }, { 1, (UInt32)sizeof(right), right }} };
+    float *left = calloc(channels * kMaxFrames, sizeof(float));
+    VibeStereoBufferList out = { channels, {{0}} };
+    for (uint32_t c = 0; c < channels; c++) {
+        out.mBuffers[c] = (AudioBuffer){1, 0, left + c * kMaxFrames};
+    }
     AudioTimeStamp stamp = {0};
     uint64_t source = 0, frames = 0;
     double previous = NAN;
@@ -86,14 +89,20 @@ static double VibeTestStep(double previous, double current) {
         }
         UInt32 count = 1 + random(random(4) ? 600 : kMaxFrames);
         BOOL converted = VibeVarispeedEngaged(stage) && VibeVarispeedWanted(stage);
-        out.mBuffers[0].mDataByteSize = out.mBuffers[1].mDataByteSize = count * (UInt32)sizeof(float);
+        for (uint32_t c = 0; c < channels; c++) out.mBuffers[c].mDataByteSize = count * (UInt32)sizeof(float);
         XCTAssertEqual(VibeVarispeedRender(stage, VibeTestRampInput, &source, &stamp, count, (AudioBufferList *)&out), noErr);
+        for (uint32_t c = 1; c < channels; c++) {
+            float *samples = out.mBuffers[c].mData;
+            float offset = channels == 6 ? c * 0.125f : 0;
+            for (UInt32 n = 0; n < count; n++) {
+                if (!(fabsf(samples[n] - left[n] - offset) < 0.00001f)) {
+                    XCTFail(@"channel %u lost its offset at frame %u", c, n);
+                    break;
+                }
+            }
+        }
         for (UInt32 n = 0; n < count && failures < 5; n++) {
             double position = left[n] / kStep, step = VibeTestStep(previous, position);
-            if (channels == 2 && left[n] != right[n]) {
-                XCTFail(@"slice %lu frame %u: the channels differ", (unsigned long)slices, n);
-                failures++;
-            }
             if (!isfinite(left[n])) {
                 XCTFail(@"slice %lu frame %u: not finite", (unsigned long)slices, n);
                 failures++;
@@ -125,6 +134,7 @@ static double VibeTestStep(double previous, double current) {
         frames += count;
         slices++;
     }
+    free(left);
     XCTAssertTrue(everConverted, @"the schedule never engaged the converter");
     XCTAssertGreaterThan(VibeVarispeedRenders(stage), 0ull);
     VibeVarispeedFree(stage);
@@ -134,6 +144,10 @@ static double VibeTestStep(double previous, double current) {
     for (uint32_t seed = 1; seed <= 4; seed++) {
         [self checkRandomScheduleWithChannels:2 seed:seed * 7919];
     }
+}
+
+- (void)testPitchKeepsAllSixChannelsInStep {
+    [self checkRandomScheduleWithChannels:6 seed:12345];
 }
 
 - (void)testARandomScheduleSkipsAndRepeatsNoFrameInMono {

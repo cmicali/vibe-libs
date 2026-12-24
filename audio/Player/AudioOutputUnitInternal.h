@@ -42,7 +42,7 @@ OSStatus VibeOutputUnitRender(void *refCon, AudioUnitRenderActionFlags *actionFl
 @interface AudioOutputUnit (HAL)
 @property (nonatomic, readonly) VibeOutputUnitState *state;
 - (void)halConfigureFormat:(AVAudioFormat *)format renderProc:(VibeOutputRenderProc _Nullable)renderProc
-                    refCon:(void * _Nullable)refCon;
+                    refCon:(void * _Nullable)refCon speakerMap:(nullable NSArray<NSNumber *> *)map;
 - (OSStatus)halStartUnit;
 @end
 

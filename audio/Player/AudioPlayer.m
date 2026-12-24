@@ -41,6 +41,8 @@ static const NSTimeInterval kBufferingGraceSeconds = 0.25;
 // Marks _queue, so runSyncOnQueue: can tell it is already on this player's.
 static void *const kAudioPlayerQueueKey = (void *)&kAudioPlayerQueueKey;
 
+NSString *const kVibeSpeakerLayoutSurround51 = @"surround51";
+
 VibeAudioFileOpener const VibePlayerFileOpener =
         ^AudioFileHandle *(NSURL *url, BOOL (^interrupted)(void), NSError **error) {
     return [[AudioFileHandle alloc] initForReading:url interleaved:NO interrupted:interrupted error:error];
@@ -520,6 +522,7 @@ submittedPlayIdentifier:(uint64_t)submittedPlayIdentifier {
         return; // the follow reset the player and said why
     }
 #if TARGET_OS_OSX
+    [self followSongChannelsOnQueueForFile:file];
     // Gates itself on the mode. A format switch stops the output, which cuts
     // any declick still fading — a declick is what a cut in this mode costs.
     [self prepareOutputOnQueueForFile:file];
@@ -1457,7 +1460,7 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
 // setters; the queue work it calls is the pipeline category's.
 - (void)setFXEnabled:(BOOL)enabled {
     if (!enabled) {
-        [self clearFXIntent];
+        [self.fx turnOff];
     }
     dispatch_async(_queue, ^{
         if (self->_terminating || self->_fxEnabled == enabled) {
@@ -1553,6 +1556,13 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
     double rate = _masterFormat.sampleRate;
     os_unfair_lock_unlock(&_stateLock);
     return rate;
+}
+
+- (BOOL)stereoToolsUnavailable {
+    os_unfair_lock_lock(&_stateLock);
+    BOOL unavailable = VibeFormatIsSurround(_masterFormat);
+    os_unfair_lock_unlock(&_stateLock);
+    return unavailable;
 }
 
 - (BOOL)soundEffectsProcessing {

@@ -13,6 +13,16 @@ NS_ASSUME_NONNULL_BEGIN
 // device-change notifications live in AudioDeviceManager.
 @interface CoreAudioUtil : NSObject
 
+// Each entry names the canonical 5.1 channel (L R C LFE Ls Rs) at that
+// position, or -1 for an unused output. Missing or ambiguous speakers give nil.
++ (nullable NSArray<NSNumber *> *)surroundMapForLayout:(const AudioChannelLayout *)layout;
++ (nullable NSArray<NSNumber *> *)surroundSourceOrder:(const AudioChannelLayout * _Nullable)layout channels:(UInt32)channels;
+// A file's layout as an AudioChannelLayout whose labels AudioToolbox mixes to
+// 5.1 rightly: the side pair, or the only pair, is the surrounds.
++ (nullable NSData *)surroundMixLayout:(const AudioChannelLayout * _Nullable)layout;
+// Empty when the device answers without 5.1 speakers, nil when it does not answer.
++ (nullable NSArray<NSNumber *> *)surroundMapForDevice:(AudioDeviceID)deviceID;
+
 // Convenience for device-switch paths which must act on the current answer.
 // Returns kAudioObjectUnknown for either no default or a read failure; snapshot
 // code must use the tri-state form below instead.
@@ -91,6 +101,14 @@ NS_ASSUME_NONNULL_BEGIN
 // prepared stream in order, with every unused output silent.
 + (BOOL)channelMap:(nullable NSArray<NSNumber *> *)map preservesChannels:(UInt32)channels
           inStream:(AudioStreamID)stream physicalChannelCount:(UInt32)physicalChannels;
+// One-based device elements that carry the file. nil means the map cannot be verified.
++ (nullable NSIndexSet *)outputsForMap:(nullable NSArray<NSNumber *> *)map
+                           speakerMap:(nullable NSArray<NSNumber *> *)expected
+                          sourceOrder:(nullable NSArray<NSNumber *> *)order;
++ (UInt32)firstChannelOfStream:(AudioStreamID)stream;
++ (BOOL)outputs:(nullable NSIndexSet *)outputs fitStreamStartingAt:(UInt32)first width:(UInt32)width;
++ (BOOL)readOutputVolume:(Float32 *)volume balance:(Float32 *)balance mute:(BOOL *)muted
+                 outputs:(NSIndexSet *)outputs forDeviceID:(AudioDeviceID)deviceID;
 
 // Optional output controls. Missing controls mean unity volume, centered
 // balance (0.5), or unmuted; a failed read of a present control returns NO.
@@ -123,6 +141,10 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)removeBoundDeviceListener:(AudioObjectPropertyListenerBlock)listener
                            queue:(dispatch_queue_t)queue
                      forDeviceID:(AudioDeviceID)deviceID;
+// Adds or removes the device's speaker layout and channel total, delivered on
+// queue; the block is the handle, as above.
++ (void)listenToSpeakers:(BOOL)listen listener:(AudioObjectPropertyListenerBlock)listener
+                   queue:(dispatch_queue_t)queue forDeviceID:(AudioDeviceID)deviceID;
 // The stream's physical format, delivered on queue; the block is the handle,
 // as above.
 + (BOOL)addPhysicalFormatListener:(AudioObjectPropertyListenerBlock)listener

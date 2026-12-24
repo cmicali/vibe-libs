@@ -45,6 +45,16 @@ static const NSTimeInterval kDeviceReadWaitSeconds = 0.5;
     AudioObjectPropertyListenerBlock _boundDeviceListener;
     AudioDeviceID           _boundDeviceListenerDeviceID;
     BOOL                    _boundDeviceHeldElsewhere;
+    // The song has more than two channels. Only then are the device's speakers
+    // read and watched, so a mono or stereo song costs and changes nothing.
+    BOOL                    _surroundSong;
+    // The 5.1 map the bus plays to; nil on a stereo bus.
+    NSArray<NSNumber *>    *_surroundMap;
+    // Keep a refused layout until the device or its speakers change, stereo included.
+    NSArray<NSNumber *>    *_refusedSurroundMap;
+    // The parked surround file whose turn moves this device to 5.1. The track-end
+    // check asks at every drain, and the device must answer only once.
+    __weak AudioFileHandle *_speakerChangeFile;
     // The bound device's output volume and its stream's physical format,
     // watched in every mode for dither's depth and loudness compensation's
     // level. One block on the device's output controls and on the stream.
@@ -100,6 +110,7 @@ static const NSTimeInterval kDeviceReadWaitSeconds = 0.5;
     AudioDeviceID           _outputControlsDeviceID;
     AudioStreamID           _outputControlsStreamID;
     UInt32                  _outputControlsChannels;
+    NSIndexSet             *_outputControlElements;
     Float32                 _outputControlsVolume;
     Float32                 _outputControlsBalance;
     BOOL                    _outputControlsMuted;
@@ -149,6 +160,17 @@ static const NSTimeInterval kDeviceReadWaitSeconds = 0.5;
 // resamples; an unreadable rate keeps the current one. Reads whether another
 // process holds the device in the same bounded read. After every bind.
 - (void)followOutputDeviceRateOnQueue;
+
+// Before a settlement builds its segment: a song with more than two channels
+// takes the device's 5.1 speakers if it names them, and a mono or stereo song
+// takes the stereo pair back, as no song does. A change stops the output.
+- (void)followSongChannelsOnQueueForFile:(nullable AudioFileHandle *)file;
+// Whether `file` needs that change, so it cannot join the current song's bus
+// by a splice or a crossfade.
+- (BOOL)songChangesSpeakersOnQueueForFile:(AudioFileHandle *)file;
+// The song joined the current bus, by a splice or a crossfade. A surround one
+// asks for the speakers again, off the queue, and moves to them if they differ.
+- (void)noteSongChannelsOnQueueForFile:(AudioFileHandle *)file;
 
 // AudioPlayer+BitPerfect.m calls these.
 - (AudioDeviceID)activeOutputDeviceID;

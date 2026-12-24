@@ -166,6 +166,7 @@
 - (void)audioPlayer:(AudioPlayer *)p didPausePlaying:(id<VibePlayableItem>)t { [self record:@"pause" track:t]; }
 - (void)audioPlayer:(AudioPlayer *)p didResumePlaying:(id<VibePlayableItem>)t { [self record:@"resume" track:t]; }
 - (void)audioPlayer:(AudioPlayer *)p didFinishSeeking:(id<VibePlayableItem>)t { [self record:@"seek" track:t]; }
+- (void)audioPlayerDidChangeStereoToolsUnavailable:(AudioPlayer *)p { [self record:@"stereoTools" track:nil]; }
 - (void)audioPlayer:(AudioPlayer *)p error:(NSError *)error { _error = error; [self record:@"error" track:nil]; }
 
 @end

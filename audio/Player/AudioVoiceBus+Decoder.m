@@ -9,6 +9,9 @@
 
 #import "AudioVoiceBusInternal.h"
 #import "AudioFileHandle.h"
+#if TARGET_OS_OSX
+#import "CoreAudioUtil.h"
+#endif
 #import "VibeMacros.h"
 
 #import <Accelerate/Accelerate.h>
@@ -43,22 +46,29 @@ static AVAudioChannelLayout *VibeAssumedLayout(AVAudioFormat *format) {
     return format.channelCount == 2 ? [AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_Stereo] : nil;
 }
 
+// A missing matrix must leave the destination clear for the fallback.
+static BOOL VibeReadMixMap(AVAudioChannelLayout *from, AVAudioChannelLayout *to, NSMutableData *map) {
+    if (!from || !to) return NO;
+    const AudioChannelLayout *layouts[] = { from.layout, to.layout };
+    UInt32 size = (UInt32)map.length;
+    if (AudioFormatGetProperty(kAudioFormatProperty_MatrixMixMap, sizeof(layouts), layouts,
+                               &size, map.mutableBytes) == noErr && size == map.length) {
+        return YES;
+    }
+    memset(map.mutableBytes, 0, map.length);
+    return NO;
+}
+
 // The mix between two channel sets, input-major (`map[in * outputs + out]`):
 // the standard matrix between the two layouts, as the mixer applies it — a
 // fold across widths, a permutation across orders; mono into every channel;
 // otherwise the first channels.
-static NSData *VibeMixMap(AVAudioFormat *source, AVAudioFormat *target) {
+static NSData *VibeStandardMixMap(AVAudioFormat *source, AVAudioFormat *target) {
     uint32_t inputs = source.channelCount, outputs = target.channelCount;
     NSMutableData *map = [NSMutableData dataWithLength:inputs * outputs * sizeof(Float32)];
     float *m = map.mutableBytes;
-    AVAudioChannelLayout *from = VibeAssumedLayout(source), *to = VibeAssumedLayout(target);
-    UInt32 size = (UInt32)map.length;
-    if (inputs != 1 && from && to) {
-        const AudioChannelLayout *layouts[2] = { from.layout, to.layout };
-        if (AudioFormatGetProperty(kAudioFormatProperty_MatrixMixMap, sizeof(layouts), layouts, &size, m) == noErr) {
-            return map;
-        }
-        memset(m, 0, map.length);
+    if (inputs != 1 && VibeReadMixMap(VibeAssumedLayout(source), VibeAssumedLayout(target), map)) {
+        return map;
     }
     for (uint32_t o = 0; o < outputs; o++) {
         if (inputs == 1) {
@@ -69,6 +79,44 @@ static NSData *VibeMixMap(AVAudioFormat *source, AVAudioFormat *target) {
         }
     }
     return map;
+}
+
+#if TARGET_OS_OSX
+static AVAudioChannelLayout *VibeSurroundMixLayout(AVAudioChannelLayout *layout) {
+    NSData *named = [CoreAudioUtil surroundMixLayout:layout.layout];
+    return named ? [[AVAudioChannelLayout alloc] initWithLayout:named.bytes] : nil;
+}
+#endif
+
+NSData *VibeMixMap(AVAudioFormat *source, AVAudioFormat *target, BOOL *routesOnly) {
+#if TARGET_OS_OSX
+    if (target.channelCount == 6 && target.channelLayout.layoutTag == kAudioChannelLayoutTag_MPEG_5_1_A) {
+        uint32_t inputs = source.channelCount, outputs = target.channelCount;
+        NSMutableData *map = [NSMutableData dataWithLength:inputs * outputs * sizeof(float)];
+        float *m = map.mutableBytes;
+        AVAudioChannelLayout *layout = source.channelLayout;
+        NSArray<NSNumber *> *order = [CoreAudioUtil surroundSourceOrder:layout.layout channels:inputs];
+        *routesOnly = order != nil;
+        if (order) {
+            for (NSUInteger i = 0; i < order.count; i++) {
+                m[i * outputs + order[i].unsignedIntValue] = 1;
+            }
+        }
+        else if (inputs < 3 || !VibeReadMixMap(VibeSurroundMixLayout(layout), target.channelLayout, map)) {
+            // Without a 5.1 downmix, use the same front pair as a stereo device.
+            AVAudioFormat *stereo = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:source.sampleRate channels:2];
+            NSData *fold = VibeStandardMixMap(source, stereo);
+            const float *pair = fold.bytes;
+            for (uint32_t i = 0; i < inputs; i++) {
+                m[i * outputs] = pair[i * 2];
+                m[i * outputs + 1] = pair[i * 2 + 1];
+            }
+        }
+        return map;
+    }
+#endif
+    *routesOnly = NO;
+    return VibeStandardMixMap(source, target);
 }
 
 // into[out] = Σ map[in][out] · source[in], over `frames`.
@@ -88,11 +136,13 @@ static void VibeApplyMixMap(const float *map, AVAudioPCMBuffer *source, AVAudioP
 }
 
 // The file's processing format is float32; the bus is float32 at its own rate
-// and width. Nothing to do when they agree. A channel difference — the width,
-// or the order a wider layout names — is mixed first, on the file's own rate,
-// as the mixer would, so a resampler carries the bus's channels only and none
-// is needed at the bus rate. A rate difference is converted by the bus's
-// resampler (AudioResampler.h).
+// and width. Nothing to do when they agree. A rate difference is converted by
+// the bus's resampler (AudioResampler.h). A channel difference (the width, or
+// the order a wider layout names) is mixed on whichever side of the resampler
+// has fewer channels, so the resampler never filters more than it must. A
+// wider file mixes first, at its own rate. A narrower one, such as mono on
+// a stereo bus, resamples at its own width and mixes after. The mix is the same
+// fixed gains on every frame, so the order changes nothing it plays.
 - (BOOL)prepareRecord:(AudioVoiceRecord *)record file:(AudioFileHandle *)file {
     AVAudioFormat *source = file.processingFormat;
     os_unfair_lock_lock(&_tableLock);
@@ -102,6 +152,8 @@ static void VibeApplyMixMap(const float *map, AVAudioPCMBuffer *source, AVAudioP
     record->readBuffer = nil;
     record->mixBuffer = nil;
     record->mixMap = nil;
+    record->routesOnly = NO;
+    record->mixesAfterResampling = NO;
     record->stream = VibeStreamReading;
     record->dsdSpliceFrame = [file dsdSpliceFrameBeforeEnd:record->endFrame];
     record->dsdSuccessorPositioned = NO;
@@ -112,17 +164,25 @@ static void VibeApplyMixMap(const float *map, AVAudioPCMBuffer *source, AVAudioP
     }
     AVAudioFormat *fed = source; // what the resampler takes
     if (!VibeChannelsMatch(source, _format)) {
-        record->mixMap = VibeMixMap(source, _format);
+        record->mixMap = VibeMixMap(source, _format, &record->routesOnly);
         record->readBuffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:source frameCapacity:kDecodeChunkFrames];
         if (source.sampleRate == _format.sampleRate) {
             [self setConversion:[self conversionFrom:source record:record] forRecord:record];
             return record->readBuffer != nil; // the mix lands in the stage
         }
-        fed = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:source.sampleRate
-                                                 channels:_format.channelCount interleaved:NO];
-        record->mixBuffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:fed frameCapacity:kDecodeChunkFrames];
+        record->mixesAfterResampling = source.channelCount < _format.channelCount;
+        AVAudioChannelCount width = MIN(source.channelCount, _format.channelCount);
+        // TRAP: AVAudioFormat's channels: initializer answers nil past two
+        // channels, and a buffer made from nil crashes. A layout has no limit.
+        AVAudioFormat *mixed = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32
+                sampleRate:record->mixesAfterResampling ? _format.sampleRate : source.sampleRate interleaved:NO
+                channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_DiscreteInOrder | width]];
+        record->mixBuffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:mixed frameCapacity:kDecodeChunkFrames];
+        if (!record->mixesAfterResampling) {
+            fed = mixed;
+        }
     }
-    record->resampler = VibeResamplerCreate(fed.sampleRate, _format.sampleRate, _format.channelCount);
+    record->resampler = VibeResamplerCreate(fed.sampleRate, _format.sampleRate, fed.channelCount);
     if (!record->resampler) {
         return NO;
     }
@@ -136,7 +196,7 @@ static void VibeApplyMixMap(const float *map, AVAudioPCMBuffer *source, AVAudioP
     NSMutableDictionary *conversion = [@{
         @"fromSampleRate": @(source.sampleRate), @"toSampleRate": @(_format.sampleRate),
         @"fromChannels": @(source.channelCount), @"toChannels": @(_format.channelCount),
-        @"mixed": @(record->mixMap != nil), @"resampled": @(source.sampleRate != _format.sampleRate),
+        @"mixed": @(record->mixMap != nil && !record->routesOnly), @"resampled": @(source.sampleRate != _format.sampleRate),
     } mutableCopy];
     if (record->resampler) {
         conversion[@"algorithm"] = @"r8brain-free-src";
@@ -252,6 +312,7 @@ static void VibeApplyMixMap(const float *map, AVAudioPCMBuffer *source, AVAudioP
     record->readBuffer = nil;
     record->mixBuffer = nil;
     record->mixMap = nil;
+    record->mixesAfterResampling = NO;
     record->retireOrder = 0;
     atomic_store_explicit(&record->fillScheduled, 0, memory_order_relaxed);
     atomic_store_explicit(&s->endOfStream, kUnset, memory_order_relaxed);
@@ -400,7 +461,7 @@ static AVAudioFrameCount VibeFramesBeforeEnd(AudioVoiceRecord *record, AVAudioFr
 }
 
 // Supplies the resampler one read of the file, mixed to the bus's width
-// first when the widths differ, or silence while flushing. The resampler
+// first when the file is wider, or silence while flushing. The resampler
 // calls this as often as one chunk needs.
 static uint32_t VibeResamplerSupplyInput(void *userData, uint32_t maxFrames, const float **channels) {
     VibeResamplerFeed *input = userData;
@@ -431,13 +492,14 @@ static uint32_t VibeResamplerSupplyInput(void *userData, uint32_t maxFrames, con
 #endif
         record->cursor += readBuffer.frameLength;
     }
+    BOOL mixesFirst = record->mixMap && !record->mixesAfterResampling;
     AVAudioPCMBuffer *fed;
     if (input->flushing) {
         // TRAP: silence, never zero frames: r8brain has no end-of-stream
         // call, and zero frames ends the fill with its filter's length of the
         // file still inside it. Silence pushes the whole tail out, and the
         // fill stops at the frames fed (produceChunkForSlot:final:).
-        fed = record->mixMap ? record->mixBuffer : readBuffer;
+        fed = mixesFirst ? record->mixBuffer : readBuffer;
         fed.frameLength = wanted;
         for (AVAudioChannelCount c = 0; c < fed.format.channelCount; c++) {
             memset(fed.floatChannelData[c], 0, wanted * sizeof(float));
@@ -446,7 +508,7 @@ static uint32_t VibeResamplerSupplyInput(void *userData, uint32_t maxFrames, con
     else if (readBuffer.frameLength > 0) {
         record->fedFrames += readBuffer.frameLength;
         fed = readBuffer;
-        if (record->mixMap) {
+        if (mixesFirst) {
             VibeApplyMixMap(record->mixMap.bytes, readBuffer, record->mixBuffer, readBuffer.frameLength);
             fed = record->mixBuffer;
         }
@@ -518,14 +580,18 @@ static uint32_t VibeResamplerSupplyInput(void *userData, uint32_t maxFrames, con
 #if DEBUG
     uint64_t started = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
 #endif
+    AVAudioPCMBuffer *resampled = record->mixesAfterResampling ? record->mixBuffer : converted;
     uint32_t frames = VibeResamplerFill(record->resampler, VibeResamplerSupplyInput, &input,
-                                        (uint32_t)MIN((uint64_t)kDecodeChunkFrames, left), converted.floatChannelData);
+                                        (uint32_t)MIN((uint64_t)kDecodeChunkFrames, left), resampled.floatChannelData);
 #if DEBUG
     uint64_t spent = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - started;
     atomic_fetch_add_explicit(&_debugResampleNanos, spent > input.readNanos ? spent - input.readNanos : 0,
                               memory_order_relaxed);
     atomic_fetch_add_explicit(&_debugResampledFrames, frames, memory_order_relaxed);
 #endif
+    if (record->mixesAfterResampling) {
+        VibeApplyMixMap(record->mixMap.bytes, record->mixBuffer, converted, frames);
+    }
     converted.frameLength = frames;
     *final = flushing && frames >= left;
     return frames;
@@ -611,7 +677,7 @@ static BOOL VibeAllowReadsForSlot(AudioFileHandle *file, VibeVoiceSlot *slot) {
         record->stream = VibeStreamFlushing;
     }
     BOOL final = NO;
-    record->chunkConverted = record->resampler != NULL || record->mixMap != nil;
+    record->chunkConverted = record->resampler != NULL || (record->mixMap != nil && !record->routesOnly);
     uint32_t frames = [self produceChunkForSlot:slot final:&final];
     if (record->readInterrupted) {
         record->readInterrupted = NO;

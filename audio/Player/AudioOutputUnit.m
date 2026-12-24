@@ -171,6 +171,7 @@ static const UInt32 kVibeLatencySelectorCount = sizeof(kVibeLatencySelectors) / 
     // Player-queue confined: the state the queued HAL work is headed for.
 #if TARGET_OS_OSX
     AudioDeviceID _deviceID;
+    _Atomic uint32_t _pendingChannelMaps;
 #endif
     AVAudioFormat *_format;
     BOOL _running;
@@ -364,10 +365,44 @@ static double VibeMillisecondsSinceUptime(uint64_t began) {
 #pragma mark Player-queue API
 
 #if TARGET_OS_OSX
+- (BOOL)channelMapPending {
+    return atomic_load(&_pendingChannelMaps) != 0;
+}
+#endif
+
+- (void)enqueueFormatChange:(dispatch_block_t)change {
+#if TARGET_OS_OSX
+    dispatch_block_t ready = self.channelMapReadyHandler;
+    atomic_fetch_add(&_pendingChannelMaps, 1);
+    dispatch_async(_halQueue, ^{
+        // A failed read must not leave the previous route looking verified.
+        self.channelMap = nil;
+        change();
+        if (atomic_fetch_sub(&self->_pendingChannelMaps, 1) == 1 && ready) ready();
+    });
+#else
+    dispatch_async(_halQueue, change);
+#endif
+}
+
+#if TARGET_OS_OSX
 - (void)bindToDevice:(AudioDeviceID)deviceID {
     NSParameterAssert(!_running);
     _deviceID = deviceID;
-    dispatch_async(_halQueue, ^{ [self halBindToDevice:deviceID]; });
+    [self enqueueFormatChange:^{ [self halBindToDevice:deviceID]; }];
+}
+
+- (void)refreshChannelMap {
+    NSArray *map = self.requestedChannelMap;
+    AVAudioFormat *format = _format;
+    [self enqueueFormatChange:^{
+        [self halReadChannelMap];
+        // A format write can reset a map the device accepts. Retry once before start.
+        if (map && ![self.channelMap isEqual:map]) {
+            [self halConfigureFormat:format renderProc:self->_state->renderProc
+                              refCon:self->_state->renderRefCon speakerMap:map];
+        }
+    }];
 }
 
 - (void)forgetDevice {
@@ -383,7 +418,10 @@ static double VibeMillisecondsSinceUptime(uint64_t began) {
     NSParameterAssert(!_running);
     NSParameterAssert(format.commonFormat == AVAudioPCMFormatFloat32 && !format.interleaved && format.channelCount > 0);
     _format = format;
-    dispatch_async(_halQueue, ^{ [self halConfigureFormat:format renderProc:renderProc refCon:refCon]; });
+    NSArray *map = self.requestedChannelMap;
+    [self enqueueFormatChange:^{
+        [self halConfigureFormat:format renderProc:renderProc refCon:refCon speakerMap:map];
+    }];
 }
 
 - (void)start {
@@ -495,7 +533,8 @@ static double VibeMillisecondsSinceUptime(uint64_t began) {
 }
 #endif
 
-- (void)halConfigureFormat:(AVAudioFormat *)format renderProc:(VibeOutputRenderProc)renderProc refCon:(void *)refCon {
+- (void)halConfigureFormat:(AVAudioFormat *)format renderProc:(VibeOutputRenderProc)renderProc
+                    refCon:(void *)refCon speakerMap:(NSArray<NSNumber *> *)map {
     if (atomic_load_explicit(&_dead, memory_order_seq_cst)) {
         return;
     }
@@ -525,6 +564,14 @@ static double VibeMillisecondsSinceUptime(uint64_t began) {
         status = AudioUnitSetProperty(_unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0,
                                       &description, sizeof(description));
     }
+#if TARGET_OS_OSX
+    if (status == noErr && map) {
+        NSMutableData *entries = [NSMutableData dataWithLength:map.count * sizeof(SInt32)];
+        for (NSUInteger i = 0; i < map.count; i++) ((SInt32 *)entries.mutableBytes)[i] = map[i].intValue;
+        status = AudioUnitSetProperty(_unit, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Input, 0,
+                                      entries.bytes, (UInt32)entries.length);
+    }
+#endif
     if (status == noErr) {
         VibeOutputUnitStateInitialize(_state, format.channelCount, renderProc, refCon);
         status = AudioUnitInitialize(_unit);
@@ -536,6 +583,10 @@ static double VibeMillisecondsSinceUptime(uint64_t began) {
     }
     _initialized = YES;
     [self halReadChannelMap];
+    if (map && ![self.channelMap isEqual:map]) {
+        // Never start six channels into an unverified speaker assignment.
+        _configureStatus = kAudioUnitErr_InvalidPropertyValue;
+    }
     [self halReadLatencies];
 }
 

@@ -63,7 +63,9 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
     }
     AudioStreamBasicDescription source = *file.sourceFormatForOutput.streamDescription;
     double targetRate = VibeBitPerfectTargetRate(source.mSampleRate, source.mChannelsPerFrame, formats, count);
-    if (targetRate == 0 || !VibeBitPerfectChooseFormat(source, targetRate, formats, count, chosen)) {
+    // Only a surround song asks the device to keep its width, and its speakers with it.
+    UInt32 width = source.mChannelsPerFrame > 2 ? current->mChannelsPerFrame : 0;
+    if (targetRate == 0 || !VibeBitPerfectChooseFormat(source, width, targetRate, formats, count, chosen)) {
         *chosen = *current;
     }
     free(formats);
@@ -112,9 +114,15 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
 
 - (BOOL)setOutputFormatOnQueue:(AudioStreamBasicDescription)format
                        stream:(AudioStreamID)stream device:(AudioDeviceID)deviceID {
-    return [self performDiagnosticPhase:@"format write/confirmation" device:deviceID operation:^BOOL{
+    BOOL confirmed = [self performDiagnosticPhase:@"format write/confirmation" device:deviceID operation:^BOOL{
         return [self confirmOutputFormatOnQueue:format stream:stream device:deviceID];
     }];
+    // A same-rate write can reset a surround song's map or expose new speakers.
+    if (_surroundSong && !_terminating && _outputUnit.deviceID == deviceID) {
+        [_outputUnit refreshChannelMap];
+        [self followOutputDeviceRateOnQueue];
+    }
+    return confirmed;
 }
 
 - (BOOL)confirmOutputFormatOnQueue:(AudioStreamBasicDescription)format
@@ -419,7 +427,10 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
     report.fileGainScaled = _currentFileGain != kVibeFileGainUnity;
     AudioDevice *device = _bitPerfectWanted ? [self eligibleRequestedDeviceOnQueue] : nil;
     report.eligibleDevice = (device != nil);
-    if (device && (AudioDeviceID)device.deviceId == _preparedDeviceID) {
+    // A pending map says nothing about channel conversion. Stay idle until
+    // the unit publishes the map, then check it against the current file.
+    BOOL pending = device && _outputUnit.channelMapPending;
+    if (!pending && device && (AudioDeviceID)device.deviceId == _preparedDeviceID) {
 #if VIBE_VERBOSE_LOGGING
         readDevice = YES;
 #endif
@@ -434,6 +445,13 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
         AudioDeviceID prepared = _preparedDeviceID;
         AudioStreamID stream = _preparedStreamID;
         NSArray<NSNumber *> *channelMap = _outputUnit.channelMap;
+        AVAudioFormat *mixerFormat = [self masterBusFormatOnQueue];
+        BOOL surround = VibeFormatIsSurround(mixerFormat);
+        NSArray *order = surround ? [CoreAudioUtil surroundSourceOrder:file.processingFormat.channelLayout.layout channels:channels] : nil;
+        NSIndexSet *outputs = [CoreAudioUtil outputsForMap:channelMap speakerMap:_surroundMap sourceOrder:order];
+        if (channels && (!surround || outputs)) {
+            controlsCached &= _outputControlElements == outputs || [_outputControlElements isEqual:outputs];
+        }
         BOOL readControls = !controlsCached;
         BOOL readOwner = NO;
         readOwner = _hoggedDeviceID == prepared;
@@ -445,16 +463,20 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
             formatRead = [CoreAudioUtil readPhysicalFormat:&devicePhysical forStream:stream];
             if (readOwner) ownerRead = [CoreAudioUtil readHogOwner:&owner forDeviceID:prepared];
             if (readControls) {
-                controlsRead = [CoreAudioUtil readOutputVolume:&deviceVolume balance:&deviceBalance mute:&deviceMuted
+                controlsRead = outputs
+                        ? [CoreAudioUtil readOutputVolume:&deviceVolume balance:&deviceBalance mute:&deviceMuted
+                                                 outputs:outputs forDeviceID:prepared]
+                        : [CoreAudioUtil readOutputVolume:&deviceVolume balance:&deviceBalance mute:&deviceMuted
                                                       channels:channels inStream:stream forDeviceID:prepared];
             }
-            mapPreserves = channels > 0 && [CoreAudioUtil channelMap:channelMap preservesChannels:channels inStream:stream
+            mapPreserves = surround ? [CoreAudioUtil outputs:outputs fitStreamStartingAt:[CoreAudioUtil firstChannelOfStream:stream]
+                                                             width:devicePhysical.mChannelsPerFrame]
+                    : channels > 0 && [CoreAudioUtil channelMap:channelMap preservesChannels:channels inStream:stream
                                                 physicalChannelCount:devicePhysical.mChannelsPerFrame];
         } within:kDeviceReadWaitSeconds late:nil];
         // A read that timed out is still writing its results: none is looked at.
         BOOL readFormat = answered && formatRead;
         AudioStreamBasicDescription physical = readFormat ? devicePhysical : (AudioStreamBasicDescription){0};
-        AVAudioFormat *mixerFormat = [self masterBusFormatOnQueue];
         AVAudioFormat *unitFormat = _outputUnit.format;
         report.sampleRate = physical.mSampleRate;
         report.bitsPerChannel = physical.mBitsPerChannel;
@@ -487,6 +509,7 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
             _outputControlsDeviceID = read ? _preparedDeviceID : kAudioObjectUnknown;
             _outputControlsStreamID = _preparedStreamID;
             _outputControlsChannels = channels;
+            _outputControlElements = outputs;
         }
         report.softwareVolume = _outputControlsVolume;
         report.balance = _outputControlsBalance;
@@ -497,12 +520,12 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
         }
         if (file) {
             AudioStreamBasicDescription source = *file.sourceFormatForOutput.streamDescription;
-            // Keep the bus one-to-one; wider hardware is transparent only
-            // when the AU's actual map preserves the prepared stream's pair.
+            // A surround song's known speakers each reach one output, which
+            // mapPreserves checks. Mono plays on both front speakers.
             report.channelsMatch = channels > 0
                     && file.processingFormat.channelCount == channels
-                    && mixerFormat.channelCount == channels
-                    && unitFormat.channelCount == channels
+                    && (surround || mixerFormat.channelCount == channels)
+                    && unitFormat.channelCount == mixerFormat.channelCount
                     && answered && mapPreserves;
             report.rateExact = (physical.mSampleRate == source.mSampleRate);
             report.depthOK = VibePhysicalFormatSatisfies(physical, source,
@@ -520,7 +543,7 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
     }
 #endif
     os_unfair_lock_lock(&_stateLock);
-    report.hasTrack = _bitPerfectWanted && _state == VibePlayerStatePlaying;
+    report.hasTrack = _bitPerfectWanted && !pending && _state == VibePlayerStatePlaying;
     report.status = VibeBitPerfectFold(report);
     BOOL changed = !VibeBitPerfectReportsEqual(_bitPerfectReport, report);
     _bitPerfectReport = report;
@@ -573,7 +596,7 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
 
 - (void)setBitPerfectOutput:(BOOL)bitPerfectOutput exclusiveOutput:(BOOL)exclusiveOutput enableFX:(BOOL)enableFX allowAnyDevice:(BOOL)allowAnyDevice {
     if (bitPerfectOutput || !enableFX) {
-        [self clearFXIntent];
+        [self.fx turnOff];
     }
     dispatch_async(_queue, ^{
         if (self->_terminating) return;

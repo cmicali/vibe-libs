@@ -932,6 +932,14 @@ static const NSInteger kLowKillKeep = -1;
     [self writeLowKillEnabled:kLowKillKeep boost:active cutoffHz:NAN];
 }
 
+- (void)turnOff {
+    // A cutoff or level written directly clears its stage's toggles with it.
+    self.lowKillCutoffHz = 0;
+    self.reverbSendLevel = 0;
+    self.delaySendLevel = 0;
+    self.shortDelaySendEnabled = NO;
+}
+
 - (float)lowKillCutoffHz {
     os_unfair_lock_lock(&_stateLock);
     float cutoff = _lowKillCutoffHz;

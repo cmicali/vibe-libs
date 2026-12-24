@@ -96,6 +96,9 @@ NS_ASSUME_NONNULL_BEGIN
 // T: the same echo on 1/16-note taps; independent of R.
 @property (nonatomic) BOOL shortDelaySendEnabled;
 
+// Every effect off. The sends' tails ring out.
+- (void)turnOff;
+
 // The effective, pitch-scaled tempo the taps follow; 0 or less means unknown
 // (120 BPM applies).
 @property (nonatomic) float delayTapBPM;

@@ -52,7 +52,7 @@ struct VibeMasterBus {
     _Atomic(VibeFXChain *) chain;    // the FX segment while it is connected; NULL otherwise
     _Atomic(VibeLevelMeter *) meter; // the level meter, while wanted
     _Atomic double hostTicksPerFrame;
-    _Atomic uint32_t channels;       // the output's, 1 or 2: what a slice carries; every output unit the player makes is stereo
+    _Atomic uint32_t channels;       // the output channels each slice carries
     // The varispeed: hosted for ordinary playback on macOS, a bit-perfect
     // pass-through at zero pitch (AudioVarispeed.h).
     _Atomic(VibeVarispeed *) varispeed; // NULL without one

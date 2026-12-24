@@ -31,16 +31,20 @@ extern "C" {
 typedef struct VibeVarispeed VibeVarispeed;
 typedef struct VibeVarispeedTable VibeVarispeedTable;
 
-// A list of up to two channel buffers, built on the stack.
+// The master mixer and pitch stage use the same stack buffer list.
+// VibeStereoBufferList holds up to eight channels, including a 5.1 bus.
+enum { kVibeRenderMaxChannels = 8 };
 typedef struct {
     UInt32 mNumberBuffers;
-    AudioBuffer mBuffers[2];
+    AudioBuffer mBuffers[kVibeRenderMaxChannels];
 } VibeStereoBufferList;
 
 // `frames` of `list`'s first `channels` buffers, from `offset`.
 static inline VibeStereoBufferList VibeStereoBufferListSpan(const AudioBufferList *list, uint32_t channels, UInt32 offset,
                                                             UInt32 frames) CA_REALTIME_API {
-    VibeStereoBufferList span = { channels, {{0}} };
+    if (channels > kVibeRenderMaxChannels) channels = 0;
+    VibeStereoBufferList span; // only the buffers in use are filled
+    span.mNumberBuffers = channels;
     for (UInt32 c = 0; c < channels; c++) {
         span.mBuffers[c].mNumberChannels = 1;
         span.mBuffers[c].mDataByteSize = frames * (UInt32)sizeof(float);
@@ -59,8 +63,8 @@ typedef OSStatus (*VibeVarispeedMarkedInputProc)(void *context, const AudioTimeS
 
 #pragma mark - The queue
 
-// A stage at zero pitch for slices of up to `maxFrames` of `channels` (1 or
-// 2). It builds no kernel until the pitch first leaves zero. NULL when it
+// A stage at zero pitch for slices of up to `maxFrames` of 1 to 8
+// channels. It builds no kernel until the pitch first leaves zero. NULL when it
 // cannot be allocated.
 VibeVarispeed *_Nullable VibeVarispeedCreate(uint32_t channels, uint32_t maxFrames);
 // With no render inside it.

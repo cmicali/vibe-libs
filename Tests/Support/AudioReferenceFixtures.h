@@ -15,6 +15,12 @@
 #import "AudioResampler.h"
 #import "ToneFit.h"
 
+// The 5.1 bus's format: planar float in the order L R C LFE Ls Rs.
+static inline AVAudioFormat *VibeSurroundFormat(double rate) {
+    return [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate
+            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_5_1_A]];
+}
+
 // A format a device offers at exactly `rate`: stereo PCM of `bits`, integer
 // or float.
 static inline AudioStreamRangedDescription VibeRangedPCMFormat(double rate, UInt32 bits, BOOL isFloat) {

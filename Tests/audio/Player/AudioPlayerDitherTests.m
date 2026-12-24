@@ -24,6 +24,239 @@
 
 @implementation AudioPlayerDitherTests
 
+- (void)startSurroundPlayer {
+    AVAudioFormat *format = VibeSurroundFormat(kCodedRate);
+    _player = [[AudioPlayer alloc] initForManualRendering:format enableFX:YES automatic:NO delegate:self];
+    [self settleUntil:^BOOL { return [self count:@"init"] == 1; }];
+}
+
+- (void)testSixSpeakersKeepTheirSamplesAcrossFileOrders {
+    [self startSurroundPlayer];
+    [_player debugSetOutputBits:24 deviceVolumeDecibels:0];
+    for (NSNumber *tag in @[@(kAudioChannelLayoutTag_MPEG_5_1_A), @(kAudioChannelLayoutTag_MPEG_5_1_B)]) {
+        AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
+                channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:tag.unsignedIntValue]];
+        AVAudioPCMBuffer *input = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:16384];
+        input.frameLength = input.frameCapacity;
+        unsigned orderB[] = {0, 1, 4, 5, 2, 3};
+        for (unsigned c = 0; c < 6; c++) {
+            unsigned speaker = tag.unsignedIntValue == kAudioChannelLayoutTag_MPEG_5_1_A ? c : orderB[c];
+            for (unsigned f = 0; f < input.frameLength; f++) {
+                input.floatChannelData[c][f] = f % 6 == speaker ? 0.25f : 0;
+            }
+        }
+        NSURL *url = [_temporary URLByAppendingPathComponent:[tag.stringValue stringByAppendingString:@".aif"]];
+        NSError *error = nil;
+        XCTAssertNotNil(VibeWriteFixture(url, input, &error), @"%@", error);
+        [self playTrack:[VibeTestTrack withURL:url]];
+        AVAudioPCMBuffer *out = [_player debugRenderFrames:8192 error:&error];
+        XCTAssertEqual(out.format.channelCount, 6u, @"%@", error);
+        for (unsigned f = 4096; f < out.frameLength; f++) {
+            for (unsigned c = 0; c < 6; c++) {
+                if (out.floatChannelData[c][f] != (f % 6 == c ? 0.25f : 0)) {
+                    XCTFail(@"%@ speaker %u frame %u played %g", tag, c, f, out.floatChannelData[c][f]);
+                    return;
+                }
+            }
+        }
+    }
+}
+
+- (void)testSevenOneFoldsRearSpeakersIntoTheirSurrounds {
+    AVAudioFormat *bus = VibeSurroundFormat(kCodedRate);
+    AVAudioFormat *source = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
+            channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_MPEG_7_1_C]];
+    BOOL routes = YES;
+    NSData *map = VibeMixMap(source, bus, &routes);
+    XCTAssertFalse(routes);
+    const float *matrix = map.bytes;
+    for (UInt32 i = 0; i < 8; i++) {
+        for (UInt32 j = 0; j < 6; j++) {
+            float gain = i < 6 ? (i == j) : (i == j + 2 ? M_SQRT1_2 : 0);
+            XCTAssertEqualWithAccuracy(matrix[i * 6 + j], gain, 1e-6, @"%u to %u", i, j);
+        }
+    }
+}
+
+// A speaker that 5.1 lacks joins its neighbors, whichever way a file states
+// it. The first surround pair plays at full level, and a second pair and the
+// back center at -3 dB, as FFmpeg's rematrix has them.
+- (void)testSpeakersBeyondFivePointOneFoldIntoTheSurrounds {
+    AVAudioFormat *bus = VibeSurroundFormat(kCodedRate);
+    enum { L = 1, R = 2, C = 4, LFE = 8, RearL = 0x10, RearR = 0x20, Back = 0x100, SideL = 0x200, SideR = 0x400 };
+    const uint32_t rear = RearL | RearR, side = SideL | SideR;
+    void (^check)(AVAudioChannelLayout *, NSArray<NSNumber *> *, NSString *) =
+            ^(AVAudioChannelLayout *layout, NSArray<NSNumber *> *speakers, NSString *name) {
+        AVAudioFormat *source = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate channelLayout:layout];
+        XCTAssertEqual(source.channelCount, speakers.count, @"%@", name);
+        BOOL routes = YES, sides = [speakers containsObject:@(SideL)];
+        const float *matrix = VibeMixMap(source, bus, &routes).bytes;
+        XCTAssertFalse(routes, @"%@", name);
+        for (UInt32 i = 0; i < source.channelCount; i++) {
+            uint32_t speaker = speakers[i].unsignedIntValue;
+            float rearGain = sides ? M_SQRT1_2 : 1;
+            float gains[6] = {speaker == L, speaker == R, speaker == C, speaker == LFE,
+                speaker == SideL ? 1 : speaker == RearL ? rearGain : speaker == Back ? M_SQRT1_2 : 0,
+                speaker == SideR ? 1 : speaker == RearR ? rearGain : speaker == Back ? M_SQRT1_2 : 0};
+            for (UInt32 j = 0; j < 6; j++) {
+                XCTAssertEqualWithAccuracy(matrix[i * 6 + j], gains[j], 1e-3, @"%@ %u to %u", name, i, j);
+            }
+        }
+    };
+    NSUInteger masks = 0;
+    for (NSNumber *middle in @[@0, @(C), @(LFE), @(C | LFE)]) {
+        for (NSNumber *around in @[@(Back), @(rear | Back), @(side | Back), @(rear | side), @(rear | side | Back)]) {
+            uint32_t mask = L | R | middle.unsignedIntValue | around.unsignedIntValue;
+            NSMutableArray *speakers = [NSMutableArray array];
+            for (uint32_t bit = 1; bit <= SideR; bit <<= 1) {
+                if (mask & bit) [speakers addObject:@(bit)];
+            }
+            AudioChannelLayout layout = {.mChannelLayoutTag = kAudioChannelLayoutTag_UseChannelBitmap, .mChannelBitmap = mask};
+            check([[AVAudioChannelLayout alloc] initWithLayout:&layout], speakers, [NSString stringWithFormat:@"bits 0x%x", mask]);
+            masks++;
+        }
+    }
+    XCTAssertEqual(masks, 20u);
+    // A tag calls the side pair the surrounds.
+    NSDictionary<NSNumber *, NSArray *> *tags = @{
+        @(kAudioChannelLayoutTag_MPEG_4_0_A): @[@(L), @(R), @(C), @(Back)],
+        @(kAudioChannelLayoutTag_AAC_6_0): @[@(C), @(L), @(R), @(SideL), @(SideR), @(Back)],
+        @(kAudioChannelLayoutTag_AAC_6_1): @[@(C), @(L), @(R), @(SideL), @(SideR), @(Back), @(LFE)],
+        @(kAudioChannelLayoutTag_MPEG_6_1_A): @[@(L), @(R), @(C), @(LFE), @(SideL), @(SideR), @(Back)],
+        @(kAudioChannelLayoutTag_WAVE_6_1): @[@(L), @(R), @(C), @(LFE), @(Back), @(SideL), @(SideR)],
+        @(kAudioChannelLayoutTag_AAC_7_0): @[@(C), @(L), @(R), @(SideL), @(SideR), @(RearL), @(RearR)],
+        // Its only pair is labeled rear, and is the surrounds.
+        @(kAudioChannelLayoutTag_DTS_6_0_C): @[@(C), @(Back), @(L), @(R), @(RearL), @(RearR)],
+    };
+    for (NSNumber *tag in tags) {
+        check([AVAudioChannelLayout layoutWithLayoutTag:tag.unsignedIntValue], tags[tag], [NSString stringWithFormat:@"tag %@", tag]);
+    }
+}
+
+// What each container's reader calls the speakers must not change the mix.
+- (void)testSurroundFilesMixTheSameFromEveryContainer {
+    AVAudioFormat *bus = VibeSurroundFormat(kCodedRate);
+    AudioChannelLayout bits = {.mChannelLayoutTag = kAudioChannelLayoutTag_UseChannelBitmap, .mChannelBitmap = 0x63F};
+    NSDictionary<NSString *, AVAudioChannelLayout *> *layouts = @{
+        @"5.1": [AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_WAVE_5_1_B],
+        @"7.1": [AVAudioChannelLayout layoutWithLayoutTag:kAudioChannelLayoutTag_WAVE_7_1],
+        @"7.1-bits": [[AVAudioChannelLayout alloc] initWithLayout:&bits],
+    };
+    for (NSString *name in layouts) {
+        AVAudioFormat *format = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatInt16 sampleRate:kCodedRate interleaved:YES
+                channelLayout:layouts[name]];
+        // Apple's FLAC writer leaves no valid file for less than one 4,608-frame block.
+        AVAudioPCMBuffer *input = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:8192];
+        input.frameLength = input.frameCapacity;
+        for (UInt32 i = 0; i < input.frameLength * format.channelCount; i++) {
+            input.int16ChannelData[0][i] = (int16_t)(1000 * (i % format.channelCount + 1));
+        }
+        for (NSString *extension in @[@"wav", @"w64", @"flac", @"aif", @"caf"]) {
+            // Apple's FLAC writer drops two channels when given the bits. The
+            // file it writes from the tag states the same mask.
+            if (layouts[name].layoutTag == kAudioChannelLayoutTag_UseChannelBitmap && [extension isEqualToString:@"flac"]) continue;
+            NSURL *url = [_temporary URLByAppendingPathComponent:[NSString stringWithFormat:@"%@.%@", name, extension]];
+            NSError *error = nil;
+            XCTAssertNotNil(VibeWriteFixture(url, input, &error), @"%@", error);
+            AudioFileHandle *file = [[AudioFileHandle alloc] initForReading:url error:&error];
+            XCTAssertEqual(file.processingFormat.channelCount, format.channelCount, @"%@ %@", extension, error);
+            if (file.processingFormat.channelCount != format.channelCount) continue;
+            // Every channel reads back in its place, and still does once a seek
+            // after an interrupted read has restarted the decoder.
+            AVAudioPCMBuffer *read = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat frameCapacity:1024];
+            for (NSNumber *restarted in @[@NO, @YES]) {
+                if (restarted.boolValue) {
+                    [file setValue:[NSError errorWithDomain:NSOSStatusErrorDomain code:'intr' userInfo:nil] forKey:@"waitError"];
+                    XCTAssertTrue([file seekToFrame:2048 error:&error], @"%@ %@", url.lastPathComponent, error);
+                }
+                XCTAssertTrue([file readIntoBuffer:read error:&error], @"%@ %@", url.lastPathComponent, error);
+                for (UInt32 i = 0; i < format.channelCount; i++) {
+                    XCTAssertEqualWithAccuracy(read.floatChannelData[i][500], 1000 * (i + 1) / 32768.0f, 1e-6,
+                                               @"%@ channel %u, restarted %@", url.lastPathComponent, i, restarted);
+                }
+            }
+            BOOL routes = NO;
+            const float *matrix = VibeMixMap(file.processingFormat, bus, &routes).bytes;
+            XCTAssertEqual(routes, format.channelCount == 6, @"%@", url.lastPathComponent);
+            for (UInt32 i = 0; i < format.channelCount; i++) {
+                for (UInt32 j = 0; j < 6; j++) {
+                    // A 7.1 file's rear pair is 4 and 5, and its side pair 6 and 7.
+                    float gain = i >= 6 ? i == j + 2 : i != j ? 0 : i >= 4 && format.channelCount == 8 ? M_SQRT1_2 : 1;
+                    XCTAssertEqualWithAccuracy(matrix[i * 6 + j], gain, 1e-6, @"%@ %u to %u", url.lastPathComponent, i, j);
+                }
+            }
+        }
+    }
+}
+
+- (void)testPartialSpeakerLayoutsAndStereoFolds {
+    AVAudioFormat *bus = VibeSurroundFormat(kCodedRate);
+    NSDictionary *cases = @{
+        @(kAudioChannelLayoutTag_Quadraphonic): @[@0,@1,@4,@5],
+        @(kAudioChannelLayoutTag_MPEG_5_0_B): @[@0,@1,@4,@5,@2],
+        @(kAudioChannelLayoutTag_WAVE_4_0_B): @[@0,@1,@4,@5],
+        @(kAudioChannelLayoutTag_WAVE_5_0_B): @[@0,@1,@2,@4,@5],
+        @(kAudioChannelLayoutTag_WAVE_5_1_B): @[@0,@1,@2,@3,@4,@5],
+        @(kAudioChannelLayoutTag_DiscreteInOrder | 8): @[],
+        @(kAudioChannelLayoutTag_DiscreteInOrder | 6): @[],
+    };
+    for (NSNumber *tag in cases) {
+        AVAudioFormat *source = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kCodedRate
+                channelLayout:[AVAudioChannelLayout layoutWithLayoutTag:tag.unsignedIntValue]];
+        NSArray *order = cases[tag];
+        BOOL routes = NO;
+        NSData *map = VibeMixMap(source, bus, &routes);
+        XCTAssertEqual(routes, order.count > 0, @"%@", tag);
+        const float *matrix = map.bytes;
+        for (UInt32 i = 0; i < source.channelCount; i++) {
+            for (UInt32 j = 0; j < 6; j++) {
+                if (!routes && j < 2) {
+                    if (source.channelCount == 8) XCTAssertEqual(matrix[i * 6 + j], i == j);
+                    continue;
+                }
+                BOOL used = routes && j == [order[i] unsignedIntValue];
+                XCTAssertEqual(matrix[i * 6 + j], used ? 1 : 0, @"%@ %u to %u", tag, i, j);
+            }
+        }
+    }
+    XCTAssertNil([CoreAudioUtil surroundSourceOrder:NULL channels:6]);
+}
+
+- (void)checkSurroundBoundaries:(BOOL)bitPerfect {
+    [self startSurroundPlayer];
+    [_player setBitPerfectOutput:bitPerfect exclusiveOutput:NO enableFX:NO allowAnyDevice:YES];
+    AVAudioFormat *format = VibeSurroundFormat(kCodedRate);
+    AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:kCodedFrames];
+    buffer.frameLength = kCodedFrames;
+    NSURL *file = [_temporary URLByAppendingPathComponent:@"boundary.aif"];
+    XCTAssertNotNil(VibeWriteFixture(file, buffer, NULL));
+    NSArray *files = @[_files[1], file, _files[2]];
+    for (NSUInteger i = 0; i < 2; i++) {
+        [self playTrack:[VibeTestTrack withURL:files[i]]];
+        [_player prefetchTrack:[VibeTestTrack withURL:files[i + 1]]];
+        [self settleUntil:^BOOL { return [self onQueue:@"prefetchedFile"] != nil; }];
+        XCTAssertEqual(_player.gaplessArmed, !bitPerfect);
+        [_player prefetchTrack:nil];
+        [_player runSyncOnQueue:^{}];
+    }
+}
+
+- (void)testStereoAndSurroundSpliceOnTheSharedBus { [self checkSurroundBoundaries:NO]; }
+- (void)testBitPerfectSettlesBothWidthChanges { [self checkSurroundBoundaries:YES]; }
+
+- (void)testStereoUsesOnlyTheFrontPairOnSurround {
+    [self startSurroundPlayer];
+    [self playTrack:[VibeTestTrack withURL:_files[1]]];
+    NSError *error = nil;
+    AVAudioPCMBuffer *out = [_player debugRenderFrames:4096 error:&error];
+    XCTAssertEqual(out.format.channelCount, 6u, @"%@", error);
+    XCTAssertEqual(out.floatChannelData[0][2048], VibeCodedSample(1, 2048));
+    XCTAssertEqual(out.floatChannelData[1][2048], -VibeCodedSample(1, 2048));
+    for (unsigned c = 2; c < 6; c++) {
+        XCTAssertEqual(memcmp(out.floatChannelData[c], (float[4096]){0}, 4096 * sizeof(float)), 0);
+    }
+}
+
 - (void)makePlayerWithBitPerfect:(BOOL)bitPerfect {
     [self makePlayer];
     [_player setBitPerfectOutput:bitPerfect exclusiveOutput:NO enableFX:NO allowAnyDevice:NO];

@@ -108,6 +108,10 @@ typedef struct {
 // The two parts of the listening stage can change the signal independently.
 @property (nonatomic, readonly) BOOL eqChangesSamples;
 @property (nonatomic, readonly) BOOL channelsChangeSamples;
+// These settings with crossfeed, mono, swap, and balance off: what a bus with
+// more than two channels plays, since those tools are stereo only. Self when
+// they are already off.
+- (VibeListeningSettings *)settingsWithoutChannelTools;
 // The automatic preamp at the playback rate, or the manual preamp, in dB; 0
 // when the EQ is off.
 - (double)effectivePreampDBAtRate:(double)sampleRate;
