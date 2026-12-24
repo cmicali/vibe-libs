@@ -37,6 +37,17 @@ static VibeMusicalKey VibeTestAnalyzeKey(const std::vector<float> &audio,
     return [analyzer finish];
 }
 
+static std::vector<float> VibeTestChromaticFloor(void) {
+    std::vector<float> audio((size_t)(kTestSampleRate * 5));
+    for (size_t i = 0; i < audio.size(); i++) {
+        double t = 2 * M_PI * i / kTestSampleRate;
+        for (int k = 0; k < 12; k++) {
+            audio[i] += 0.03 * std::sin(t * 440 * std::exp2(k / 12.0));
+        }
+    }
+    return audio;
+}
+
 @interface AudioKeyAnalyzerTests : XCTestCase
 @end
 
@@ -45,6 +56,32 @@ static VibeMusicalKey VibeTestAnalyzeKey(const std::vector<float> &audio,
 - (void)testDetectsASustainedMinorTriad {
     std::vector<float> audio = VibeTestAMinorChord(20.0);
     XCTAssertEqual(VibeTestAnalyzeKey(audio, {65536}), VibeMusicalKeyMake(9, 1)); // A minor
+}
+
+- (void)testMinorThirdAgainstTheRootsFifthHarmonic {
+    // A weak A minor triad above a chromatic floor. The fifth harmonic
+    // of the bass falls close to C sharp, the competing major third.
+    std::vector<float> audio = VibeTestChromaticFloor();
+    for (size_t i = 0; i < audio.size(); i++) {
+        double t = 2 * M_PI * i / kTestSampleRate;
+        audio[i] += 0.01 * (3 * std::sin(110 * t) + std::sin(261.63 * t)
+                           + 3 * std::sin(329.63 * t) + 2 * std::sin(550 * t));
+    }
+    XCTAssertEqual(VibeTestAnalyzeKey(audio, {audio.size()}), VibeMusicalKeyMake(9, YES));
+    XCTAssertEqual(VibeTestAnalyzeKey(audio, {4096, 7}), VibeMusicalKeyMake(9, YES));
+}
+
+- (void)testWeakMajorSixthChordKeepsItsTonic {
+    // The added B supports the relative minor. A mode correction
+    // must not move the tonic from D to B.
+    std::vector<float> audio = VibeTestChromaticFloor();
+    for (size_t i = 0; i < audio.size(); i++) {
+        double t = 2 * M_PI * i / kTestSampleRate;
+        audio[i] += 0.01 * (3 * std::sin(146.83 * t) + 2 * std::sin(369.99 * t)
+                           + 3 * std::sin(220 * t) + 2 * std::sin(246.94 * t));
+    }
+    XCTAssertEqual(VibeTestAnalyzeKey(audio, {audio.size()}), VibeMusicalKeyMake(2, NO));
+    XCTAssertEqual(VibeTestAnalyzeKey(audio, {4096, 7}), VibeMusicalKeyMake(2, NO));
 }
 
 - (void)testResultIsIndependentOfBufferSizes {

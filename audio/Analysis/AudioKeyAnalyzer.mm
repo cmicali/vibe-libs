@@ -88,6 +88,50 @@ static double VibeChromaCorrelation(const double *chroma, const double *profile,
     return den > 0 ? num / den : 0;
 }
 
+static const double kContrastLimit = 0.07;
+
+static VibeMusicalKey VibeChromaKey(const double *chroma, const double *bass,
+                                     double mean = 0, double majorAdjustment = 0) {
+    // Scaled against the loudest pitch class rather than the total, so the
+    // term is "how strongly does the bass insist on this note" — independent
+    // of how many notes the bassline visits.
+    double bassPeak = 0;
+    for (int i = 0; i < 12; i++) {
+        bassPeak = std::max(bassPeak, bass[i]);
+    }
+
+    VibeMusicalKey best = VibeMusicalKeyNone;
+    double bestScore = -1e9;
+    double bestCorrelation = -2;
+    for (int tonic = 0; tonic < 12; tonic++) {
+        double bassSupport = bassPeak > 0 ? bass[tonic] / bassPeak : 0;
+        // +1 when only the minor third is present, -1 for only the major.
+        double minorThird = chroma[(tonic + 3) % 12];
+        double majorThird = chroma[(tonic + 4) % 12];
+        double thirds = minorThird + majorThird;
+        double thirdBalance = thirds > 0 ? (minorThird - majorThird) / thirds : 0;
+        for (int minor = 0; minor <= 1; minor++) {
+            double correlation = VibeChromaCorrelation(
+                    chroma, minor ? kMinorProfile : kMajorProfile, tonic);
+            double score = correlation
+                    + kBassTonicWeight * bassSupport
+                    + kModeThirdWeight * (minor ? thirdBalance : -thirdBalance);
+            if (!minor) {
+                score -= majorAdjustment * (chroma[tonic] - mean);
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                bestCorrelation = correlation;
+                best = VibeMusicalKeyMake(tonic, minor);
+            }
+        }
+    }
+    // The gate stays on the profile correlation, not the combined score: it
+    // answers "is this tonal at all", which the bass and third terms — both
+    // conditioned on a key already being chosen — say nothing about.
+    return bestCorrelation >= kMinCorrelation ? best : VibeMusicalKeyNone;
+}
+
 // One semitone's run of voting bins. Within the band the bins that vote for a
 // semitone are contiguous — they are the ones inside kMaxCentsFromSemitone of
 // its center — and the bins between semitones weigh 0 and separate one run
@@ -129,6 +173,10 @@ struct VibeChromaRun {
 
     double _chroma[12];
     double _bassChroma[12];
+    double _frameEnergy;
+    double _previousChroma[12];
+    double _previousBass[12];
+    NSUInteger _votes[24];
     // Magnitude-weighted accumulators for the mean signed cent deviation.
     double _tuningWeightedCents;
     double _tuningWeight;
@@ -300,7 +348,10 @@ struct VibeChromaRun {
     // compressing the raw magnitudes makes the compression depend on level,
     // the opposite of the intent.
     for (int i = 0; i < 12; i++) {
-        _chroma[i] += frameChroma[i] / total;
+        frameChroma[i] /= total;
+        _chroma[i] += frameChroma[i];
+        double centered = frameChroma[i] - 1.0 / 12;
+        _frameEnergy += centered * centered;
     }
     // The bass band votes on its own schedule: a frame can carry a bassline
     // while the full-range chroma is dominated by something else, and a frame
@@ -311,9 +362,24 @@ struct VibeChromaRun {
     }
     if (bassTotal > 0 && std::isfinite(bassTotal)) {
         for (int i = 0; i < 12; i++) {
-            _bassChroma[i] += frameBass[i] / bassTotal;
+            frameBass[i] /= bassTotal;
+            _bassChroma[i] += frameBass[i];
         }
     }
+    // Every adjacent pair votes once. With the half-frame hop, each
+    // vote spans roughly a second and needs just one frame of history.
+    if (_framesAccumulated > 0) {
+        for (int i = 0; i < 12; i++) {
+            _previousChroma[i] += frameChroma[i];
+            _previousBass[i] += frameBass[i];
+        }
+        VibeMusicalKey key = VibeChromaKey(_previousChroma, _previousBass);
+        if (key != VibeMusicalKeyNone) {
+            _votes[key]++;
+        }
+    }
+    memcpy(_previousChroma, frameChroma, sizeof(frameChroma));
+    memcpy(_previousBass, frameBass, sizeof(frameBass));
     _framesAccumulated++;
 }
 
@@ -326,41 +392,38 @@ struct VibeChromaRun {
         return VibeMusicalKeyNone;
     }
 
-    // Scaled against the loudest pitch class rather than the total, so the
-    // term is "how strongly does the bass insist on this note" — independent
-    // of how many notes the bassline visits.
-    double bassPeak = 0;
-    for (int i = 0; i < 12; i++) {
-        bassPeak = std::max(bassPeak, _bassChroma[i]);
+    VibeMusicalKey original = VibeChromaKey(_chroma, _bassChroma);
+    if (original == VibeMusicalKeyNone || VibeMusicalKeyIsMinor(original)) {
+        return original;
     }
 
-    VibeMusicalKey best = VibeMusicalKeyNone;
-    double bestScore = -1e9;
-    double bestCorrelation = -2;
-    for (int tonic = 0; tonic < 12; tonic++) {
-        double bassSupport = bassPeak > 0 ? _bassChroma[tonic] / bassPeak : 0;
-        // +1 when only the minor third is present, -1 for only the major.
-        double minorThird = _chroma[(tonic + 3) % 12];
-        double majorThird = _chroma[(tonic + 4) % 12];
-        double thirds = minorThird + majorThird;
-        double thirdBalance = thirds > 0 ? (minorThird - majorThird) / thirds : 0;
-        for (int minor = 0; minor <= 1; minor++) {
-            double correlation = VibeChromaCorrelation(
-                    _chroma, minor ? kMinorProfile : kMajorProfile, tonic);
-            double score = correlation
-                    + kBassTonicWeight * bassSupport
-                    + kModeThirdWeight * (minor ? thirdBalance : -thirdBalance);
-            if (score > bestScore) {
-                bestScore = score;
-                bestCorrelation = correlation;
-                best = VibeMusicalKeyMake(tonic, minor);
-            }
-        }
+    // A changing sequence of distinct chords can average to a flat
+    // chroma. Only correct the major bias when the frames also agree.
+    double mean = (double)_framesAccumulated / 12;
+    double energy = 0;
+    for (double value : _chroma) {
+        double centered = value - mean;
+        energy += centered * centered;
     }
-    // The gate stays on the profile correlation, not the combined score: it
-    // answers "is this tonal at all", which the bass and third terms — both
-    // conditioned on a key already being chosen — say nothing about.
-    return bestCorrelation >= kMinCorrelation ? best : VibeMusicalKeyNone;
+    double length = std::sqrt(energy);
+    double contrast = length / _framesAccumulated;
+    double variance = _frameEnergy / _framesAccumulated - contrast * contrast;
+    if (length == 0 || contrast >= kContrastLimit || variance >= kContrastLimit * kContrastLimit) {
+        return original;
+    }
+
+    double adjustment = 0.2 * (1 - contrast / kContrastLimit) / length;
+    VibeMusicalKey alternative = VibeChromaKey(_chroma, _bassChroma, mean, adjustment);
+    if (alternative == VibeMusicalKeyNone) {
+        return original;
+    }
+    // A mode change can keep the tonic. Moving it needs support
+    // from the short windows as well as the whole track.
+    if (alternative % 12 != original && _framesAccumulated > 1 &&
+        _votes[original] > _votes[alternative] + 0.15 * (_framesAccumulated - 1)) {
+        return original;
+    }
+    return alternative;
 }
 
 @end
