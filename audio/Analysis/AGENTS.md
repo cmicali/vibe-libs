@@ -71,6 +71,10 @@ Three constants carry the accuracy, all swept on GiantSteps:
 
 The last two exist because profile correlation finds a *scale*, not a tonal center. The relative, dominant, and subdominant keys share many scale notes. Those confusions dominated the errors. The scoring is additive over a correlation in [-1, 1]. **The confidence gate stays on the correlation alone.** It answers whether the track is tonal at all, which the other two terms cannot.
 
+**A weak, steady pitch pattern leans major, and one correction answers it.** On tracks with a nearly flat chroma, the scoring answered major too often. Contrast is the distance of the track's mean chroma from flat. Below `kLowContrastLimit` (0.07), a major key gives up score in proportion to its tonic's share of the pattern, up to `kMajorTonicWeight` (0.2) at zero contrast. The correction stays out when the frames spread `kSteadyFramesLimit` (0.07) or more around their mean, because chords that move also average flat, and there the major answer is sound. It runs only when the first answer is major, and it never turns an answer into no answer. The limits were chosen on development splits of GiantSteps and GTZAN. Nearby values score about the same.
+
+**The correction costs some major keys.** Over 837 GTZAN clips it fixes 16 answers and breaks 5. All 5 are major, and 15 of the 16 are minor. It can still take a major key for its relative or parallel minor.
+
 Frames are normalized to one vote and **never log-compressed**. Compressing raw magnitudes squashes loud passages harder than quiet ones.
 
 `tuningCents` is a diagnostic, valid after `finish`. It is the mean distance of the analyzed content from equal temperament.
@@ -116,7 +120,7 @@ Tempo scores the MIREX metrics: Accuracy1 within 4%, and Accuracy2, which forgiv
 | GuitarSet | 360 | 70.3% | 83.3% |
 | Candombe | 35 | 97.1% | 100.0% |
 
-These are scored on the corpora the picker was fitted on. Held out, the same fit scored 84.4% on GiantSteps, 69.7% on GTZAN, 80.3% on Groove, 62.6% on Ballroom, 90.3% on BRID, 66.1% on GuitarSet, and 97.1% on Candombe. The key baseline is **61.3% weighted and 54.7% exact** over 602 files.
+These are scored on the corpora the picker was fitted on. Held out, the same fit scored 84.4% on GiantSteps, 69.7% on GTZAN, 80.3% on Groove, 62.6% on Ballroom, 90.3% on BRID, 66.1% on GuitarSet, and 97.1% on Candombe. The key baseline is **63.6% weighted and 57.6% exact** over 602 files.
 
 **The beat grid is scored with Vibe's `scripts/analysis/validate-beats.py`**, on the five corpora with marked beats. Of the three grids, it scores the one within 4% of the marked beats' tempo. A file with none that close is an octave miss, which is the tempo's error, not the grid's. Each file is on the beat, a quarter off, or half off, by the median distance of its marked beats from the grid's. The F-measure pairs beats within 70 ms, and keeps the first 5 s, which the field's usual score drops. The bias is the median offset of the files on the beat, marked minus grid. Groove's beats are its drummers' click, so its bias and spread are exact. The others were tapped, and good to 10 or 20 ms.
 
@@ -164,7 +168,7 @@ For the envelope: a 512-sample frame lost 5 points on Ballroom and 10 on BRID. A
 
 For the picker: lowering `kMinConfidence` to 1.15 or to nothing gained 0.1 points. Weighting each corpus equally in the fit cost GiantSteps 7 points held out. Every feature times tempo gained less than the four kept. A picker with one hidden layer of 8 units scored 4 points worse held out, averaged over the corpora. A kick test gained too little. It took the power below 110 Hz per hop, and gave the picker the share of each grid's beats and half-beats where that power rises 7 dB and dips again. Held out, it gained 12 tracks of 3,212, most of them on Groove, and lost 3 on GTZAN. That does not pay for a second envelope and three thresholds.
 
-For key: narrowing the chroma band; restricting to spectral peaks, since the run-at-a-time fold cannot express a per-bin test; log-compressing the chroma at any strength; and the Krumhansl-Kessler, Temperley, and flat-diatonic profile pairs.
+For key: narrowing the chroma band; restricting to spectral peaks, since the run-at-a-time fold cannot express a per-bin test; log-compressing the chroma at any strength; the Krumhansl-Kessler, Temperley, and flat-diatonic profile pairs; and a vote of short windows that blocked a tonic change, which decided one answer in 1,439 files and cost 2% more instructions.
 
 **Tuning correction is not worth building.** The mean offset from equal temperament is −0.2 cents median over the corpus and never exceeds ±1.8. It cannot see gross detuning. A track more than `kMaxCentsFromSemitone` (35) off has every bin rejected and shows no key.
 
