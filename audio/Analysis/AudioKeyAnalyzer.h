@@ -13,8 +13,10 @@
 //  each frame normalized to one vote. finish() correlates the accumulated 12-bin
 //  chroma against the 24 rotations of a major and a minor key profile
 //  (Sha'ath's EDM-tuned revision of the Krumhansl-Schmuckler profiles) and
-//  adds bass-tonic and major/minor-third support to choose a key. It returns
-//  VibeMusicalKeyNone when that key's profile correlation is too weak.
+//  adds bass-tonic and major/minor-third support to choose a key. A weak,
+//  steady pitch pattern leans major, so there a major key gives up score in
+//  proportion to its tonic's strength. It returns VibeMusicalKeyNone when the
+//  chosen key's profile correlation is too weak.
 //
 
 #import <Foundation/Foundation.h>
