@@ -11,6 +11,7 @@ The words every audio piece shares, so a piece that needs one of them needs neit
 - **`cacheKey` is version identity**: the disk key of `core/Common`'s `NSURL (Hash)`. It is nil when the file cannot be statted, and the caller then caches nothing. An item may memoize it, stamped with `NSURL.cacheKeyGeneration`.
 - **`VibeKeyByAppendingCueWindow`** appends a window to a key, so the windows of one file key apart. A whole file keeps its key. Persisted waveform entries are spelled with it, so the spelling never changes.
 - **`fileGain` is optional**: the linear gain to play the file at, for leveling. An item without it plays at 1. It is fixed before the item crosses a thread, as the window is. The player's `PlaybackGainRules.h` guards it.
+- **`expectedDuration` is optional**: the whole file's length in seconds, as the app's own listing gives it. It matters only while a file still arriving has no exact length (The CUE window). An item without it, or with 0, says nothing. It is fixed before the item crosses a thread.
 - **`VibePlayableItemIsFollowedContiguouslyBy`** says one item's next window of the same file begins where it ends. That is one recording, which a player continues without a gap whatever the crossfade.
 
 ## The CUE window
@@ -18,6 +19,8 @@ The words every audio piece shares, so a piece that needs one of them needs neit
 **`CueWindowMath.h` turns a window in CD frames into a file's frames, at the file's rate.** A CD frame is 1/75 s. `VibeCueWindow` rounds both ends at the rate. So two rows meeting at a marker round the same point, and they stay contiguous at a rate 75 does not divide. A cue end of 0, or one past the file's end, is the file's end. A window with nothing left is empty.
 
 **TRAP: a length that is only an estimate refuses nothing and cuts nothing short.** A streaming MP3's length is one. The cue end stands, and a window to the file's end reaches at least a frame past its start. Both clamp once the length settles. `VibeCueEndFrame` is the end alone, unclamped, or 0 for a window to the file's end. It is never derived from the length.
+
+**`VibeExpectedFileLength` gives an estimated length the listing's help.** A song that a server converts while it sends it has no size, and its count of frames so far is a few seconds. The longer of the two lengths is used, since a listing can be short too. A duration of 0 or less, one that isn't a number, and one longer than a week change nothing. The player and the waveform loader both ask it, and neither does once the length is exact.
 
 ## The musical key
 

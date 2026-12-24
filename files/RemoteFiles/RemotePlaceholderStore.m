@@ -26,6 +26,9 @@ static const NSTimeInterval kRangedReadTimeout = 30;
 // An anti-stutter knob, not a correctness requirement: a reader past the
 // bytes written waits for them regardless.
 static const uint64_t kStreamReadableBytes = 256 * 1024;
+// A live transcode can be paced at playback speed. At 128 kbps, waiting
+// for the usual head would take 16 seconds.
+static const uint64_t kTranscodeReadableBytes = 32 * 1024;
 // A tag read of a file streaming now waits this long for a range its stream
 // is about to hold, its first MB or its tail window, before asking the
 // server. An app often parses the file it opens beside its download, so the
@@ -39,6 +42,38 @@ static NSError *VibePOSIXError(void) {
     return [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
 }
 
+enum { kMP3StartBytes = 3 };
+
+// An ID3v2 tag, or a frame's sync bits with a layer. AAC's ADTS header has
+// the same sync bits and no layer.
+static BOOL VibePartStartsAsMP3(NSURL *part) {
+    uint8_t head[kMP3StartBytes] = {0};
+    int fd = open(part.fileSystemRepresentation, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return NO;
+    BOOL read = pread(fd, head, sizeof head, 0) == (ssize_t)sizeof head;
+    close(fd);
+    return read && (memcmp(head, "ID3", 3) == 0 || (head[0] == 0xFF && (head[1] & 0xE0) == 0xE0 && (head[1] & 0x06)));
+}
+
+// All fields are protected by the store's stream condition.
+@interface VibeRemoteFetch : NSObject
+@property (nonatomic) NSUInteger readers;
+@property (nonatomic) BOOL readable;
+// Each reader's onReadable until it is called, and the reader whose block runs
+// now, one at a time. A reader's fetch never returns while its block runs.
+@property (nonatomic) NSMutableDictionary<NSUUID *, dispatch_block_t> *callbacks;
+@property (nonatomic) NSUUID *calling;
+@property (nonatomic) BOOL finished;
+@property (nonatomic) NSError *failure;
+@property (nonatomic, copy) dispatch_block_t cancel;
+// What the part file holds, from the first response on. Nil for a response
+// that names no size, unless it is an MP3 that can play as it arrives.
+@property (nonatomic) CloudFileAvailability *stream;
+@end
+
+@implementation VibeRemoteFetch
+@end
+
 @implementation RemotePlaceholderStore {
     NSString *_indexAttribute;
     // The disk queue's: the root exists and is kept out of backups.
@@ -48,14 +83,11 @@ static NSError *VibePOSIXError(void) {
     // Parsed directory indexes by path, NSNull for "none"; a ranged read asks
     // for one per block. Every write replaces its entry.
     NSCache<NSString *, id> *_indexes;
-    // Each fetch's availability while its transfer writes the part file, by
-    // the file's comparable path; removed only once finished. _fetching holds
-    // the same keys from the fetch's start, before its first response makes
-    // the availability, to its end; both under the condition, broadcast at
-    // each of those three edges, which a tag read waits on.
+    // Each fetch by the file's comparable path, from its start to its end.
+    // Under the condition, broadcast at the start, at the first response, and
+    // at the end, which a tag read waits on.
     NSCondition *_streamsCondition;
-    NSMutableDictionary<NSString *, CloudFileAvailability *> *_streams;
-    NSMutableSet<NSString *> *_fetching;
+    NSMutableDictionary<NSString *, VibeRemoteFetch *> *_fetching;
 }
 
 - (instancetype)initWithClient:(HTTPTransferClient *)client
@@ -70,8 +102,7 @@ static NSError *VibePOSIXError(void) {
         _downloadBudget = downloadBudget;
         _indexes = [[NSCache alloc] init];
         _streamsCondition = [[NSCondition alloc] init];
-        _streams = [NSMutableDictionary dictionary];
-        _fetching = [NSMutableSet set];
+        _fetching = [NSMutableDictionary dictionary];
         _streamedTagWait = kStreamedTagWaitSeconds;
         NSString *label = [NSString stringWithFormat:@"vibe-libs.remotefiles.%@-store",
                            self.logName.lowercaseString];
@@ -149,14 +180,17 @@ static NSError *VibePOSIXError(void) {
     }
     // APFS can move the creation date back to the remote modification date.
     // Stamp the part so the rename publishes the bytes and their age together.
-    NSTimeInterval installed = NSDate.date.timeIntervalSince1970;
-    setxattr(part.fileSystemRepresentation, kCacheEntryTime, &installed, sizeof(installed), 0, XATTR_NOFOLLOW);
+    [self stampDownloadAtURL:part usedAt:NSDate.date.timeIntervalSince1970];
     if (rename(part.fileSystemRepresentation, url.fileSystemRepresentation) != 0) {
         if (error) *error = VibePOSIXError();
         unlink(part.fileSystemRepresentation);
         return NO;
     }
     return YES;
+}
+
++ (void)stampDownloadAtURL:(NSURL *)url usedAt:(NSTimeInterval)time {
+    setxattr(url.fileSystemRepresentation, kCacheEntryTime, &time, sizeof(time), 0, XATTR_NOFOLLOW);
 }
 
 #pragma mark - Hooks
@@ -182,6 +216,10 @@ static NSError *VibePOSIXError(void) {
     return YES;
 }
 
+- (BOOL)streamsUnsizedMP3AtURL:(NSURL *)url {
+    return NO;
+}
+
 - (NSURL *)budgetRootURL {
     return _rootURL;
 }
@@ -191,6 +229,15 @@ static NSError *VibePOSIXError(void) {
 
 - (NSString *)logName {
     return @"Remote";
+}
+
+// The client says whether a log line may name a file or quote a version.
+- (NSString *)loggedNameOfURL:(NSURL *)url {
+    return _client.logsNames ? url.lastPathComponent : @"remote file";
+}
+
+- (NSString *)loggedVersion:(NSString *)version {
+    return _client.logsNames ? version : @"withheld";
 }
 
 #pragma mark - The index
@@ -230,7 +277,9 @@ static NSError *VibePOSIXError(void) {
     NSData *data = [NSJSONSerialization dataWithJSONObject:index options:0 error:NULL];
     if (setxattr(directory.fileSystemRepresentation, _indexAttribute.UTF8String, data.bytes, data.length, 0,
                  XATTR_NOFOLLOW) != 0) {
-        LogWarn(@"%@: could not index %@: %s", self.logName, directory.lastPathComponent, strerror(errno));
+        int failure = errno;
+        LogWarn(@"%@: could not index %@: %@", self.logName, [self loggedNameOfURL:directory],
+                _client.logsNames ? @(strerror(failure)) : @(failure));
         [_indexes removeObjectForKey:key];
         return;
     }
@@ -329,7 +378,7 @@ static NSError *VibePOSIXError(void) {
         if ([self evictDownload:download]) {
             total -= [download[@"size"] longLongValue];
             LogInfo(@"%@: over budget, %@ back to a placeholder", self.logName,
-                    [download[@"url"] lastPathComponent]);
+                    [self loggedNameOfURL:download[@"url"]]);
         }
     }
     return total;
@@ -390,9 +439,9 @@ static NSError *VibePOSIXError(void) {
     NSString *key = VibeComparablePath(url.path);
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:self.streamedTagWait];
     [_streamsCondition lock];
-    CloudFileAvailability *stream = _streams[key];
-    while (!stream && [_fetching containsObject:key] && [_streamsCondition waitUntilDate:deadline]) {
-        stream = _streams[key];
+    CloudFileAvailability *stream = _fetching[key].stream;
+    while (!stream && _fetching[key] && [_streamsCondition waitUntilDate:deadline]) {
+        stream = _fetching[key].stream;
     }
     [_streamsCondition unlock];
     if (!stream) {
@@ -474,7 +523,7 @@ static NSError *VibePOSIXError(void) {
         }
         if (!([error.domain isEqualToString:cancelled.domain] && error.code == cancelled.code)) {
             LogWarn(@"%@: no tail window for %@ (%lu bytes): %@", self.logName, name, (unsigned long)data.length,
-                    error.localizedDescription);
+                    self.client.logsNames ? error.localizedDescription : @(error.code));
         }
         landed(nil, nil);
     }];
@@ -495,7 +544,7 @@ static NSError *VibePOSIXError(void) {
     }
     if (version.length == 0 || ![version isEqualToString:pinned] || stream.size != listed) {
         LogWarn(@"%@: dropped the tail window for %@: version %@ of %llu bytes, the download's version %@ of %llu",
-                self.logName, name, version, listed, pinned, stream.size);
+                self.logName, name, [self loggedVersion:version], listed, [self loggedVersion:pinned], stream.size);
         return;
     }
     [stream installWindow:bytes atOffset:listed - bytes.length];
@@ -506,7 +555,7 @@ static NSError *VibePOSIXError(void) {
 - (CloudFileAvailability *)availabilityForURL:(NSURL *)url {
     NSString *key = VibeComparablePath(url.path);
     [_streamsCondition lock];
-    CloudFileAvailability *availability = _streams[key];
+    CloudFileAvailability *availability = _fetching[key].stream;
     [_streamsCondition unlock];
     return availability;
 }
@@ -514,7 +563,7 @@ static NSError *VibePOSIXError(void) {
 - (BOOL)isFetchingURL:(NSURL *)url {
     NSString *key = VibeComparablePath(url.path);
     [_streamsCondition lock];
-    BOOL fetching = [_fetching containsObject:key];
+    BOOL fetching = _fetching[key] != nil;
     [_streamsCondition unlock];
     return fetching;
 }
@@ -527,12 +576,83 @@ static NSError *VibePOSIXError(void) {
     if (!target) {
         return NO;
     }
+    NSString *key = VibeComparablePath(url.path);
+    NSUUID *reader = NSUUID.UUID;
+    __block VibeRemoteFetch *fetch = nil;
+    __block BOOL left = NO;
+    onCancel(^{
+        dispatch_block_t cancel = nil;
+        [self->_streamsCondition lock];
+        if (!left && !fetch.finished) {
+            left = YES;
+            [fetch.callbacks removeObjectForKey:reader];
+            if (fetch && --fetch.readers == 0) cancel = fetch.cancel;
+            [self->_streamsCondition broadcast];
+        }
+        [self->_streamsCondition unlock];
+        if (cancel) cancel();
+    });
+
+    [_streamsCondition lock];
+    // The last reader cancelled. Wait for the writer to release the part.
+    while (!left && _fetching[key] && !_fetching[key].readers) [_streamsCondition wait];
+    if (left) {
+        [_streamsCondition unlock];
+        if (error) *error = [_client errorWithCode:VibeHTTPErrorCancelled description:@"cancelled"];
+        return NO;
+    }
+    fetch = _fetching[key];
+    BOOL start = !fetch;
+    if (start) {
+        _fetching[key] = fetch = [VibeRemoteFetch new];
+        fetch.callbacks = [NSMutableDictionary dictionary];
+    }
+    fetch.readers++;
+    if (onReadable) fetch.callbacks[reader] = [onReadable copy];
+    BOOL ready = onReadable && fetch.readable;
+    [_streamsCondition unlock];
+    if (ready) [_client.downloadSession.delegateQueue addOperationWithBlock:^{ [self callReadersOfFetch:fetch]; }];
+    if (start) {
+        dispatch_block_t cancel = [self startFetch:fetch target:target url:url key:key];
+        [_streamsCondition lock];
+        if (!fetch.finished) fetch.cancel = cancel;
+        BOOL abandoned = !fetch.readers && !fetch.finished;
+        [_streamsCondition unlock];
+        if (abandoned) cancel();
+    }
+
+    [_streamsCondition lock];
+    while ((!fetch.finished && (!left || !fetch.readers)) || fetch.calling == reader) {
+        [_streamsCondition wait];
+    }
+    NSError *failure = fetch.failure;
+    [_streamsCondition unlock];
+    if (left && !failure) failure = [_client errorWithCode:VibeHTTPErrorCancelled description:@"cancelled"];
+    if (error && failure) *error = failure;
+    return !failure;
+}
+
+// The client's delivery queue. Each block is taken as it is called, so one
+// whose reader left first, or whose fetch finished, is never called.
+- (void)callReadersOfFetch:(VibeRemoteFetch *)fetch {
+    [_streamsCondition lock];
+    for (NSUUID *reader; (reader = fetch.callbacks.keyEnumerator.nextObject);) {
+        dispatch_block_t callback = fetch.callbacks[reader];
+        [fetch.callbacks removeObjectForKey:reader];
+        fetch.calling = reader;
+        [_streamsCondition unlock];
+        callback();
+        [_streamsCondition lock];
+        fetch.calling = nil;
+        [_streamsCondition broadcast];
+    }
+    [_streamsCondition unlock];
+}
+
+- (dispatch_block_t)startFetch:(VibeRemoteFetch *)fetch target:(id)target url:(NSURL *)url key:(NSString *)key {
     CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
     NSURL *part = [PlaceholderFiles remotePlaceholderPartURL:url];
-    NSString *key = VibeComparablePath(url.path);
-    NSString *name = url.lastPathComponent;
-    dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    __block NSError *failure = nil;
+    NSString *name = [self loggedNameOfURL:url]; // for the log alone
     // The client's delivery queue's, and the completion runs after its last
     // progress call. The size is the response's, not the placeholder's: a
     // file changed since its placeholder was written is downloaded as it is
@@ -555,9 +675,6 @@ static NSError *VibePOSIXError(void) {
     __block NSString *headVersion = nil;
     __block NSData *tailBytes = nil;
     __block NSString *tailVersion = nil;
-    [_streamsCondition lock];
-    [_fetching addObject:key];
-    [_streamsCondition unlock];
     dispatch_block_t cancelTail = window == 0 ? nil
             : [self readTailOfTarget:target size:listed window:window name:name
                               landed:^(NSData *bytes, NSString *version) {
@@ -575,16 +692,19 @@ static NSError *VibePOSIXError(void) {
                         since:start];
         }
     }];
-    onCancel([self downloadTarget:target installingAtURL:url
+    return [self downloadTarget:target installingAtURL:url
                          progress:^(uint64_t written, int64_t size, NSString *version) {
         if (!headKnown) {
-            // No size to read against: it downloads whole, as a provider's does.
-            CloudFileAvailability *made = size < 0 ? nil
-                    : [[CloudFileAvailability alloc] initWithPartURL:part size:(uint64_t)size];
+            // Only the MP3 decoder can walk frames without a known end. A WAV,
+            // M4A, or AAC file named .mp3 opens only once it is whole.
+            BOOL unknown = size < 0;
+            BOOL unsizedMP3 = unknown && [url.pathExtension.lowercaseString isEqual:@"mp3"]
+                    && [self streamsUnsizedMP3AtURL:url];
+            if (unsizedMP3 && written < kMP3StartBytes) return;
+            CloudFileAvailability *made = unknown && !(unsizedMP3 && VibePartStartsAsMP3(part)) ? nil
+                    : [[CloudFileAvailability alloc] initWithPartURL:part size:unknown ? UINT64_MAX : (uint64_t)size];
             [self->_streamsCondition lock];
-            if (made) {
-                self->_streams[key] = made;
-            }
+            fetch.stream = made;
             stream = made;
             headKnown = YES;
             headVersion = version;
@@ -599,15 +719,21 @@ static NSError *VibePOSIXError(void) {
         if (!stream) {
             return;
         }
+        if (size >= 0) [stream noteSize:(uint64_t)size];
         [stream noteWrittenBytes:written];
-        if (onReadable && !readable && written >= kStreamReadableBytes && written < stream.size) {
+        uint64_t threshold = size < 0 ? kTranscodeReadableBytes : kStreamReadableBytes;
+        if (!readable && written >= threshold && written < stream.size) {
             readable = YES;
             LogInfo(@"%@: %@ readable at %llu of %llu bytes, %.2fs into the fetch", self.logName, name,
                     written, stream.size, CFAbsoluteTimeGetCurrent() - start);
-            onReadable();
+            [self->_streamsCondition lock];
+            fetch.readable = YES;
+            [self->_streamsCondition unlock];
+            // Before the next chunk or the install. A reader joining later
+            // sees the flag and queues its own call.
+            [self callReadersOfFetch:fetch];
         }
     } completion:^(NSError *downloadError) {
-        failure = downloadError;
         if (cancelTail) {
             cancelTail();
         }
@@ -618,29 +744,25 @@ static NSError *VibePOSIXError(void) {
         // when the link ended the transfer (HTTPTransferClient); either way
         // that same wait turns into the failure, never a missing file or a
         // short read.
+        if (!downloadError) [stream noteSize:stream.writtenBytes];
         [stream finishWithError:downloadError];
         [self->_streamsCondition lock];
-        if (stream && self->_streams[key] == stream) {
-            [self->_streams removeObjectForKey:key];
-        }
-        [self->_fetching removeObject:key];
+        fetch.failure = downloadError;
+        fetch.finished = YES;
+        fetch.cancel = nil;
+        fetch.callbacks = nil;
+        [self->_fetching removeObjectForKey:key];
         [self->_streamsCondition broadcast];
         [self->_streamsCondition unlock];
-        dispatch_semaphore_signal(done);
+        if (!downloadError) {
+            LogInfo(@"%@: downloaded %@ in %.1fs", self.logName, name, CFAbsoluteTimeGetCurrent() - start);
+        }
         // The reader can open the file now. Finish this budget pass before
         // the next install, so an older pass never protects the wrong song.
         if (!downloadError) {
             [self downloadsDidChangeWithTotal:[self enforceDownloadBudgetKeeping:url]];
         }
-    }]);
-    // The client always completes: its request timeout bounds a stall.
-    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
-    if (failure) {
-        if (error) *error = failure;
-        return NO;
-    }
-    LogInfo(@"%@: downloaded %@ in %.1fs", self.logName, name, CFAbsoluteTimeGetCurrent() - start);
-    return YES;
+    }];
 }
 
 @end

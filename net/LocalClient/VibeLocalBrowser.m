@@ -10,11 +10,23 @@ static NSString *ServiceName(nw_browse_result_t result) {
     return name ? [NSString stringWithUTF8String:name] : nil;
 }
 
+typedef void (^VibeServiceResolved)(NSString *, uint16_t);
+
+static void DNSSD_API ServiceResolved(DNSServiceRef ref, DNSServiceFlags flags, uint32_t interface,
+                                      DNSServiceErrorType error, const char *fullName, const char *target,
+                                      uint16_t port, uint16_t length, const unsigned char *txt, void *context) {
+    VibeServiceResolved reply = (__bridge VibeServiceResolved)context;
+    NSString *host = !error && target ? [NSString stringWithUTF8String:target] : nil;
+    if ([host hasSuffix:@"."]) host = [host substringToIndex:host.length - 1];
+    reply(host, ntohs(port));
+}
+
 @implementation VibeLocalBrowser {
     NSString *_type;
     dispatch_queue_t _queue;
     nw_browser_t _browser;
     NSMutableDictionary<NSString *, nw_connection_t> *_resolving;
+    NSMutableDictionary<NSString *, dispatch_source_t> *_lookups;
     NSUInteger _generation;
 }
 
@@ -23,22 +35,56 @@ static NSString *ServiceName(nw_browse_result_t result) {
         _type = type.copy;
         _queue = queue;
         _resolving = [NSMutableDictionary dictionary];
+        _lookups = [NSMutableDictionary dictionary];
     }
     return self;
 }
 
-- (void)remove:(NSString *)name {
-    if (!name) return;
+- (void)cancelLookup:(NSString *)name {
+    if (_lookups[name]) dispatch_source_cancel(_lookups[name]);
+    [_lookups removeObjectForKey:name];
     nw_connection_t connection = _resolving[name];
     if (connection) nw_connection_cancel(connection);
     [_resolving removeObjectForKey:name];
+}
+
+- (void)remove:(NSString *)name {
+    if (!name) return;
+    [self cancelLookup:name];
     if (_changed) _changed(name, @{}, nil, 0);
+}
+
+// A saved endpoint should follow the service across address changes.
+// Ask for the SRV target directly, without opening a TCP connection.
+- (void)resolveHost:(NSString *)name info:(NSDictionary *)info {
+    __weak VibeLocalBrowser *weakSelf = self;
+    __block __weak dispatch_source_t active;
+    VibeServiceResolved reply = ^(NSString *host, uint16_t port) {
+        VibeLocalBrowser *browser = weakSelf;
+        if (!browser || !active || browser->_lookups[name] != active) return;
+        [browser cancelLookup:name];
+        if (browser.changed) browser.changed(name, info, host.length ? host : nil, host.length ? port : 0);
+    };
+    DNSServiceRef ref = NULL;
+    if (DNSServiceResolve(&ref, 0, kDNSServiceInterfaceIndexAny, name.UTF8String, _type.UTF8String,
+                          "local.", ServiceResolved, (__bridge void *)reply)) {
+        [self remove:name];
+        return;
+    }
+    dispatch_source_t source = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, DNSServiceRefSockFD(ref), 0, _queue);
+    _lookups[name] = active = source;
+    dispatch_source_set_event_handler(source, ^{
+        if (DNSServiceProcessResult(ref)) reply(nil, 0);
+    });
+    dispatch_source_set_cancel_handler(source, ^{ DNSServiceRefDeallocate(ref); });
+    dispatch_activate(source);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), _queue, ^{ reply(nil, 0); });
 }
 
 - (void)resolve:(nw_browse_result_t)result {
     NSString *name = ServiceName(result);
     if (!name) return;
-    if (_resolving[name]) nw_connection_cancel(_resolving[name]);
+    [self cancelLookup:name];
     NSMutableDictionary *info = [NSMutableDictionary dictionary];
     nw_txt_record_t txt = nw_browse_result_copy_txt_record_object(result);
     if (txt) nw_txt_record_apply(txt, ^bool(const char *key, nw_txt_record_find_key_t found,
@@ -47,6 +93,10 @@ static NSString *ServiceName(nw_browse_result_t result) {
         if (field && value) info[field] = [NSData dataWithBytes:value length:length];
         return true;
     });
+    if (_prefersHostName) {
+        [self resolveHost:name info:info.copy];
+        return;
+    }
     nw_parameters_t params = nw_parameters_create_secure_tcp(NW_PARAMETERS_DISABLE_PROTOCOL,
                                                               NW_PARAMETERS_DEFAULT_CONFIGURATION);
     nw_protocol_stack_t stack = nw_parameters_copy_default_protocol_stack(params);
@@ -118,6 +168,8 @@ static NSString *ServiceName(nw_browse_result_t result) {
     _browser = nil;
     for (nw_connection_t connection in _resolving.allValues) nw_connection_cancel(connection);
     [_resolving removeAllObjects];
+    for (dispatch_source_t lookup in _lookups.allValues) dispatch_source_cancel(lookup);
+    [_lookups removeAllObjects];
 }
 
 - (void)dealloc {

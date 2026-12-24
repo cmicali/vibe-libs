@@ -25,6 +25,11 @@ NS_ASSUME_NONNULL_BEGIN
            modified:(time_t)modified
               error:(NSError *__autoreleasing _Nullable *_Nullable)error;
 
+// Sets when the file at url counts as downloaded, in seconds since 1970. The
+// budget evicts the oldest first. An install stamps its file. An app that
+// stamps a file each time it plays keeps the ones it played last.
++ (void)stampDownloadAtURL:(NSURL *)url usedAt:(NSTimeInterval)time;
+
 // Serial directory reconciliation, completed downloads, and budget checks.
 @property (nonatomic, readonly) dispatch_queue_t diskQueue;
 
@@ -83,6 +88,10 @@ NS_ASSUME_NONNULL_BEGIN
 // Whether url's server answers a Range. NO disables tail and network tag reads.
 // A tag read can still use bytes already held by its live stream. Default YES.
 - (BOOL)readsByRangeAtURL:(NSURL *)url;
+// Whether an MP3 whose response names no size, such as a server's live
+// conversion, is readable while it downloads. Its length then grows as it
+// arrives. NO downloads it whole first. Default NO.
+- (BOOL)streamsUnsizedMP3AtURL:(NSURL *)url;
 // Where the downloads the budget counts live, nil for none. The default is
 // rootURL.
 - (nullable NSURL *)budgetRootURL;

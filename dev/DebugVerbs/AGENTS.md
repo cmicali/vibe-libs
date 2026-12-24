@@ -34,6 +34,7 @@ The standard debug verbs: the ones that know nothing of the app, so every app's 
 The options are blocks, so the piece holds no app type. Each block runs on main with the controller the app's dispatcher hands every handler. Every one is optional. One is a flag: `requiresKeyWindow`, YES by default (The input, below).
 
 - **`dump_build`** replies `bundleId`, `executable`, `channel`, `version`, `git`, `built`, `pid`, and `path`, plus `buildExtras`. The eight keys win over an extra of the same name.
+- **No reply holds a typed password.** `dump_view_tree`, `answer_sheet`, and `answer_popover` leave out a secure text field and everything under it, where its field editor is. A field that shows a password as plain text is read like any other.
 - **`dump_health`** replies `ok` and `process`, plus `healthExtras`. `VibeJSONString` sorts the keys, so an app that moved its own blocks into `healthExtras` keeps its reply byte-identical. Its wait is 10 s, since an app's extras may read a queue a wedge would hold.
 - **`work_tally`** opens and closes `core/Common`'s work tally. The tally exists only where the app defines `VIBE_SIGNPOSTS`, so a build without it answers an error.
 - **`block_main`** chains a verb from the shared verbs first, then from `chainableVerbs`. The platform verbs stay unchainable. It refuses itself and an unknown verb. It answers nil when the chained verb replies later.

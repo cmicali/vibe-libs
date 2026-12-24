@@ -2,11 +2,14 @@
 //  HTTPStub.m
 //
 
+#import <OSLog/OSLog.h>
+
 #import "HTTPStub.h"
 
 #include <os/lock.h>
 
 #import "VibeFakeHTTPProtocol.h"
+#import "VibeMacros.h"
 
 // From 1, so a nil step's kind is none of them.
 typedef NS_ENUM(NSInteger, HTTPStubStepKind) {
@@ -314,3 +317,26 @@ static HTTPStub *_Nullable HTTPStubForHost(NSString *host) {
     return answer;
 }
 @end
+
+NSString *LoggedDuring(void (NS_NOESCAPE ^work)(void)) {
+    // An entry's date is not NSDate's to the millisecond, so a line of the
+    // test's own marks the start.
+    NSString *marker = NSUUID.UUID.UUIDString;
+    NSDate *start = [NSDate dateWithTimeIntervalSinceNow:-1];
+    LogWarn(@"%@", marker);
+    work();
+    OSLogStore *store = [OSLogStore storeWithScope:OSLogStoreCurrentProcessIdentifier error:NULL];
+    OSLogEnumerator *entries = [store entriesEnumeratorWithOptions:0 position:[store positionWithDate:start]
+                                                         predicate:[NSPredicate predicateWithFormat:@"category == 'app'"]
+                                                             error:NULL];
+    NSMutableArray<NSString *> *lines = nil;
+    for (OSLogEntry *entry in entries) {
+        if (!lines && [entry.composedMessage isEqualToString:marker]) {
+            lines = [NSMutableArray array];
+        }
+        else {
+            [lines addObject:entry.composedMessage];
+        }
+    }
+    return [lines componentsJoinedByString:@"\n"];
+}

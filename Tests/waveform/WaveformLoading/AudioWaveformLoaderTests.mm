@@ -72,6 +72,7 @@
 
 @interface WaveformCacheRecorder : NSObject <AudioWaveformCacheDelegate>
 @property (nonatomic) CodableAudioWaveform *complete;
+@property (nonatomic) CodableAudioWaveform *partial; // the last one short of complete
 @property (nonatomic) NSUInteger progressions;
 @property (nonatomic) NSUInteger completions;
 @property (nonatomic) NSUInteger failures;
@@ -84,6 +85,7 @@
         _completions++;
     }
     else {
+        _partial = waveform;
         _progressions++;
     }
 }
@@ -1215,6 +1217,30 @@ static NSUInteger MatchingBins(CodableAudioWaveform *waveform, CodableAudioWavef
         XCTAssertTrue([self eventually:^BOOL { return recorder.completions == 2 || recorder.failures > 0; }]);
         XCTAssertEqual(recorder.failures, 0u, @"%@: persisted under the file's key: a miss would have failed on the zeros", name);
     }
+}
+
+// An item whose listing gives the file's length has its waveform laid out on
+// that while the file arrives, so it isn't stretched over the few seconds
+// here. The exact length takes over once the file is whole.
+- (void)testAStreamingWaveformIsLaidOutOnTheListedLength {
+    NSURL *source = [_tempDirectory URLByAppendingPathComponent:@"whole-listed.mp3"];
+    // Its head is dense, so its own estimate is under half its length.
+    XCTAssertTrue([VibeMP3WithoutVBRHeader(2000, 48000, ^uint8_t(uint32_t frame) { return frame < 60 ? 13 + frame % 2 : 1 + frame % 2; })
+                   writeToURL:source atomically:YES]);
+    AVAudioFramePosition length = [[AudioFileHandle alloc] initForReading:source error:NULL].length;
+    NSURL *url = [_tempDirectory URLByAppendingPathComponent:@"listed.mp3"];
+    WaveformStreamAvailability *stream = [self stream:source as:url prefix:64 * 1024];
+    NSData *bytes = [NSData dataWithContentsOfURL:source];
+    [stream installWindow:[bytes subdataWithRange:NSMakeRange(bytes.length - 8192, 8192)] atOffset:bytes.length - 8192];
+    WaveformCacheRecorder *recorder = [[WaveformCacheRecorder alloc] init];
+    // The length is 48 s, and the listing says 49.
+    [[self cacheWithRecorder:recorder] loadWaveformForTrack:[VibeTestTrack withURL:url expectedDuration:49]];
+    XCTAssertTrue([self eventually:^BOOL { return recorder.progressions > 0; }]);
+    XCTAssertEqual(recorder.partial.waveform->totalFrames(), 49 * 48000);
+    [self complete:stream from:source as:url];
+    XCTAssertTrue([self eventually:^BOOL { return recorder.completions == 1 || recorder.failures > 0; }]);
+    XCTAssertEqual(recorder.failures, 0u);
+    XCTAssertEqual(recorder.complete.waveform->totalFrames(), length);
 }
 
 // The same MP3 on a network mount, longer than its read-ahead holds at once:

@@ -112,6 +112,7 @@ NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
 @implementation HTTPTransferClient {
     NSURLSessionConfiguration *_configuration;
     os_unfair_lock _transferLock;
+    BOOL _invalidated;
     // Every transfer with a task in flight, by the task object: two sessions
     // number their tasks apart, so an identifier names no one transfer.
     NSMapTable<NSURLSessionTask *, HTTPTransfer *> *_transfers;
@@ -142,16 +143,33 @@ NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
 
 - (void)useSessionConfiguration:(NSURLSessionConfiguration *)configuration {
     configuration = configuration ?: _configuration;
-    [_downloadSession finishTasksAndInvalidate];
-    [_callSession finishTasksAndInvalidate];
-    // TRAP: a delegate session retains its delegate until invalidated. The
-    // client lives as long as the app, so only a replaced session is.
-    _downloadSession = [NSURLSession sessionWithConfiguration:configuration
-                                                     delegate:self
-                                                delegateQueue:[self serialQueueNamed:@"downloads"]];
-    _callSession = [NSURLSession sessionWithConfiguration:configuration
-                                                 delegate:self
-                                            delegateQueue:[self serialQueueNamed:@"calls"]];
+    NSURLSession *downloads = [NSURLSession sessionWithConfiguration:configuration delegate:self
+                                                       delegateQueue:[self serialQueueNamed:@"downloads"]];
+    NSURLSession *calls = [NSURLSession sessionWithConfiguration:configuration delegate:self
+                                                   delegateQueue:[self serialQueueNamed:@"calls"]];
+    os_unfair_lock_lock(&_transferLock);
+    if (!_invalidated) {
+        NSURLSession *oldDownloads = _downloadSession;
+        NSURLSession *oldCalls = _callSession;
+        _downloadSession = downloads;
+        _callSession = calls;
+        downloads = oldDownloads;
+        calls = oldCalls;
+    }
+    os_unfair_lock_unlock(&_transferLock);
+    [downloads finishTasksAndInvalidate];
+    [calls finishTasksAndInvalidate];
+}
+
+- (void)invalidateAndCancel {
+    os_unfair_lock_lock(&_transferLock);
+    BOOL first = !_invalidated;
+    _invalidated = YES;
+    os_unfair_lock_unlock(&_transferLock);
+    if (first) {
+        [_downloadSession invalidateAndCancel];
+        [_callSession invalidateAndCancel];
+    }
 }
 
 #pragma mark - Hooks
@@ -260,13 +278,29 @@ NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
     return @"HTTP";
 }
 
+- (BOOL)logsNames {
+    return YES;
+}
+
 - (NSString *)descriptionOfTarget:(id)target {
+    if (!self.logsNames) {
+        return @"remote file";
+    }
     NSURL *url = [target isKindOfClass:NSURL.class] ? target : nil;
     NSString *name = url.lastPathComponent;
     if (name.length == 0 || [name isEqualToString:@"/"]) {
         return url.host ?: @"";
     }
     return [NSString stringWithFormat:@"%@/%@", url.host ?: @"", name];
+}
+
+- (NSString *)loggedHostOfURL:(NSURL *)url {
+    return self.logsNames ? url.host : @"a private host";
+}
+
+// A version is the server's own text, which can name anything.
+- (NSString *)loggedVersion:(NSString *)version {
+    return self.logsNames ? version : @"withheld";
 }
 
 #pragma mark - Transfers
@@ -350,15 +384,19 @@ NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
 // Written after the adopt, a cancel between the two cancelled a task whose
 // completion found no transfer, and the download never finished: its caller
 // waited on it for good, holding its materialization lane.
-- (void)startTask:(NSURLSessionDataTask *)task forTransfer:(HTTPTransfer *)transfer {
+- (void)startTaskForRequest:(NSURLRequest *)request transfer:(HTTPTransfer *)transfer {
+    NSURLSessionDataTask *task = nil;
     os_unfair_lock_lock(&_transferLock);
-    BOOL cancelled = transfer.cancelled;
-    if (!cancelled) {
+    // The request hook can complete after cancellation or shutdown. Create
+    // the suspended task under the same lock that seals the sessions.
+    if (!_invalidated && !transfer.cancelled && !transfer.finished) {
+        NSURLSession *session = transfer.readLength && !transfer.probe ? _callSession : _downloadSession;
+        task = [session dataTaskWithRequest:request];
         transfer.task = task;
         [_transfers setObject:transfer forKey:task];
     }
     os_unfair_lock_unlock(&_transferLock);
-    if (cancelled) {
+    if (!task) {
         [self finishTransfer:transfer result:nil error:[self cancelledError]];
         return;
     }
@@ -383,6 +421,15 @@ NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
 // refusal or the hook's error finishes the transfer instead.
 - (void)requestForTransfer:(HTTPTransfer *)transfer
                 completion:(void (^)(NSMutableURLRequest *request))completion {
+    // A delayed resend can outlive its caller. Skip even the request hook
+    // and let this step close any file the cancellation left to it.
+    os_unfair_lock_lock(&_transferLock);
+    BOOL stopped = _invalidated || transfer.cancelled || transfer.finished;
+    os_unfair_lock_unlock(&_transferLock);
+    if (stopped) {
+        [self finishTransfer:transfer result:nil error:[self cancelledError]];
+        return;
+    }
     [self makeRequestForTarget:transfer.target state:transfer.state
                     completion:^(NSMutableURLRequest *request, NSError *error) {
         if (!request) {
@@ -391,7 +438,7 @@ NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
             return;
         }
         if (![self allowsRequestFrom:nil to:request.URL]) {
-            LogWarn(@"%@: refused a request to %@", self.logName, request.URL.host);
+            LogWarn(@"%@: refused a request to %@", self.logName, [self loggedHostOfURL:request.URL]);
             [self finishTransfer:transfer result:nil
                            error:[self errorWithCode:VibeHTTPErrorRefusedURL description:@"the address is not allowed"]];
             return;
@@ -443,8 +490,7 @@ NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
         [request setValue:[NSString stringWithFormat:@"bytes=%llu-%llu", read.readOffset,
                            read.readOffset + read.readLength - 1]
        forHTTPHeaderField:@"Range"];
-        NSURLSession *session = read.probe ? self.downloadSession : self.callSession;
-        [self startTask:[session dataTaskWithRequest:request] forTransfer:read];
+        [self startTaskForRequest:request transfer:read];
     }];
 }
 
@@ -545,7 +591,7 @@ NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
         if (offset > 0) {
             [request setValue:[NSString stringWithFormat:@"bytes=%llu-", offset] forHTTPHeaderField:@"Range"];
         }
-        [self startTask:[self.downloadSession dataTaskWithRequest:request] forTransfer:download];
+        [self startTaskForRequest:request transfer:download];
     }];
 }
 
@@ -597,7 +643,8 @@ NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
     BOOL continues = !(download.file || download.resumeVersion) || [version isEqualToString:pinned];
     if (!continues && download.file && [self isSameFileUnderAnotherETag:metadata asMetadata:download.metadata]) {
         LogInfo(@"%@: %@ answered another ETag with the same size and date (version %@, now %@); continuing",
-                self.logName, [self descriptionOfTarget:download.target], pinned, version);
+                self.logName, [self descriptionOfTarget:download.target], [self loggedVersion:pinned],
+                [self loggedVersion:version]);
         continues = YES;
     }
     // A partial answer naming no range is taken at its word. Bytes before the
@@ -610,7 +657,8 @@ NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
         if (download.file) {
             LogWarn(@"%@: %@ %@ during its download (version %@, now %@, from byte %llu of %llu)",
                     self.logName, [self descriptionOfTarget:download.target],
-                    continues ? @"skipped bytes" : @"changed", pinned, version, from, offset);
+                    continues ? @"skipped bytes" : @"changed", [self loggedVersion:pinned],
+                    [self loggedVersion:version], from, offset);
             download.failure = continues
                     ? [self errorWithCode:VibeHTTPErrorBadRange
                               description:@"the server answered another range than the one asked for"]
@@ -619,8 +667,8 @@ NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
         }
         else {
             LogInfo(@"%@: %@ does not continue its kept part (version %@, now %@, from byte %llu of %llu); "
-                    @"downloading it whole", self.logName, [self descriptionOfTarget:download.target], pinned,
-                    version, from, offset);
+                    @"downloading it whole", self.logName, [self descriptionOfTarget:download.target],
+                    [self loggedVersion:pinned], [self loggedVersion:version], from, offset);
             download.restart = YES;
         }
         return NSURLSessionResponseCancel;
@@ -711,8 +759,9 @@ NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
     if (error) {
         if (download.file && download.networkRetries < kMaximumNetworkRetries && VibeHTTPIsConnectionError(error)) {
             download.networkRetries++;
+            // A certificate error's text names its host.
             LogInfo(@"%@: resuming %@ at byte %llu: %@", self.logName, [self descriptionOfTarget:download.target],
-                    download.bytesWritten, error.localizedDescription);
+                    download.bytesWritten, self.logsNames ? error.localizedDescription : @(error.code));
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
                                          (int64_t)(kNetworkRetryDelay * self.retryDelayScale * NSEC_PER_SEC)),
                            dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
@@ -768,7 +817,8 @@ NSString *_Nullable VibeHTTPVersionOfFile(NSURL *url) {
         completionHandler(request);
         return;
     }
-    LogWarn(@"%@: refused a redirect from %@ to %@", self.logName, response.URL.host, request.URL.host);
+    LogWarn(@"%@: refused a redirect from %@ to %@", self.logName, [self loggedHostOfURL:response.URL],
+            [self loggedHostOfURL:request.URL]);
     [self transferForTask:task].failure = [self errorWithCode:VibeHTTPErrorRefusedURL
                                                   description:@"the redirect's address is not allowed"];
     completionHandler(nil);
@@ -824,7 +874,7 @@ didCompleteWithError:(NSError *)error {
     if (transfer) {
         [_transfers removeObjectForKey:task];
     }
-    BOOL cancelled = transfer.cancelled;
+    BOOL cancelled = _invalidated || transfer.cancelled;
     os_unfair_lock_unlock(&_transferLock);
     if (!transfer) {
         return;

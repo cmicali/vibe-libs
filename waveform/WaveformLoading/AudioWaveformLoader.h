@@ -73,6 +73,11 @@ static inline NSArray<NSString *> *VibeWaveformObserverIdentifiers(VibeWaveformA
 @property (atomic) NSUInteger cueStart;
 @property (atomic) NSUInteger cueEnd;
 
+// The whole file's length in seconds as the item expects it
+// (VibePlayableItem), or 0. The waveform is laid out on it while the file's
+// own length is an estimate. Set before load:.
+@property (atomic) NSTimeInterval expectedDuration;
+
 // A decode for its observers' results alone: it feeds the sinks and builds
 // no summary, so the waveform it returns is empty beside their results, and
 // the cache files nothing it decodes. Set before load:.

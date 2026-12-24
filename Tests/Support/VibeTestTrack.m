@@ -11,7 +11,8 @@
     BOOL _hasDSDFileGain;
 }
 
-@synthesize url = _url, cueStart = _cueStart, cueEnd = _cueEnd, fileGain = _fileGain, dsdFileGain = _dsdFileGain;
+@synthesize url = _url, cueStart = _cueStart, cueEnd = _cueEnd, fileGain = _fileGain, dsdFileGain = _dsdFileGain,
+        expectedDuration = _expectedDuration;
 
 + (VibeTestTrack *)withURL:(NSURL *)url {
     return [[VibeTestTrack alloc] initWithURL:url cueStart:0 cueEnd:0];
@@ -25,6 +26,12 @@
     VibeTestTrack *track = [[VibeTestTrack alloc] initWithURL:url cueStart:0 cueEnd:0 fileGain:fileGain];
     track->_dsdFileGain = dsdFileGain;
     track->_hasDSDFileGain = YES;
+    return track;
+}
+
++ (VibeTestTrack *)withURL:(NSURL *)url expectedDuration:(NSTimeInterval)expectedDuration {
+    VibeTestTrack *track = [VibeTestTrack withURL:url];
+    track->_expectedDuration = expectedDuration;
     return track;
 }
 

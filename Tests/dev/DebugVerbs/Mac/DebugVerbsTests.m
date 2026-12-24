@@ -1126,6 +1126,61 @@ static NSAlert *AlertOfTwoButtons(void) {
     XCTAssertEqual(response, NSAlertFirstButtonReturn);
 }
 
+// A secure field being edited, so its field editor is in the view tree too.
+- (void)testATypedPasswordIsInNoReply {
+    static NSString *const kPassword = @"made-up-Pa55word";
+    NSWindow *window = [self windowOfSize:NSMakeSize(400, 300)];
+    [window orderFront:nil];
+    NSViewController *content = [[NSViewController alloc] init];
+    NSWindow *sheet = [self windowOfSize:NSMakeSize(300, 200)];
+    NSMutableArray<NSSecureTextField *> *fields = [NSMutableArray array];
+    for (NSWindow *asks in @[sheet, window]) {
+        NSView *form = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 80)];
+        NSTextField *name = [NSTextField textFieldWithString:@"a name"];
+        name.frame = NSMakeRect(10, 40, 180, 24);
+        NSSecureTextField *secure = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(10, 10, 180, 24)];
+        [form addSubview:name];
+        [form addSubview:secure];
+        [fields addObject:secure];
+        if (asks == sheet) {
+            [sheet.contentView addSubview:form];
+        } else {
+            content.view = form;
+        }
+    }
+    [window beginSheet:sheet completionHandler:nil];
+    XCTAssertTrue(SpinUntil(^BOOL { return window.attachedSheet == sheet; }));
+    NSPopover *popover = [[NSPopover alloc] init];
+    popover.contentViewController = content;
+    popover.animates = NO;
+    NSArray<NSDictionary *> *table = VibeDebugStandardVerbs(TestOptions());
+    [popover showRelativeToRect:window.contentView.bounds ofView:window.contentView preferredEdge:NSRectEdgeMaxY];
+    XCTAssertTrue(SpinUntil(^BOOL { return popover.shown; }));
+    for (NSSecureTextField *field in fields) {
+        XCTAssertTrue([field.window makeFirstResponder:field]);
+        [(NSTextView *)field.currentEditor insertText:kPassword replacementRange:NSMakeRange(NSNotFound, 0)];
+        XCTAssertEqualObjects(field.stringValue, kPassword, @"typed");
+        XCTAssertGreaterThan(field.subviews.count, 0u, @"its editor is under it");
+    }
+    NSString *asked = VibeDebugAnswerModal(@[window], nil);
+    XCTAssertEqualObjects(JSONObject(asked)[@"texts"], @[@"a name"]);
+    NSString *popovers = Run(table, @[@"answer_popover"], NSNull.null);
+    XCTAssertEqualObjects([JSONObject(popovers)[@"popovers"] valueForKey:@"texts"], (@[@[@"a name"]]));
+    NSString *tree = Run(table, @[@"dump_view_tree"], NSNull.null);
+    XCTAssertTrue([tree containsString:@"NSTextField"]);
+    for (NSSecureTextField *field in fields) {
+        for (NSView *view in @[field, (NSView *)field.currentEditor]) {
+            NSString *address = [NSString stringWithFormat:@"%p", view];
+            XCTAssertFalse([tree containsString:address], @"%@ is in the view tree", view.className);
+        }
+    }
+    for (NSString *reply in @[asked, popovers, tree, Run(table, @[@"dump_menu"], NSNull.null)]) {
+        XCTAssertFalse([reply containsString:kPassword], @"%@", reply);
+    }
+    [popover close];
+    [window endSheet:sheet];
+}
+
 - (void)testAPanelSheetSaysSoAndItsCancelEndsIt {
     NSWindow *window = [self windowOfSize:NSMakeSize(600, 400)];
     [window orderFront:nil];

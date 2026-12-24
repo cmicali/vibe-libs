@@ -107,6 +107,20 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
 
 @implementation AudioFileHandle (MPEG)
 
+// The data's end, or INT64_MAX while a transfer of no stated size may run past
+// `at`: it waits here for the byte at `at`, or for its end.
+// TRAP: whatever compares a place with the end asks this for it. Against
+// INT64_MAX a cut frame counted as whole, and its decode failed the read.
+- (SInt64)mpegEndBy:(SInt64)at {
+    uint8_t byte;
+    UInt32 got = 0;
+    if (_mpegDataEnd == INT64_MAX && VibeHandleRead((__bridge void *)self, at, 1, &byte, &got) != noErr && !_waitError
+            && _availability.size <= INT64_MAX) {
+        _mpegDataEnd = (SInt64)_availability.size;
+    }
+    return _mpegDataEnd;
+}
+
 // A header of the stream at `at`, or any header while no stream is known
 // (_mpegFixed 0). A read that waited and lost reads as none.
 - (BOOL)mpegHeaderAt:(SInt64)at frame:(VibeMPEGFrame *)frame {
@@ -120,14 +134,14 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
 // header of the stream whose own frame another header follows.
 - (BOOL)mpegFreeFrameEndsAt:(SInt64)next {
     VibeMPEGFrame other, third;
-    if (next == _mpegDataEnd) {
+    if (next == [self mpegEndBy:next]) {
         return YES;
     }
     if (![self mpegHeaderAt:next frame:&other]) {
         return NO;
     }
     SInt64 after = next + other.bytes;
-    return other.bytes == 0 || after == _mpegDataEnd || [self mpegHeaderAt:after frame:&third];
+    return other.bytes == 0 || after == [self mpegEndBy:after] || [self mpegHeaderAt:after frame:&third];
 }
 
 // The stream's frame at `at`, all of it before the data's end. A frame that
@@ -144,7 +158,8 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
     }
     if (frame->bytes == 0) {
         uint8_t window[4 + DRMP3_MAX_FREE_FORMAT_FRAME_SIZE + 1];
-        SInt64 limit = MIN(at + frame->padding + DRMP3_MAX_FREE_FORMAT_FRAME_SIZE, _mpegDataEnd);
+        SInt64 limit = at + frame->padding + DRMP3_MAX_FREE_FORMAT_FRAME_SIZE;
+        limit = MIN(limit, [self mpegEndBy:limit]);
         UInt32 got = 0;
         if (VibeHandleRead((__bridge void *)self, at, (UInt32)MIN((SInt64)sizeof window, limit - at + 1), window, &got) != noErr) {
             got = 0;
@@ -155,7 +170,9 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
             }
         }
     }
-    return frame->bytes > 4 && at + frame->bytes <= _mpegDataEnd;
+    SInt64 end = [self mpegEndBy:at + frame->bytes - 1];
+    // After a lost wait with no end known, the frame may be cut.
+    return frame->bytes > 4 && at + frame->bytes <= end && !(_waitError && end == INT64_MAX);
 }
 
 // The length of the tag that starts at `at`, or 0 for none: ID3v1's 128
@@ -168,14 +185,19 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
     if (VibeHandleRead((__bridge void *)self, at, sizeof h, h, &got) != noErr || got < 3) {
         return 0;
     }
-    SInt64 left = _mpegDataEnd - at, bytes = 0;
+    BOOL lyrics = got >= 8 && memcmp(h, "LYRICSBE", 8) == 0;
+    // Lyrics3 runs to the data's end, which only the whole transfer tells.
+    if (lyrics && _mpegDataEnd == INT64_MAX && !VibeHandleAwaitWhole(self, YES)) {
+        return 0;
+    }
+    SInt64 left = [self mpegEndBy:lyrics ? (SInt64)_availability.writtenBytes : at + got] - at, bytes = 0;
     if (memcmp(h, "TAG", 3) == 0) {
         bytes = 128;
     } else if (memcmp(h, "ID3", 3) == 0) {
         bytes = got >= 10 ? VibeID3v2TagBytes(h) : left;
     } else if (got == sizeof h && memcmp(h, "APETAGEX", 8) == 0) {
         bytes = 32 + (SInt64)OSReadLittleInt32(h, 12);
-    } else if (got >= 8 && memcmp(h, "LYRICSBE", 8) == 0) {
+    } else if (lyrics) {
         bytes = left;
     }
     return MIN(bytes, left);
@@ -187,7 +209,7 @@ static BOOL VibeMPEGParse(const uint8_t h[4], VibeMPEGFrame *frame) {
 - (BOOL)mpegFramesChainFrom:(SInt64)at {
     VibeMPEGFrame frame;
     for (int n = 0; n < kVibeMPEGSyncFrames; n++) {
-        if (at == _mpegDataEnd || (n > 0 && [self mpegTagBytesAt:at] > 0)) {
+        if (at == [self mpegEndBy:at] || (n > 0 && [self mpegTagBytesAt:at] > 0)) {
             return n > 0;
         }
         // A free format frame measured only by the data's end is no evidence
@@ -620,7 +642,7 @@ static BOOL VibeITunesGapless(AudioFileHandle *handle, SInt64 end, SInt64 *primi
     // picture in a large tag before it.
     SInt64 audio = _mpegOffsets[0];
     // The tags first: more of the head can arrive while the tail does.
-    SInt64 end = [self mpegEndBeforeTags];
+    SInt64 end = _mpegDataEnd == INT64_MAX ? (SInt64)_availability.writtenBytes : [self mpegEndBeforeTags];
     if (_waitError) {
         return 0;
     }
@@ -676,7 +698,10 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
 // The channels are the most any frame walked at open holds. The decode
 // copies a mono frame into both channels, or mixes a stereo one down.
 - (BOOL)openMPEGFrom:(SInt64)start to:(SInt64)end junk:(BOOL)junk interleaved:(BOOL)interleaved {
-    _mpegDataEnd = end;
+    // An MP3 sent without a content length has no tail to probe. Keep
+    // walking its frames until the writer publishes the final size.
+    BOOL growing = end < 0 && _availability.partURL;
+    _mpegDataEnd = growing ? INT64_MAX : end;
     _mpegFixed = 0;
     SInt64 first = [self syncMPEGFrom:start span:junk ? kVibeMPEGSyncSpan : 0];
     VibeMPEGFrame frame;
@@ -733,7 +758,7 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
     // file at 44.1 kHz under 4.5 minutes, and its open walked every frame.
     SInt64 audio = end - first, slack = MAX((SInt64)kVibeMPEGTrailingBytes, audio / 16), bytes = statedBytes ?: audio;
     SInt64 counted = bytes - (vbr ? frame.bytes : 0);
-    BOOL fits = stated > 0 && statedBytes <= audio && (!statedBytes || audio - statedBytes <= slack)
+    BOOL fits = !growing && stated > 0 && statedBytes <= audio && (!statedBytes || audio - statedBytes <= slack)
             && counted >= stated * frame.smallest && counted <= stated * frame.largest + (statedBytes ? 0 : slack);
     if (fits) {
         packets = stated;
@@ -762,7 +787,6 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
         LogInfo(@"MP3 stream: %@ has no VBR header; opens on %lld packets estimated from its head's frames",
                 _url.lastPathComponent, estimate);
     }
-    BOOL whole = !estimate && packets == stated;
     // Apple's decoder removes its own synthesis delay, tagged or not, and so
     // the same frames are skipped here.
     _mpegDelay = frame.layer == 3 ? 529 : 241;
@@ -771,7 +795,9 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
     _headerFrameLength = vbr ? frame.framesPerPacket : 0;
     _headerFrameEncoder = encoder;
     _mpegPacketCount = packets;
-    _length = MAX(0, (estimate ?: packets) * frame.framesPerPacket - priming - (whole ? remainder : 0));
+    _mpegStated = stated;
+    _mpegRemainder = remainder;
+    _length = [self mpegLengthOfPackets:estimate ?: packets];
     return YES;
 }
 
@@ -790,6 +816,12 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
     return NO;
 }
 
+// The length of a stream of `packets`. The remainder is padding only when the
+// stream holds the packets the header counts.
+- (SInt64)mpegLengthOfPackets:(SInt64)packets {
+    return MAX(0, packets * _mpegFramesPerPacket - (_mpegSkip - _mpegDelay) - (packets == _mpegStated ? _mpegRemainder : 0));
+}
+
 // An uncounted stream's count, settling its length: where the reads reached
 // the stream's end, or once the rest of the file is here. The walk has counted
 // every frame either way.
@@ -799,7 +831,7 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
     // that sees the flag clear (lengthIsEstimated, acquire) then reads the
     // settled length. The other order let the player see NO, read the
     // estimate, take it as final and never republish the true duration.
-    __atomic_store_n(&_length, MAX(0, packets * _mpegFramesPerPacket - (_mpegSkip - _mpegDelay)), __ATOMIC_RELAXED);
+    __atomic_store_n(&_length, [self mpegLengthOfPackets:packets], __ATOMIC_RELAXED);
     atomic_store_explicit(&_lengthEstimated, false, memory_order_release);
     LogInfo(@"MP3 stream: %@ settled %@ at %lld packets; its estimate was %+.2f%% off", _url.lastPathComponent, when,
             packets, packets > 0 ? 100.0 * (_mpegEstimate - packets) / packets : 0.0);
@@ -821,6 +853,9 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
 // the bytes the decode reads next would be dropped behind it. So the reader
 // goes back.
 - (void)countMPEGPackets {
+    if (_mpegDataEnd == INT64_MAX && _availability.size <= INT64_MAX) {
+        _mpegDataEnd = (SInt64)_availability.size;
+    }
     uint64_t began = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     SInt64 reader = _mpegWalk;
     if (_mpegNextPacket >= _mpegJumpFrom && _mpegNextPacket < _mpegJumpTo) {
@@ -881,6 +916,24 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
     float *const *planes = buffer.floatChannelData;
     AVAudioFrameCount total = 0;
     while (total < wanted && (_mpegPosition < _length || _mpegPacketCount == kVibeMPEGPacketsUncounted)) {
+        SInt64 left = _length - _mpegPosition;
+        if (_mpegPacketCount == kVibeMPEGPacketsUncounted) {
+            // What follows is the encoder's padding if the stream ends where
+            // its header says, so the walk looks there before it is played.
+            BOOL padded = _mpegStated > 0 && _mpegRemainder > 0;
+            left = padded ? [self mpegLengthOfPackets:_mpegStated] - _mpegPosition : INT64_MAX;
+            if (left <= 0) {
+                if ([self indexMPEGThrough:_mpegStated]) {
+                    _mpegRemainder = 0; // it holds more
+                } else if (_waitError) {
+                    buffer.frameLength = total;
+                    return [self reportWaitFault:error];
+                } else {
+                    [self settleMPEGPacketCount:_mpegIndexed when:@"at the end its header states"];
+                }
+                continue;
+            }
+        }
         if (_mpegPCMOffset == _mpegPCMFrames) {
             if (![self decodeNextMPEGPacket:error]) {
                 buffer.frameLength = total;
@@ -891,7 +944,6 @@ static NSString *VibeLAMETagEncoder(const uint8_t *head, UInt32 tag, UInt32 got)
             }
             continue;
         }
-        SInt64 left = _mpegPacketCount == kVibeMPEGPacketsUncounted ? INT64_MAX : _length - _mpegPosition;
         UInt32 frames = (UInt32)MIN((SInt64)MIN(_mpegPCMFrames - _mpegPCMOffset, wanted - total), left);
         const float *from = _mpegPCM + (size_t)_mpegPCMOffset * channels;
         if (interleaved || channels == 1) {

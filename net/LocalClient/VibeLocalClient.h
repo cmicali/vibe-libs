@@ -30,6 +30,8 @@ typedef void (^VibeLocalDownloadProgress)(uint64_t written, int64_t size, NSStri
 @interface VibeLocalBrowser : NSObject
 - (instancetype)initWithType:(NSString *)type queue:(dispatch_queue_t)queue;
 - (instancetype)init NS_UNAVAILABLE;
+// Set before start to receive the Bonjour host name instead of IPv4.
+@property (nonatomic) BOOL prefersHostName;
 @property (nonatomic, copy) void (^changed)(NSString *name, NSDictionary<NSString *, NSData *> *info,
                                          NSString *_Nullable address, uint16_t port);
 // A missing network does not imply the user denied local access.

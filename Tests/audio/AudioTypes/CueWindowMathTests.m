@@ -49,6 +49,17 @@
     XCTAssertTrue(NSEqualRanges(VibeCueWindow(30, 105, 48000, 96000, YES), NSMakeRange(19200, 48000)));
 }
 
+// A listing's length stands in for an estimate that is shorter, never for one
+// already past it, and a listing that can't be right changes nothing.
+- (void)testAListedLengthStandsInForAShorterEstimate {
+    XCTAssertEqual(VibeExpectedFileLength(96000, 240, 48000), 11520000);
+    XCTAssertEqual(VibeExpectedFileLength(96000, 2.5, 44100), 110250);
+    XCTAssertEqual(VibeExpectedFileLength(12000000, 240, 48000), 12000000);
+    for (NSNumber *seconds in @[@0, @-1, @(NAN), @(INFINITY), @(INT32_MAX)]) {
+        XCTAssertEqual(VibeExpectedFileLength(96000, seconds.doubleValue, 48000), 96000, @"%@", seconds);
+    }
+}
+
 // The end a voice stops reading at: rounded at the file's rate, and 0, the
 // file's own end, for a window running to it.
 - (void)testACueEndIsItsFrameAtTheFilesRate {
