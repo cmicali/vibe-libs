@@ -663,10 +663,12 @@ static long VibeSectionPlace(const std::vector<double> &high, const std::vector<
 
 // Where the music comes in: the first step where either band reaches a share
 // of its track mean, and the sound goes on. A click or a pop before the music
-// is over in a few ms, and the low band's filter rings for 20 ms after it. So
-// half of the next 50 steps must stay within 10 dB of that share. Without
-// this, one loud step before the music moved the beats of one track in twelve.
-static const size_t kEntryHoldSteps = 50;
+// is over in a few ms, so half of the next 20 steps must stay within 10 dB of
+// that share. Without this, one loud step before the music moved the beats of
+// one track in twelve. A hold of 50 steps also caught a pop with a low thump,
+// which rings in the low band's filter. It lost a faint bass entrance that
+// wavers at the share, and that track's beats with it.
+static const size_t kEntryHoldSteps = 20;
 static const double kEntryHoldShare = 0.1;
 // The shares the rules below read it at: a faint sound, 30 dB under the mean,
 // and a clear one, 10 dB under.

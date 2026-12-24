@@ -8,7 +8,6 @@
 #import "AudioBPMAnalyzer.h"
 #include <vector>
 #include <cmath>
-#include <algorithm>
 
 static const double kTestRate = 44100.0;
 
@@ -239,8 +238,7 @@ static VibeBeatGrid *VibeTestBassEntry(double bpm, double first, double delay) {
     [self checkSlowerMiddleWithStretch:stretch quietPickup:pickup firstKick:firstKick pop:0];
 }
 
-// A pop 2 ms in, before the first kick: a 5 kHz burst, one loud sample, or a
-// millisecond held at full level.
+// A pop 2 ms in, before the first kick: a 5 kHz burst, or one loud sample.
 - (void)checkSlowerMiddleWithStretch:(double)stretch
                          quietPickup:(BOOL)pickup
                            firstKick:(long)firstKick
@@ -253,8 +251,6 @@ static VibeBeatGrid *VibeTestBassEntry(double bpm, double first, double delay) {
         drums.add(audio, 0.002, 0.5, 5000, 0.0003);
     } else if (pop == 2) {
         audio[popStart] = 0.9f;
-    } else if (pop == 3) {
-        std::fill(audio.begin() + popStart, audio.begin() + popStart + (size_t)(0.001 * drums.rate), 0.9f);
     }
     if (pickup) {
         drums.add(audio, 0.04, 0.001, 5000, 0.004);
@@ -284,7 +280,7 @@ static VibeBeatGrid *VibeTestBassEntry(double bpm, double first, double delay) {
 // A pop before the music is not where the music comes in. The fit from the
 // opening still starts at the first kick.
 - (void)testAPopBeforeTheMusicLeavesTheOpeningFit {
-    for (int pop : {1, 2, 3}) {
+    for (int pop : {1, 2}) {
         [self checkSlowerMiddleWithStretch:0.003 quietPickup:NO firstKick:0 pop:pop];
     }
 }
