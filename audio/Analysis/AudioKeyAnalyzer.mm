@@ -6,6 +6,7 @@
 #import "AudioKeyAnalyzer.h"
 #import "AnalysisFramerMath.h"
 #import <Accelerate/Accelerate.h>
+#import <simd/simd.h>
 #include <vector>
 #include <cmath>
 
@@ -113,8 +114,6 @@ struct VibeChromaRun {
     std::vector<float> _pending;
     // Scratch, reused across frames.
     std::vector<float> _window;      // Hann coefficients
-    std::vector<float> _windowed;
-    std::vector<float> _magnitudes;  // written over the chroma band only
     std::vector<float> _weighted;    // magnitudes scaled by their bin weights
     std::vector<float> _splitReal;
     std::vector<float> _splitImag;
@@ -157,18 +156,19 @@ struct VibeChromaRun {
         _pending.reserve(_frameSize * 2);
         _window.resize(_frameSize);
         vDSP_hann_window(_window.data(), _frameSize, vDSP_HANN_NORM);
-        _windowed.resize(_frameSize);
-        _magnitudes.resize(_frameSize / 2);
-        _weighted.resize(_frameSize / 2);
         _splitReal.resize(_frameSize / 2);
         _splitImag.resize(_frameSize / 2);
 
         const double binHz = sampleRate / (double)_frameSize;
-        std::vector<int> binPitchClass(_frameSize / 2, 0);
-        std::vector<uint8_t> binIsBass(_frameSize / 2, 0);
-        _binWeight.assign(_frameSize / 2, 0.0f);
-        _binCents.assign(_frameSize / 2, 0.0f);
-        for (NSUInteger k = 1; k < _frameSize / 2; k++) {
+        // Keep absolute FFT bin indices, but omit the unused high frequencies.
+        const NSUInteger end = (NSUInteger)std::min((double)(_frameSize / 2),
+                                                    std::ceil(kMaxChromaHz / binHz) + 1);
+        _weighted.resize(end);
+        std::vector<int> binPitchClass(end, 0);
+        std::vector<uint8_t> binIsBass(end, 0);
+        _binWeight.assign(end, 0.0f);
+        _binCents.assign(end, 0.0f);
+        for (NSUInteger k = 1; k < end; k++) {
             double f = k * binHz;
             if (f < kMinChromaHz || f > kMaxChromaHz) {
                 continue;
@@ -185,13 +185,13 @@ struct VibeChromaRun {
             binIsBass[k] = f <= kBassMaxHz;
             _binCents[k] = (float)signedCents;
         }
-        for (NSUInteger k = 1; k < _frameSize / 2;) {
+        for (NSUInteger k = 1; k < end;) {
             if (_binWeight[k] <= 0) {
                 k++;
                 continue;
             }
             NSUInteger start = k, bassCount = 0;
-            while (k < _frameSize / 2 && _binWeight[k] > 0 &&
+            while (k < end && _binWeight[k] > 0 &&
                    binPitchClass[k] == binPitchClass[start]) {
                 if (binIsBass[k] && bassCount == k - start) {
                     bassCount++;
@@ -230,10 +230,22 @@ struct VibeChromaRun {
 }
 
 - (void)processFrame:(const float *)frame {
-    vDSP_vmul(frame, 1, _window.data(), 1, _windowed.data(), 1, _frameSize);
-
+    // The real DFT takes even and odd samples in separate arrays.
+    // Apply the window while splitting to avoid a full frame of scratch.
     DSPSplitComplex split = { _splitReal.data(), _splitImag.data() };
-    vDSP_ctoz((const DSPComplex *)_windowed.data(), 2, &split, 1, _frameSize / 2);
+    const float *window = _window.data();
+    // Frame sizes are powers of two. The input can be unaligned.
+    const NSUInteger size = _frameSize;
+#pragma clang loop unroll_count(4)
+    for (NSUInteger i = 0; i < size; i += 8) {
+        simd_float8 samples, weights;
+        memcpy(&samples, frame + i, sizeof(samples));
+        memcpy(&weights, window + i, sizeof(weights));
+        simd_float8 values = samples * weights;
+        simd_float4 even = values.even, odd = values.odd;
+        memcpy(split.realp + i / 2, &even, sizeof(even));
+        memcpy(split.imagp + i / 2, &odd, sizeof(odd));
+    }
     // vDSP_DFT beats vDSP_fft_zrip by about a third at this frame size, where
     // for the BPM analyzer's 1024-point frames it loses; the crossover is why
     // the two analyzers do not use the same call.
@@ -243,7 +255,7 @@ struct VibeChromaRun {
     // spectrum, so the square root runs over that slice alone. Bin 0, where DC
     // and Nyquist arrive packed together, is below the band and never voted.
     DSPSplitComplex band = { split.realp + _bandFirst, split.imagp + _bandFirst };
-    vDSP_zvabs(&band, 1, _magnitudes.data() + _bandFirst, 1, _bandCount);
+    vDSP_zvabs(&band, 1, _weighted.data() + _bandFirst, 1, _bandCount);
 
     // Fold the spectrum onto the frame's chroma. The per-frame normalization
     // at the accumulate below is what keeps one loud passage from
@@ -255,7 +267,7 @@ struct VibeChromaRun {
     double frameChroma[12] = {0};
     double frameBass[12] = {0};
     double rawChroma[12] = {0};
-    vDSP_vmul(_magnitudes.data() + _bandFirst, 1, _binWeight.data() + _bandFirst, 1,
+    vDSP_vmul(_weighted.data() + _bandFirst, 1, _binWeight.data() + _bandFirst, 1,
               _weighted.data() + _bandFirst, 1, _bandCount);
     for (const VibeChromaRun &run : _chromaRuns) {
         float sum = 0;
