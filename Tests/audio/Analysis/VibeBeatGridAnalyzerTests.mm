@@ -380,24 +380,28 @@ static VibeBeatGrid *VibeTestBassEntry(double bpm, double first, double delay) {
 // Each hat has a brief bass attack louder than the kick. The kick
 // lasts longer, and the section changes fall on it after a faint pickup.
 - (void)testSustainedKicksOutweighShortOffbeatBassAttacks {
-    VibeTestDrums drums;
-    drums.seconds = 264;
-    drums.first = 0.12;
-    std::vector<float> audio((size_t)(drums.seconds * drums.rate), 0.0f);
-    drums.add(audio, 0.02, 0.002, 6000, 0.004);
-    for (long i = 0; drums.timeOfBeat(i) < drums.seconds; i++) {
-        const double level = (i / 32) % 2 ? 0.1 : 1;
-        const double at = drums.timeOfBeat(i);
-        const double offbeat = at + drums.period() / 2;
-        drums.add(audio, at, level * 0.32, 60, 0.08);
-        drums.add(audio, offbeat, level * 0.8, 7000, 0.004);
-        drums.add(audio, offbeat, level * 0.45, 90, 0.015);
+    // The shorter take needs the bass section check. The longer
+    // one also qualifies for the sustained kick check.
+    for (double seconds : {204.0, 264.0}) {
+        VibeTestDrums drums;
+        drums.seconds = seconds;
+        drums.first = 0.12;
+        std::vector<float> audio((size_t)(drums.seconds * drums.rate), 0.0f);
+        drums.add(audio, 0.02, 0.002, 6000, 0.004);
+        for (long i = 0; drums.timeOfBeat(i) < drums.seconds; i++) {
+            const double level = (i / 32) % 2 ? 0.1 : 1;
+            const double at = drums.timeOfBeat(i);
+            const double offbeat = at + drums.period() / 2;
+            drums.add(audio, at, level * 0.32, 60, 0.08);
+            drums.add(audio, offbeat, level * 0.8, 7000, 0.004);
+            drums.add(audio, offbeat, level * 0.45, 90, 0.015);
+        }
+        VibeBeatGrid *grid = VibeTestGrids(audio, {4096}).firstObject;
+        XCTAssertNotNil(grid);
+        XCTAssertEqualWithAccuracy(grid.finalTempo, drums.bpm, 0.01);
+        XCTAssertEqualWithAccuracy([grid timeOfBeat:0], drums.first, 0.002);
+        XCTAssertEqual([grid barBeatOfBeat:0], 0);
     }
-    VibeBeatGrid *grid = VibeTestGrids(audio, {4096}).firstObject;
-    XCTAssertNotNil(grid);
-    XCTAssertEqualWithAccuracy(grid.finalTempo, drums.bpm, 0.01);
-    XCTAssertEqualWithAccuracy([grid timeOfBeat:0], drums.first, 0.002);
-    XCTAssertEqual([grid barBeatOfBeat:0], 0);
 }
 
 // Where every beat sounds the same, the bar's first beat is where the music

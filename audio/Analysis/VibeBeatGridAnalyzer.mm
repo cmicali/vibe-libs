@@ -945,6 +945,58 @@ static bool VibeSectionBar(const std::vector<float> &high, const std::vector<flo
     return true;
 }
 
+// The attacks can follow a repeated subdivision even when the bass
+// changes on the downbeat. Check the bass alone at all four scales.
+static bool VibeBassSections(const std::vector<float> &high, const std::vector<float> &low,
+                             VibeGridLine *line, double *barTime) {
+    const double period = VibeStepOfTime(line->period);
+    if (low.size() < 96 * kBeatsPerBar * period) {
+        return false;
+    }
+    const double bass = VibeMeanEnergy(low), treble = VibeMeanEnergy(high);
+    if (bass <= 0 || treble <= 0) {
+        return false;
+    }
+    const double first = VibeStepOfTime(line->start + VibeFirstBeat(*line) * line->period);
+    const double entry = VibeEnergyEntry(high, low, treble, bass, 0.1) - first;
+    if (std::fabs(std::remainder(entry, period)) <= period / 8) {
+        return false;
+    }
+    const auto lower = VibeSectionLevels(low, bass, first, period / 4);
+    const long place = VibeSectionPlace({}, lower, kSixteenthsPerBar);
+    if (place < 0 || place % 4 == 0) {
+        return false;
+    }
+    const double offset = place * period / 4;
+    const double distance = std::fabs(std::remainder(entry - offset, kBeatsPerBar * period));
+    // A pickup or a soft first kick can put the entrance one beat
+    // either side of the downbeat. Require a closer match there.
+    const bool opening = distance <= 2 * kConfidenceSpan * period;
+    const bool adjacent = std::fabs(distance - period) <= period / 16;
+    if (!opening && !adjacent) {
+        return false;
+    }
+    const auto upper = VibeSectionLevels(high, treble, first, period / 4);
+    int support = 0;
+    for (long span : {kSixteenthsPerBar / 4, kSixteenthsPerBar, 2 * kSixteenthsPerBar, 4 * kSixteenthsPerBar}) {
+        if (span != kSixteenthsPerBar && VibeSectionPlace({}, lower, span) != place) {
+            return false;
+        }
+        if (VibeSectionPlace(upper, lower, span) == place) {
+            support++;
+        }
+    }
+    // Section changes alone can follow a syncopated bass line.
+    // Preserve the beat if the kick energy clearly favors it.
+    if (support < 2 || VibeKickEnergy(low, first, period) >
+                           kOffbeatMargin * VibeKickEnergy(low, first + std::fmod(offset, period), period)) {
+        return false;
+    }
+    *barTime = VibeTimeOfStep(first + offset);
+    line->start += std::remainder(*barTime - line->start, line->period);
+    return true;
+}
+
 // A whole-track fit can put the opening downbeat just before zero.
 // Restore it only when the attack and later sections support that bar.
 static double VibeOpeningDownbeat(const std::vector<float> &high, const std::vector<float> &low,
@@ -1200,6 +1252,11 @@ static inline double VibeFilterInput(float sample) {
         barConfidence = kSectionBarConfidence;
     } else if (!recovered && fit >= kConsensusMinimumConfidence &&
                VibeSectionBar(_highEnergy, _lowEnergy, line, bar, &barTime)) {
+        barConfidence = kSectionBarConfidence;
+    } else if (!recovered && fit >= 0.3 && VibeBassSections(_highEnergy, _lowEnergy, &line, &barTime)) {
+        share = VibeShareOnLine(high, line);
+        onBeats = VibeLowBandOnBeats(low, line, 0.0);
+        offBeats = VibeLowBandOnBeats(low, line, 0.5);
         barConfidence = kSectionBarConfidence;
     }
     const double confidence = beatConfidence(share, onBeats, offBeats);
