@@ -5,6 +5,7 @@
 
 #import <XCTest/XCTest.h>
 #import "AudioKeyAnalyzer.h"
+#include <algorithm>
 #include <vector>
 #include <cmath>
 
@@ -96,6 +97,20 @@ static std::vector<float> VibeTestChromaticFloor(void) {
     for (const std::vector<size_t> &chunks : chunkings) {
         XCTAssertEqual(VibeTestAnalyzeKey(audio, chunks), reference,
                        @"first chunk size %zu", chunks.front());
+    }
+}
+
+- (void)testUnalignedInputMatchesAlignedInput {
+    std::vector<float> audio = VibeTestAMinorChord(10.0);
+    std::vector<float> shifted(audio.size() + 1);
+    std::copy(audio.begin(), audio.end(), shifted.begin() + 1);
+    for (double rate : {8000.0, kTestSampleRate, 96000.0}) {
+        AudioKeyAnalyzer *aligned = [[AudioKeyAnalyzer alloc] initWithSampleRate:rate];
+        AudioKeyAnalyzer *unaligned = [[AudioKeyAnalyzer alloc] initWithSampleRate:rate];
+        [aligned appendMonoSamples:audio.data() frameCount:audio.size()];
+        [unaligned appendMonoSamples:shifted.data() + 1 frameCount:audio.size()];
+        XCTAssertEqual([aligned finish], [unaligned finish]);
+        XCTAssertEqual(aligned.tuningCents, unaligned.tuningCents);
     }
 }
 
