@@ -234,20 +234,20 @@ static VibeBeatGrid *VibeTestBassEntry(double bpm, double first, double delay) {
 
 // The middle runs a little slower and starts late. Fitting only
 // around it first can put both ends of a steady track off the beat.
-- (void)checkSlowerMiddleWithStretch:(double)stretch quietPickup:(BOOL)pickup {
+- (void)checkSlowerMiddleWithStretch:(double)stretch quietPickup:(BOOL)pickup firstKick:(long)firstKick {
     VibeTestDrums drums;
     drums.seconds = 380;
     std::vector<float> audio((size_t)(drums.seconds * drums.rate), 0.0f);
     if (pickup) {
         drums.add(audio, 0.04, 0.001, 5000, 0.004);
     }
-    for (long i = 0; drums.timeOfBeat(i) < drums.seconds; i++) {
+    for (long i = firstKick; drums.timeOfBeat(i) < drums.seconds; i++) {
         double at = drums.timeOfBeat(i);
         const double gap = at - drums.seconds / 2;
         if (std::fabs(gap) < 12) {
             at += stretch * gap + 0.09;
         }
-        const double level = pickup && (i / 32) % 2 ? 0.15 : 1;
+        const double level = (pickup || firstKick > 0) && (i / 32) % 2 ? 0.15 : 1;
         drums.add(audio, at, level * 0.4, 60, 0.08);
         drums.add(audio, at, level * 0.3, 5000, 0.004);
     }
@@ -260,13 +260,19 @@ static VibeBeatGrid *VibeTestBassEntry(double bpm, double first, double delay) {
 }
 
 - (void)testOpeningFitRecoversFromASlowerMiddle {
-    [self checkSlowerMiddleWithStretch:0.003 quietPickup:NO];
+    [self checkSlowerMiddleWithStretch:0.003 quietPickup:NO firstKick:0];
 }
 
 // A faint sound precedes the first kick. Every eight bars the level
 // changes at beat one, confirming the timing of that kick.
 - (void)testSectionFitRecoversAfterAQuietPickup {
-    [self checkSlowerMiddleWithStretch:0.0025 quietPickup:YES];
+    [self checkSlowerMiddleWithStretch:0.0025 quietPickup:YES firstKick:0];
+}
+
+// The first two bars are silent. The changes every eight bars
+// still agree with the beat fitted from the first clear attack.
+- (void)testAFitFromALateEntranceRecoversTheTempo {
+    [self checkSlowerMiddleWithStretch:0.003 quietPickup:NO firstKick:8];
 }
 
 // Every four bars the drums switch between loud and quiet. A loud hat
