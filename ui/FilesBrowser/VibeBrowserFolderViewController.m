@@ -379,7 +379,7 @@ static const NSUInteger kFilterThreshold = 12;
             break;
         case VibeBrowserFolderEmptyStateEmpty:
             empty = [UIContentUnavailableConfiguration emptyConfiguration];
-            empty.image = VibeSymbolImageNamed(kVibeWaveformSymbolName);
+            empty.image = VibeSymbolImageNamed(VibePlaceholderSymbolName());
             empty.text = [_host label:VibeBrowserLabelEmptyFolder];
             break;
     }

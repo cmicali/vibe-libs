@@ -37,3 +37,13 @@ VibeImage *VibeSymbolImageNamed(NSString *name) {
     return [UIImage imageNamed:name inBundle:[NSBundle bundleForClass:VibeSymbolsHome.class] withConfiguration:nil];
 #endif
 }
+
+static NSString *placeholderSymbolName;
+
+void VibeSetPlaceholderSymbolName(NSString *name) {
+    placeholderSymbolName = VibeSymbolImageNamed(name) ? [name copy] : nil;
+}
+
+NSString *VibePlaceholderSymbolName(void) {
+    return placeholderSymbolName ?: kVibeWaveformSymbolName;
+}

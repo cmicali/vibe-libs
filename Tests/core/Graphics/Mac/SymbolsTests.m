@@ -44,4 +44,22 @@
     XCTAssertNil(VibeSymbolImageNamed(NSImageNameFolder));
 }
 
+- (void)testThePlaceholderIsTheWaveformUntilTheAppNamesAnother {
+    [self addTeardownBlock:^{ VibeSetPlaceholderSymbolName(kVibeWaveformSymbolName); }];
+    XCTAssertEqualObjects(VibePlaceholderSymbolName(), kVibeWaveformSymbolName);
+    VibeSetPlaceholderSymbolName(@"music.note");
+    XCTAssertEqualObjects(VibePlaceholderSymbolName(), @"music.note");
+}
+
+- (void)testAPlaceholderNothingHasLeavesTheWaveform {
+    [self addTeardownBlock:^{ VibeSetPlaceholderSymbolName(kVibeWaveformSymbolName); }];
+    for (NSString *name in @[@"no.such.symbol", @"vibe.no.such.symbol", NSImageNameFolder, @""]) {
+        // Named first, so a missing name is seen to undo it.
+        VibeSetPlaceholderSymbolName(@"music.note");
+        VibeSetPlaceholderSymbolName(name);
+        XCTAssertEqualObjects(VibePlaceholderSymbolName(), kVibeWaveformSymbolName, @"%@", name);
+        XCTAssertNotNil(VibeSymbolImageNamed(VibePlaceholderSymbolName()), @"%@ blanks no tile", name);
+    }
+}
+
 @end
