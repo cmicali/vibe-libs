@@ -22,4 +22,12 @@ FOUNDATION_EXPORT NSString *const kVibeWaveformSymbolName;
 // catalog's shared image, so change a configured copy, never this one.
 FOUNDATION_EXPORT VibeImage *_Nullable VibeSymbolImageNamed(NSString *name);
 
+// The symbol drawn where a song has no art or a folder has no music. It is
+// kVibeWaveformSymbolName unless the app names another: Apple's, or a "vibe."
+// one from the app's catalogs. Main thread only. Set it once at launch, before
+// any row draws, because the tiles are drawn together and kept. A name
+// VibeSymbolImageNamed doesn't find gives the default.
+FOUNDATION_EXPORT void VibeSetPlaceholderSymbolName(NSString *name);
+FOUNDATION_EXPORT NSString *VibePlaceholderSymbolName(void);
+
 NS_ASSUME_NONNULL_END

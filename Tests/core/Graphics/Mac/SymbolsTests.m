@@ -44,4 +44,15 @@
     XCTAssertNil(VibeSymbolImageNamed(NSImageNameFolder));
 }
 
+- (void)testThePlaceholderIsTheWaveformUnlessTheAppNamesASymbolThatExists {
+    // No other test names one, so this reads the default as an app that names
+    // none does.
+    XCTAssertEqualObjects(VibePlaceholderSymbolName(), kVibeWaveformSymbolName);
+    VibeSetPlaceholderSymbolName(@"music.note");
+    XCTAssertEqualObjects(VibePlaceholderSymbolName(), @"music.note");
+    // Last, so the test also leaves the default in place.
+    VibeSetPlaceholderSymbolName(@"no.such.symbol");
+    XCTAssertEqualObjects(VibePlaceholderSymbolName(), kVibeWaveformSymbolName);
+}
+
 @end

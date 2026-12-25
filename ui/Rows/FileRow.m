@@ -33,7 +33,7 @@ static UIImage *VibeTileImage(NSUInteger kind) {
         UIImageSymbolConfiguration *configuration =
                 [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightMedium];
         UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:bounds.size];
-        NSArray<NSString *> *symbols = @[@"waveform", @"music.note.list", kVibeWaveformSymbolName];
+        NSArray<NSString *> *symbols = @[@"waveform", @"music.note.list", VibePlaceholderSymbolName()];
         for (NSUInteger kind = 0; kind < 3; kind++) {
             NSString *symbol = symbols[kind];
             UIImage *(^draw)(UIUserInterfaceStyle) = ^UIImage *(UIUserInterfaceStyle style) {
