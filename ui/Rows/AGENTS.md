@@ -1,6 +1,6 @@
 # ui/Rows
 
-The rows an iOS music app lists files and tracks in, and the mini player strip. **It is iOS only.** It depends on `ui/Controls`, for the equalizer bars and the loading indicator in a track row's gutter, and on `core/Graphics`, for the song tile's symbol. None of it reads an app's settings, strings, or model. The app fills a value or pushes a label in. The strip lives here because it draws a `VibeTrackRow` and the song tile, so a piece of its own would save no dependency.
+The rows an iOS music app lists files and tracks in, and the mini player strip. **It is iOS only.** It depends on `ui/Controls`, for the equalizer bars and the loading indicator in a track row's gutter, and on `core/Graphics`, for the symbol on a song's and a file's tile. None of it reads an app's settings, strings, or model. The app fills a value or pushes a label in. The strip lives here because it draws a `VibeTrackRow` and the song tile, so a piece of its own would save no dependency.
 
 | File | Owns |
 | --- | --- |
@@ -29,7 +29,7 @@ List `VibeLibsRows` in an iOS target.
 
 **An icon slot is told whether the file is a playlist.** The piece does not know a playlist's extensions.
 
-**A row with no art shows a tile of the same size.** A file's row shows a waveform, and a playlist file's a note list. A track row and the strip show a song, so they show the placeholder symbol, `core/Graphics`' `VibePlaceholderSymbolName`.
+**A row with no art shows a tile of the same size.** A track row and the strip show the placeholder symbol, `core/Graphics`' `VibePlaceholderSymbolName`. A file's row shows it too in an app that names one, and Apple's `waveform` in an app that doesn't. A playlist file's row shows a note list.
 
 ## TRAPs
 
