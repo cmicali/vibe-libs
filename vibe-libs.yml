@@ -738,7 +738,7 @@ targetTemplates:
 
   # iOS only, so no macOS target may list it. It lists Controls for the
   # equalizer bars and the loading indicator in a track row's gutter, and
-  # Graphics for the song tile's symbol.
+  # Graphics for the symbol on a song's and a file's tile.
   VibeLibsRows:
     templates: [VibeLibsControls, VibeLibsGraphics]
     sources:

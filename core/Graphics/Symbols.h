@@ -26,7 +26,8 @@ FOUNDATION_EXPORT VibeImage *_Nullable VibeSymbolImageNamed(NSString *name);
 // kVibeWaveformSymbolName unless the app names another: Apple's, or a "vibe."
 // one from the app's catalogs. Main thread only. Set it once at launch, before
 // any row draws, because the tiles are drawn together and kept. A name
-// VibeSymbolImageNamed doesn't find gives the default.
+// VibeSymbolImageNamed doesn't find gives the default. A file's tile shows the
+// named symbol too, and Apple's waveform when the app names none.
 FOUNDATION_EXPORT void VibeSetPlaceholderSymbolName(NSString *name);
 FOUNDATION_EXPORT NSString *VibePlaceholderSymbolName(void);
 

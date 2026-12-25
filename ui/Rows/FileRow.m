@@ -33,7 +33,10 @@ static UIImage *VibeTileImage(NSUInteger kind) {
         UIImageSymbolConfiguration *configuration =
                 [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightMedium];
         UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:bounds.size];
-        NSArray<NSString *> *symbols = @[@"waveform", @"music.note.list", VibePlaceholderSymbolName()];
+        // A file's tile keeps Apple's waveform in an app that names no symbol.
+        NSString *song = VibePlaceholderSymbolName();
+        NSString *file = [song isEqualToString:kVibeWaveformSymbolName] ? @"waveform" : song;
+        NSArray<NSString *> *symbols = @[file, @"music.note.list", song];
         for (NSUInteger kind = 0; kind < 3; kind++) {
             NSString *symbol = symbols[kind];
             UIImage *(^draw)(UIUserInterfaceStyle) = ^UIImage *(UIUserInterfaceStyle style) {

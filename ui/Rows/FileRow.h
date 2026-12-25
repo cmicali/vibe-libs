@@ -17,8 +17,8 @@ UIView *VibeNotDownloadedMark(void);
 // File-list rows reserve this width for either art or a tile.
 static const CGFloat kVibeFileTileSide = 40;
 static const CGFloat kVibeFileTileCornerRadius = 8;
-// A row's icon where it has no art: a waveform tile, or a note list for a
-// CUE sheet or an M3U.
+// A row's icon where it has no art: the placeholder symbol (Symbols.h) if the
+// app names one, else Apple's waveform. A CUE sheet or an M3U has a note list.
 UIImage *VibeFileTileImage(BOOL playlist);
 // A song's art where it has none, in a track row and the strip: the
 // placeholder symbol (Symbols.h) on the same fill.
