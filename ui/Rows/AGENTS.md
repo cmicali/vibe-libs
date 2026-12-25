@@ -29,7 +29,7 @@ List `VibeLibsRows` in an iOS target.
 
 **An icon slot is told whether the file is a playlist.** The piece does not know a playlist's extensions.
 
-**A row with no art shows a tile of the same size.** A file's row shows a waveform, and a playlist file's a note list. A track row and the strip show a song, so they show the placeholder symbol, `core/Graphics`' `VibePlaceholderSymbolName`. That is the app icon's waveform unless the app names another at launch.
+**A row with no art shows a tile of the same size.** A file's row shows a waveform, and a playlist file's a note list. A track row and the strip show a song, so they show the placeholder symbol, `core/Graphics`' `VibePlaceholderSymbolName`.
 
 ## TRAPs
 

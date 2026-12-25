@@ -289,7 +289,6 @@ The table is the map after the planned cuts. **The template for a piece is writt
 | no type: Now Playing takes the track's source key, title, artist, and image as values | system/NowPlaying | the app | none |
 | the settings pane's effects sink: a block over an integer the app interprets | ui/SettingsWindow | the app | none |
 | the typography slot table | core/Graphics | ui/Controls, ui/SettingsWindow, the app | none: both already depend on Graphics |
-| no type: the placeholder symbol's name, which the app sets | core/Graphics | ui/Rows, ui/FilesBrowser, the app | none: both already depend on Graphics |
 
 **PlayQueue stays free of all of them.** Its entries are opaque objects, never the playable-item protocol. The queue needs only each entry's identity, so declaring that protocol would add an edge to AudioTypes for nothing.
 

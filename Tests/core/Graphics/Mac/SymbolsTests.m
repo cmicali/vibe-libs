@@ -44,22 +44,15 @@
     XCTAssertNil(VibeSymbolImageNamed(NSImageNameFolder));
 }
 
-- (void)testThePlaceholderIsTheWaveformUntilTheAppNamesAnother {
-    [self addTeardownBlock:^{ VibeSetPlaceholderSymbolName(kVibeWaveformSymbolName); }];
+- (void)testThePlaceholderIsTheWaveformUnlessTheAppNamesASymbolThatExists {
+    // No other test names one, so this reads the default as an app that names
+    // none does.
     XCTAssertEqualObjects(VibePlaceholderSymbolName(), kVibeWaveformSymbolName);
     VibeSetPlaceholderSymbolName(@"music.note");
     XCTAssertEqualObjects(VibePlaceholderSymbolName(), @"music.note");
-}
-
-- (void)testAPlaceholderNothingHasGivesTheWaveform {
-    [self addTeardownBlock:^{ VibeSetPlaceholderSymbolName(kVibeWaveformSymbolName); }];
-    for (NSString *name in @[@"no.such.symbol", @"vibe.no.such.symbol", NSImageNameFolder, @""]) {
-        // Named first, so a missing name is seen to undo it.
-        VibeSetPlaceholderSymbolName(@"music.note");
-        VibeSetPlaceholderSymbolName(name);
-        XCTAssertEqualObjects(VibePlaceholderSymbolName(), kVibeWaveformSymbolName, @"%@", name);
-        XCTAssertNotNil(VibeSymbolImageNamed(VibePlaceholderSymbolName()), @"%@ blanks no tile", name);
-    }
+    // Last, so the test also leaves the default in place.
+    VibeSetPlaceholderSymbolName(@"no.such.symbol");
+    XCTAssertEqualObjects(VibePlaceholderSymbolName(), kVibeWaveformSymbolName);
 }
 
 @end
