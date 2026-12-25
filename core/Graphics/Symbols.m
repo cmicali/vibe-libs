@@ -41,9 +41,11 @@ VibeImage *VibeSymbolImageNamed(NSString *name) {
 static NSString *placeholderSymbolName;
 
 void VibeSetPlaceholderSymbolName(NSString *name) {
-    placeholderSymbolName = VibeSymbolImageNamed(name) ? [name copy] : nil;
+    placeholderSymbolName = [name copy];
 }
 
 NSString *VibePlaceholderSymbolName(void) {
-    return placeholderSymbolName ?: kVibeWaveformSymbolName;
+    // Looked up here and not in the setter, which runs at launch.
+    NSString *name = placeholderSymbolName;
+    return name && VibeSymbolImageNamed(name) ? name : kVibeWaveformSymbolName;
 }

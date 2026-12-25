@@ -51,7 +51,7 @@
     XCTAssertEqualObjects(VibePlaceholderSymbolName(), @"music.note");
 }
 
-- (void)testAPlaceholderNothingHasLeavesTheWaveform {
+- (void)testAPlaceholderNothingHasGivesTheWaveform {
     [self addTeardownBlock:^{ VibeSetPlaceholderSymbolName(kVibeWaveformSymbolName); }];
     for (NSString *name in @[@"no.such.symbol", @"vibe.no.such.symbol", NSImageNameFolder, @""]) {
         // Named first, so a missing name is seen to undo it.
