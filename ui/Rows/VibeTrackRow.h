@@ -14,7 +14,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) NSString *title;
 // Nil or empty draws one line, the title, centred on its own.
 @property (nonatomic, copy, nullable) NSString *subtitle;
-// Nil draws the file tile.
+// Nil draws the placeholder for a song.
 @property (nonatomic, nullable) UIImage *thumbnail;
 @property (nonatomic, copy, nullable) NSString *durationText;
 // The gutter's text, such as the row's position. Nil leaves it empty.
