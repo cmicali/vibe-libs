@@ -22,6 +22,7 @@
 #include <wavpack.h>
 #undef ChunkHeader
 #include "VibeAPEDecoder.h"
+#include "VibeDTS.h"
 #include "VibeDSF.h"
 #include "VibeDSDToPCM.h"
 
@@ -126,6 +127,7 @@ enum { kVibeReadBlock = 64 * 1024, kVibeStreamReadSmall = 4096, kVibeStreamReadF
     drflac *_flac;
     drwav *_wav; // &_wavState once drwav_init has succeeded
     drwav _wavState;
+    VibeDTS *_dts;
     OggVorbis_File *_vorbis;
     // The frame libvorbis's next read delivers, counted here. vorbisfile's own
     // follows the pages' granule positions, and damage can set those to
@@ -199,6 +201,7 @@ enum { kVibeReadBlock = 64 * 1024, kVibeStreamReadSmall = 4096, kVibeStreamReadF
 @interface AudioFileHandle (Stream)
 
 - (BOOL)openOwnDecoderInterleaved:(BOOL)interleaved;
+- (BOOL)openDTSInWAVInterleaved:(BOOL)interleaved;
 - (BOOL)keepStreamDecoderWithLength:(UInt64)length description:(AudioStreamBasicDescription)description
                              layout:(AVAudioChannelLayout *)layout interleaved:(BOOL)interleaved;
 - (void)closeStreamDecoder;

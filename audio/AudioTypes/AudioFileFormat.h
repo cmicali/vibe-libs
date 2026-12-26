@@ -23,6 +23,7 @@ FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatMP4;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatALAC;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatAIFF;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatWAV;
+FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatDTS;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatW64;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatCAF;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatVorbis;
@@ -30,9 +31,9 @@ FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatOpus;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatWavPack;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatMonkeysAudio;
 
-// The format ID audio/Decode states for a Monkey's Audio file. The SDK names
-// no constant.
-enum { kVibeAudioFormatMonkeysAudio = 'APE ' };
+// The format IDs audio/Decode states for a Monkey's Audio file and for DTS
+// Core. The SDK names no constants.
+enum { kVibeAudioFormatMonkeysAudio = 'APE ', kVibeAudioFormatDTS = 'dtsc' };
 // DSD, which the handle plays as PCM. Its container is DSF.
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatDSD;
 

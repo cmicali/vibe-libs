@@ -10,6 +10,7 @@
 //
 
 #import "AudioFileHandleInternal.h"
+#import "AudioFileFormat.h"
 
 @implementation AudioFileHandle (Stream)
 
@@ -20,7 +21,10 @@
 // a Vorbis stream among the streams the file starts. Monkey's Audio's
 // descriptor, behind ID3v2 tags too, goes to its SDK (AudioFileHandle+APE.m).
 // A DSF goes to the DSD decode, and a DSF it refuses goes nowhere.
-// MPEG frames go to dr_mp3, behind ID3v2 tags or in a WAV's data chunk too. NO leaves the file to the
+// MPEG frames go to dr_mp3, behind ID3v2 tags or in a WAV's data chunk too.
+// DTS Core packets go to VibeDTS.c, behind ID3v2 tags too. They are rare, so
+// they are looked for last, and cost no other decoder's file anything. A WAV's
+// are found after its open (VibeWAVDataCoding). NO leaves the file to the
 // parser: BW64, RIFX and every other container, a coding the decoder does not
 // decode, or a stream it cannot open.
 - (BOOL)openOwnDecoderInterleaved:(BOOL)interleaved {
@@ -59,7 +63,8 @@
     }
     AudioFileTypeID type = VibeFileTypeForExtension(_url.pathExtension);
     BOOL named = type == kAudioFileMP3Type || type == kAudioFileMP2Type || type == kAudioFileMP1Type;
-    return [self openMPEGFrom:at to:_size junk:named interleaved:interleaved];
+    return [self openMPEGFrom:at to:_size junk:named interleaved:interleaved]
+            || (got >= 6 && VibeDTSStartsHere(head) && [self openDTSAt:at size:_size - at interleaved:interleaved]);
 }
 
 // Keeps the decoder just opened when it found a file it plays: a length, no
@@ -247,6 +252,30 @@ static drwav_uint64 VibeReadAIFFChunk(void *user, drwav_read_proc onRead, drwav_
     return got;
 }
 
+static bool VibeReadDTSBytes(void *user, int64_t position, void *bytes, uint32_t count) {
+    UInt32 got = 0;
+    return VibeHandleRead(user, position, count, bytes, &got) == noErr && got == count;
+}
+
+- (BOOL)openDTSAt:(SInt64)offset size:(SInt64)size interleaved:(BOOL)interleaved {
+    VibeDTSInfo info;
+    _dts = VibeDTSOpen(VibeReadDTSBytes, (__bridge void *)self, offset, MIN(size, _size - offset), &info);
+    if (!_dts) return NO;
+    AudioStreamBasicDescription description = {
+        .mSampleRate = info.sampleRate, .mFormatID = kVibeAudioFormatDTS, .mChannelsPerFrame = info.channels,
+        .mFramesPerPacket = info.packetFrames, .mBytesPerPacket = info.packetBytes,
+    };
+    return [self keepStreamDecoderWithLength:info.length description:description
+                                     layout:VibeMaskLayout(info.channelMask, info.channels) interleaved:interleaved];
+}
+
+// Takes over the packets of a WAV that dr_wav has opened.
+- (BOOL)openDTSInWAVInterleaved:(BOOL)interleaved {
+    SInt64 data = (SInt64)_wav->dataChunkDataPos, size = (SInt64)_wav->dataChunkDataSize;
+    [self closeStreamDecoder];
+    return [self openDTSAt:data size:size interleaved:interleaved];
+}
+
 // The layout is an AIFF's CHAN chunk, or a WAV's channel mask.
 - (BOOL)openWAVInterleaved:(BOOL)interleaved {
     VibeAIFFStated stated = {0};
@@ -340,7 +369,7 @@ AVAudioChannelLayout *VibeLabeledLayout(const AudioChannelLabel *labels, UInt32 
 }
 
 - (BOOL)hasStreamDecoder {
-    return _flac || _wav || _vorbis || _wavpack || _ape;
+    return _flac || _wav || _vorbis || _wavpack || _ape || _dts;
 }
 
 - (void)closeStreamDecoder {
@@ -360,6 +389,10 @@ AVAudioChannelLayout *VibeLabeledLayout(const AudioChannelLabel *labels, UInt32 
     // release can land where main waits (audio/Decode/AGENTS.md).
     VibeAPEDecoderCloseLater(_ape);
     _ape = NULL;
+    if (_dts) {
+        VibeDTSClose(_dts);
+        _dts = NULL;
+    }
 }
 
 // libvorbis's decode. vorbisfile hands out each packet's frames from buffers
@@ -412,6 +445,10 @@ AVAudioChannelLayout *VibeLabeledLayout(const AudioChannelLabel *labels, UInt32 
         got = [self readWavPackInto:planes frameCount:(AVAudioFrameCount)frames];
     } else if (_ape) {
         got = [self readAPEInto:planes frameCount:(AVAudioFrameCount)frames failed:&failed];
+    } else if (_dts) {
+        bool readFailed = false;
+        got = VibeDTSRead(_dts, planes, _processingFormat.isInterleaved, (uint32_t)frames, &readFailed);
+        failed = readFailed;
     } else if (!_processingFormat.isInterleaved) {
         got = _flac ? drflac_read_pcm_frames_f32_planar(_flac, frames, planes) : drwav_read_pcm_frames_f32_planar(_wav, frames, planes);
     } else {

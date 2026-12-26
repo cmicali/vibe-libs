@@ -623,6 +623,21 @@ static NSDictionary<VibeTagField, NSString *> *_Nullable DecodedTexts(NSCoder *c
     return metadata;
 }
 
+// A raw DTS stream's facts, which only the decoder knows.
+- (BOOL)loadDTSFactsFromURL:(NSURL *)url {
+    AudioFileHandle *handle = [[AudioFileHandle alloc] initForReading:url interleaved:NO
+                                                          interrupted:VibeNeverWaitsForAStream error:NULL];
+    if (!handle) return NO;
+    AudioStreamBasicDescription format = *handle.fileFormat.streamDescription;
+    if (format.mFormatID != kVibeAudioFormatDTS) return NO;
+    self.fileType = VibeAudioFileFormatDTS;
+    self.bitDepth = 0; // lossy, as every coded format reads
+    self.sampleRate = @(format.mSampleRate);
+    self.duration = handle.length / format.mSampleRate;
+    self.bitrate = @(lround(8.0 * format.mBytesPerPacket * format.mSampleRate / format.mFramesPerPacket / 1000));
+    return YES;
+}
+
 - (void)loadFromURL:(NSURL*)url {
 
     self.artwork = [[AudioTrackArtwork alloc] initWithSourceFilePath:url.path
@@ -633,8 +648,19 @@ static NSDictionary<VibeTagField, NSString *> *_Nullable DecodedTexts(NSCoder *c
     // std::terminate. A malformed file degrades to a failed parse instead.
     try {
         uint64_t length = 0;
-        VibeTagByteRangeRead read = VibeTagRangeReadForPath(url.path, &length);
-        TagLibAudioFile fileRef(url.path.UTF8String, true, read, length);
+        NSString *path = url.path;
+        VibeTagByteRangeRead read = VibeTagRangeReadForPath(path, &length);
+        // By name, and first, since TagLib can take a sync inside a packet for
+        // an MP3's. A DTS CD's WAV keeps its PCM facts here: to look for its
+        // packets would cost every WAV of a scan a read.
+        const char *name = path.UTF8String;
+        const size_t bytes = name ? strlen(name) : 0;
+        if (bytes > 4 && strcasecmp(name + bytes - 4, ".dts") == 0 && !read && [self loadDTSFactsFromURL:url]) {
+            [self.artwork adoptParsedArtData:nil];
+            self.parsedOK = YES;
+            return;
+        }
+        TagLibAudioFile fileRef(name, true, read, length);
         if (fileRef.isNull()) {
             [self loadCoreAudioFactsFromURL:url];
             return;

@@ -335,6 +335,23 @@ static const NSTimeInterval kMP3Duration = 38 * 1152 / 44100.0;
     [self assertFixture:VibeTagFixtureMP3APE fileType:VibeAudioFileFormatMP3 rate:44100 duration:kMP3Duration];
 }
 
+- (void)testRawDTSTakesItsFactsFromTheStream {
+    NSURL *raw = VibeDecodeFixture(@"DTS", @"tones.dts");
+    AudioTrackMetadata *metadata = Parse(raw, NULL);
+    XCTAssertTrue(metadata.parsedOK);
+    XCTAssertEqualObjects(metadata.fileType, VibeAudioFileFormatDTS);
+    XCTAssertFalse(metadata.lossless);
+    XCTAssertEqual(metadata.bitDepth, 0);
+    XCTAssertEqualObjects(metadata.sampleRate, @48000);
+    XCTAssertEqualObjects(metadata.bitrate, @1344);
+    XCTAssertEqualWithAccuracy(metadata.duration, 0.128, 0.00001);
+    // A scan reads no WAV's audio, so a DTS CD's rip keeps its header's facts.
+    NSData *stream = [NSData dataWithContentsOfURL:raw];
+    metadata = Parse(VibeWriteWAV([_dir URLByAppendingPathComponent:@"tones.wav"], stream, 44100, 2, 16, (uint32_t)stream.length), NULL);
+    XCTAssertEqualObjects(metadata.fileType, VibeAudioFileFormatWAV);
+    XCTAssertEqual(metadata.bitDepth, 16);
+}
+
 // A Monkey's Audio file's APEv2 tag, through the scan's parse. Its kind,
 // depth, and losslessness come from TagLib. The fixture is audio/Decode's,
 // made by the SDK's encoder.

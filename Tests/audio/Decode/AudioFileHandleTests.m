@@ -125,7 +125,7 @@ static int VibeDescriptorsOpenOn(NSURL *url) {
     }
 }
 
-- (void)testDTSInStereoPCMWAVIsRefused {
+- (void)testInvalidDTSInStereoPCMWAVIsRefused {
     // The same DTS core frame header in 14- and 16-bit words, in both byte orders.
     const uint8_t headers[][10] = {
         {0xff, 0x1f, 0x00, 0xe8, 0xf1, 0x07, 0xdf, 0xfc, 0x98, 0xfc},

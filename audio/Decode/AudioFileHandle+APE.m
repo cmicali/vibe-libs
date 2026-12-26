@@ -9,12 +9,9 @@
 //  close is the stream decoders' (closeStreamDecoder).
 //
 
+#import "AudioFileFormat.h"
 #import "AudioFileHandleInternal.h"
 #import "VibeMacros.h"
-
-// The format ID an APE file states. The SDK names no constant. AudioTypes'
-// kVibeAudioFormatMonkeysAudio is the same, which this piece cannot import.
-static const AudioFormatID kVibeMonkeysAudioFormat = 'APE ';
 
 @implementation AudioFileHandle (APE)
 
@@ -48,7 +45,7 @@ static int64_t VibeAPERead(void *user, int64_t position, void *buffer, int64_t c
         return NO;
     }
     AudioStreamBasicDescription description = {
-        .mSampleRate = facts.sampleRate, .mFormatID = kVibeMonkeysAudioFormat,
+        .mSampleRate = facts.sampleRate, .mFormatID = kVibeAudioFormatMonkeysAudio,
         .mFormatFlags = VibeLosslessDepthFlag(facts.bitsPerSample),
         .mFramesPerPacket = facts.blocksPerFrame, .mChannelsPerFrame = facts.channels,
     };

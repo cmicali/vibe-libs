@@ -13,7 +13,7 @@
     dispatch_once(&onceToken, ^{
         ordered = @[@"wav", @"wave", @"bwf", @"w64", @"aif", @"aiff", @"aifc", @"afc", @"flac", @"wv", @"ape", @"dsf", @"caf",
                     @"m4a", @"mp4", @"qta", @"m4b", @"m4r", @"aac", @"adts",
-                    @"ogg", @"oga", @"opus", @"mp3", @"mp2"];
+                    @"ogg", @"oga", @"opus", @"mp3", @"mp2", @"dts"];
     });
     return ordered;
 }
@@ -32,7 +32,7 @@
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         NSMutableSet<NSString *> *set = [PlayableExtensions.lookup mutableCopy];
-        [set minusSet:[NSSet setWithArray:@[@"w64", @"caf"]]];
+        [set minusSet:[NSSet setWithArray:@[@"w64", @"caf", @"dts"]]];
         tagParsed = set;
     });
     return tagParsed;

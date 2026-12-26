@@ -619,7 +619,7 @@ targets:
       excludedPlatform: iOS
     sources:
       - path: Tests/audio/Decode
-        excludes: ["**/*.md", "WavPack/**", "APE/**"]
+        excludes: ["**/*.md", "WavPack/**", "APE/**", "DTS/**"]
       - path: Tests/Support/VibeReadAheadScript.m
     settings:
       base:
@@ -1342,6 +1342,22 @@ targets:
     platform: iOS
     templates: [VibeLibsDrFlac]
 
+  OxideavDtsTests:
+    type: bundle.unit-test
+    platform: macOS
+    templates: [VibeLibsOxideavDts]
+    sources:
+      - path: Tests/third_party/oxideav_dts
+        excludes: ["**/*.md"]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+
+  OxideavDts-iOS:
+    type: library.static
+    platform: iOS
+    templates: [VibeLibsOxideavDts]
+
   DrWavTests:
     type: bundle.unit-test
     platform: macOS
@@ -1537,6 +1553,8 @@ schemes:
         DrMp3-iOS: all
         DrFlacTests: [test]
         DrFlac-iOS: all
+        OxideavDtsTests: [test]
+        OxideavDts-iOS: all
         DrWavTests: [test]
         DrWav-iOS: all
         OggTests: [test]
@@ -1557,5 +1575,5 @@ schemes:
                 WaveformStylesTests, WaveformViewTests, ControlsTests, SettingsWindowTests, ShortcutsTests, DropWellsTests,
                 EQEditorTests, SandboxAccessTests, NowPlayingTests, WidgetStateTests, WidgetTests, AppOpeningTests, UpdatesTests,
                 DebugChannelTests, DebugVerbsTests,
-                TaglibTests, R8brainTests, DrMp3Tests, DrFlacTests, DrWavTests,
+                TaglibTests, R8brainTests, DrMp3Tests, DrFlacTests, DrWavTests, OxideavDtsTests,
                 OggTests, VorbisTests, SparkleTests, WavpackTests, MonkeysAudioTests]
