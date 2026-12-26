@@ -200,7 +200,6 @@ enum { kVibeReadBlock = 64 * 1024, kVibeStreamReadSmall = 4096, kVibeStreamReadF
 // decoder.
 @interface AudioFileHandle (Stream)
 
-- (BOOL)openDTSAt:(SInt64)offset size:(SInt64)size interleaved:(BOOL)interleaved;
 - (BOOL)openOwnDecoderInterleaved:(BOOL)interleaved;
 - (BOOL)keepStreamDecoderWithLength:(UInt64)length description:(AudioStreamBasicDescription)description
                              layout:(AVAudioChannelLayout *)layout interleaved:(BOOL)interleaved;

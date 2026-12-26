@@ -853,7 +853,7 @@ static BOOL VibeMP4ItemsInside(void *context, uint64_t fileSize) {
 
 // These streams keep a PCM WAV header. dr_wav would play the compressed
 // bytes as samples, so check the start of the data chunk before any read.
-static NSString *VibeCheckWAVCoding(AudioFileHandle *handle, BOOL interleaved) {
+static NSString *VibeUnsupportedWAVCoding(AudioFileHandle *handle) {
     const drwav *wav = handle->_wav;
     uint8_t header[10];
     UInt32 got = 0;
@@ -863,12 +863,6 @@ static NSString *VibeCheckWAVCoding(AudioFileHandle *handle, BOOL interleaved) {
             || VibeHandleRead((__bridge void *)handle, (SInt64)wav->dataChunkDataPos, sizeof header, header, &got) != noErr
             || got != sizeof header) {
         return nil;
-    }
-    if (wav->channels == 2 && wav->bitsPerSample == 16 && VibeDTSStartsHere(header)) {
-        SInt64 offset = (SInt64)wav->dataChunkDataPos;
-        SInt64 size = (SInt64)wav->dataChunkDataSize;
-        [handle closeStreamDecoder];
-        return [handle openDTSAt:offset size:size interleaved:interleaved] ? nil : @"unsupported DTS";
     }
     if (wav->container == drwav_container_riff && wav->fmt.formatTag == DR_WAVE_FORMAT_PCM
             && memcmp(header, "wvpk", 4) == 0) {
@@ -892,7 +886,7 @@ static NSString *VibeCheckWAVCoding(AudioFileHandle *handle, BOOL interleaved) {
     // each Vorbis file's first 128 frames (macOS 27; this piece's
     // AGENTS.md).
     if ([self openOwnDecoderInterleaved:interleaved] || _waitError) {
-        NSString *unsupported = _waitError ? nil : VibeCheckWAVCoding(self, interleaved);
+        NSString *unsupported = _waitError ? nil : VibeUnsupportedWAVCoding(self);
         if (unsupported) {
             return [self failWithError:error status:kAudioFileUnsupportedDataFormatError
                            description:[NSString stringWithFormat:@"%@ uses %@", name, unsupported]];
@@ -919,7 +913,7 @@ static NSString *VibeCheckWAVCoding(AudioFileHandle *handle, BOOL interleaved) {
     }
     if (VibeOwnDecoderCoding(_container, fileDescription.mFormatID)) {
         return [self failWithError:error status:kAudioFileUnsupportedDataFormatError
-                       description:[NSString stringWithFormat:@"%@ is damaged past what its decoder plays", name]];
+                       description:[NSString stringWithFormat:@"%@ is damaged, or uses a coding its decoder does not play", name]];
     }
     if (![self takeFileFormat:fileDescription layout:VibeFileChannelLayout(_codec) interleaved:interleaved]) {
         return [self failWithError:error status:kAudioFileUnsupportedDataFormatError

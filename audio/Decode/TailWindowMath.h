@@ -13,7 +13,8 @@ NS_ASSUME_NONNULL_BEGIN
 // docs/future/streaming-any-source.md). CoreAudio's parser opens an MP3 the
 // MPEG open refuses. Its ID3v1 check reads 4–128 bytes, and an APE footer a
 // few KB more. dr_mp3's open reads none. A FLAC with no length or an Ogg
-// Vorbis file reads 64 KB. 128 KB is twice the largest. A container of chunks reads further.
+// Vorbis file reads 64 KB. 128 KB is twice the largest. A DTS stream's reads
+// only its head. A container of chunks reads further.
 // Its open walks every chunk header to the end, so the window must reach the
 // last one. In an MP4 that is the moov, which grows with the length: 4 bytes
 // per 1024-sample AAC frame,

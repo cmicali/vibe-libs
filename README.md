@@ -6,7 +6,7 @@ The first pieces come from [Vibe](https://github.com/cmicali/vibe). Anything in 
 
 ## The pieces
 
-**The first sixty-four pieces are here.** Each came from Vibe, but for the DTS Core port, `net/Pairing`, `net/LocalServer`, `net/LocalClient`, libwavpack, the Monkey's Audio SDK, `audio/LoudnessEqualizer`, `audio/Listening`, `audio/LoudnessCompensation`, `audio/Dither`, `audio/EQPresets`, `ui/EQEditor`, and `media/Lyrics`. The ten under `third_party/` are vendored libraries. The plan for the rest is [docs/plan.md](docs/plan.md).
+**The first sixty-four pieces are here.** Each came from Vibe, but for the DTS Core port, `net/Pairing`, `net/LocalServer`, `net/LocalClient`, libwavpack, the Monkey's Audio SDK, `audio/LoudnessEqualizer`, `audio/Listening`, `audio/LoudnessCompensation`, `audio/Dither`, `audio/EQPresets`, `ui/EQEditor`, and `media/Lyrics`. The eleven under `third_party/` are vendored libraries. The plan for the rest is [docs/plan.md](docs/plan.md).
 
 | Piece | What it holds |
 | --- | --- |

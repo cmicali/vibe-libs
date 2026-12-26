@@ -12,6 +12,14 @@
 #import "AudioFileHandleInternal.h"
 #import "AudioFileFormat.h"
 
+@implementation AudioFileHandle (DTSCheck)
+
++ (BOOL)dataHoldsDTS:(NSData *)head {
+    return head.length >= 6 && VibeDTSStartsHere(head.bytes);
+}
+
+@end
+
 @implementation AudioFileHandle (Stream)
 
 // Takes the file for the decoder that parses its container, in place of
@@ -21,6 +29,8 @@
 // a Vorbis stream among the streams the file starts. Monkey's Audio's
 // descriptor, behind ID3v2 tags too, goes to its SDK (AudioFileHandle+APE.m).
 // A DSF goes to the DSD decode, and a DSF it refuses goes nowhere.
+// DTS Core packets go to VibeDTS.c, behind ID3v2 tags or in a stereo 16-bit
+// WAV's data chunk too (openWAVInterleaved:).
 // MPEG frames go to dr_mp3, behind ID3v2 tags or in a WAV's data chunk too. NO leaves the file to the
 // parser: BW64, RIFX and every other container, a coding the decoder does not
 // decode, or a stream it cannot open.
@@ -251,7 +261,27 @@ static drwav_uint64 VibeReadAIFFChunk(void *user, drwav_read_proc onRead, drwav_
     return got;
 }
 
+static bool VibeReadDTSBytes(void *user, int64_t position, void *bytes, uint32_t count) {
+    UInt32 got = 0;
+    return VibeHandleRead(user, position, count, bytes, &got) == noErr && got == count;
+}
+
+- (BOOL)openDTSAt:(SInt64)offset size:(SInt64)size interleaved:(BOOL)interleaved {
+    VibeDTSInfo info;
+    _dts = VibeDTSOpen(VibeReadDTSBytes, (__bridge void *)self, offset, MIN(size, _size - offset), &info);
+    if (!_dts) return NO;
+    AudioStreamBasicDescription description = {
+        .mSampleRate = info.sampleRate, .mFormatID = kVibeAudioFormatDTS, .mChannelsPerFrame = info.channels,
+        .mFramesPerPacket = info.packetFrames, .mBytesPerPacket = info.packetBytes,
+    };
+    return [self keepStreamDecoderWithLength:info.length description:description
+                                     layout:VibeMaskLayout(info.channelMask, info.channels) interleaved:interleaved];
+}
+
 // The layout is an AIFF's CHAN chunk, or a WAV's channel mask.
+// TRAP: a DTS CD's WAV says 16-bit stereo PCM, and its packets play as static.
+// When the DTS open refuses one, the parser's open refuses it too
+// (VibeOwnDecoderCoding), so it never falls back to dr_wav.
 - (BOOL)openWAVInterleaved:(BOOL)interleaved {
     VibeAIFFStated stated = {0};
     if (!drwav_init_ex(&_wavState, VibeStreamRead, VibeWAVSeek, VibeStreamTell, VibeReadAIFFChunk, (__bridge void *)self, &stated, 0, NULL)) {
@@ -259,6 +289,15 @@ static drwav_uint64 VibeReadAIFFChunk(void *user, drwav_read_proc onRead, drwav_
         return NO;
     }
     _wav = &_wavState;
+    SInt64 data = (SInt64)_wav->dataChunkDataPos, size = (SInt64)_wav->dataChunkDataSize;
+    uint8_t head[6];
+    if (_wav->container != drwav_container_aiff && _wav->translatedFormatTag == DR_WAVE_FORMAT_PCM
+            && _wav->channels == 2 && _wav->bitsPerSample == 16 && size >= (SInt64)sizeof head
+            && VibeReadDTSBytes((__bridge void *)self, data, head, sizeof head) && VibeDTSStartsHere(head)) {
+        free(stated.layout);
+        [self closeStreamDecoder];
+        return [self openDTSAt:data size:size interleaved:interleaved];
+    }
     AVAudioChannelLayout *layout = stated.layout ? [[AVAudioChannelLayout alloc] initWithLayout:stated.layout] : nil;
     free(stated.layout);
     if (_wav->channels <= 2 || layout.channelCount != _wav->channels) {
@@ -272,24 +311,6 @@ static drwav_uint64 VibeReadAIFFChunk(void *user, drwav_read_proc onRead, drwav_
     }
     return [self keepStreamDecoderWithLength:_wav->totalPCMFrameCount description:description
                                       layout:layout interleaved:interleaved];
-}
-
-static bool VibeReadDTSBytes(void *user, int64_t position, void *bytes, uint32_t count) {
-    UInt32 got = 0;
-    return VibeHandleRead(user, position, count, bytes, &got) == noErr && got == count;
-}
-
-- (BOOL)openDTSAt:(SInt64)offset size:(SInt64)size interleaved:(BOOL)interleaved {
-    if (offset < 0 || offset >= _size) return NO;
-    VibeDTSInfo info;
-    _dts = VibeDTSOpen(VibeReadDTSBytes, (__bridge void *)self, offset, MIN(size, _size - offset), &info);
-    if (!_dts) return NO;
-    AudioStreamBasicDescription description = {
-        .mSampleRate = info.sampleRate, .mFormatID = kVibeAudioFormatDTS, .mChannelsPerFrame = info.channels,
-        .mFramesPerPacket = info.packetFrames, .mBytesPerPacket = info.packetBytes,
-    };
-    return [self keepStreamDecoderWithLength:info.length description:description
-                                     layout:VibeMaskLayout(info.channelMask, info.channels) interleaved:interleaved];
 }
 
 // Vorbis I's channel order (section 4.3.9) for three to eight channels, as

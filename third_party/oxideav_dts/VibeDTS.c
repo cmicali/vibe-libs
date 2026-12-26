@@ -10,7 +10,7 @@ typedef const int8_t (*Book)[2];
 #include "VibeDTSTables.h"
 
 enum { Bands = 32, MaxChannels = 5, MaxBlocks = 128, MaxSamples = Bands * MaxBlocks,
-       MaxPacket = ((16384 * 8 + 13) / 14) * 2 };
+       MaxPacket = ((16384 * 8 + 13) / 14) * 2, ExtensionHeader = 10 };
 
 typedef struct {
     const uint8_t *bytes;
@@ -97,6 +97,10 @@ static bool parseHeader(Bits *b, Header *h) {
     return true;
 }
 
+static bool frontCenter(const Header *h) {
+    return h->mode == 5 || h->mode == 7 || h->mode == 9;
+}
+
 typedef struct {
     int prediction;
     unsigned bits, transition;
@@ -121,10 +125,10 @@ typedef struct {
 struct VibeDTS {
     VibeDTSReadBytes read;
     void *user;
-    int64_t offset, position, length, packet;
+    int64_t offset, position, packet;
     Header header;
-    unsigned stride;
-    uint8_t data[MaxPacket];
+    VibeDTSInfo info;
+    uint8_t data[MaxPacket + ExtensionHeader];
     Channel channel[MaxChannels];
     History history[MaxChannels];
     double bass[8];
@@ -336,10 +340,7 @@ static bool subframe(VibeDTS *d, Bits *b, const Header *h, unsigned *block) {
         for (unsigned j = c[i].low; j < c[i].bands; j++) {
             const int8_t *vector = HFREQ_VQ_TABLE[take(b, 10)];
             for (unsigned row = 0; row < rows; row++) {
-                c[i].samples[row][j] = vector[row] * c[i].band[j].scale[0] / 16;
-            }
-            for (unsigned k = 0; k < 4; k++) {
-                d->history[i].past[j][k] = c[i].samples[rows - 1 - k][j];
+                c[i].samples[row][j] = limit24(vector[row] * c[i].band[j].scale[0] / 16);
             }
         }
     }
@@ -357,11 +358,17 @@ static bool subframe(VibeDTS *d, Bits *b, const Header *h, unsigned *block) {
         Channel *source = &c[c[i].joint - 1];
         for (unsigned j = c[i].bands; j < source->bands; j++) {
             for (unsigned row = 0; row < rows; row++) {
-                c[i].samples[row][j] = source->samples[row][j] * c[i].band[j].scale[0];
+                c[i].samples[row][j] = limit24(source->samples[row][j] * c[i].band[j].scale[0]);
             }
         }
     }
-    if (h->frontSum && n >= 2) sumDifference(c + (h->mode == 5 || h->mode == 7 || h->mode == 9), rows);
+    // A later packet can predict a band that this one coded another way, or not at all.
+    for (unsigned i = 0; i < n; i++) {
+        for (unsigned j = c[i].low; j < Bands; j++) {
+            for (unsigned k = 0; k < 4; k++) d->history[i].past[j][k] = c[i].samples[rows - 1 - k][j];
+        }
+    }
+    if (h->frontSum && n >= 2) sumDifference(c + frontCenter(h), rows);
     if (h->surroundSum && h->mode >= 8) sumDifference(c + n - 2, rows);
     for (unsigned i = 0; i < n; i++) {
         for (unsigned row = 0; row < rows; row++) {
@@ -374,27 +381,27 @@ static bool subframe(VibeDTS *d, Bits *b, const Header *h, unsigned *block) {
 }
 
 // A DTS-HD stream can put an extension substream after each Core packet.
-// Read just its size (ETSI TS 102 114, section 7.4.1). Zero means plain Core.
-static int extensionSize(VibeDTSReadBytes read, void *user, int64_t offset) {
-    uint8_t data[10];
-    if (!read(user, offset, data, sizeof data)) return -1;
-    Bits b = {.bytes = data, .left = sizeof data};
+// Answer its size from its first bytes (ETSI TS 102 114, section 7.4.1): 0 for
+// plain Core, or -1 for a size that cannot be right.
+static int extensionSize(const uint8_t data[ExtensionHeader]) {
+    Bits b = {.bytes = data, .left = ExtensionHeader};
     if (take(&b, 16) != 0x6458 || take(&b, 16) != 0x2025) return 0;
     take(&b, 10); // user data and substream index
     unsigned width = take(&b, 1) ? 12 : 8;
     unsigned header = take(&b, width) + 1;
     unsigned bytes = take(&b, width + 8) + 1;
-    if (header < sizeof data || bytes < header) return -1;
-    return (int)bytes;
+    return header < ExtensionHeader || bytes < header ? -1 : (int)bytes;
 }
 
-static bool decode(VibeDTS *d, int64_t packet) {
+static int extensionAt(VibeDTSReadBytes read, void *user, int64_t offset) {
+    uint8_t data[ExtensionHeader];
+    return read(user, offset, data, sizeof data) ? extensionSize(data) : -1;
+}
+
+static bool decode(VibeDTS *d) {
     const Header *first = &d->header;
-    int64_t offset = d->offset + packet * d->stride;
-    if (packet && d->stride != first->bytes &&
-        extensionSize(d->read, d->user, offset + first->bytes) != (int)(d->stride - first->bytes)) return false;
-    if (!d->read(d->user, offset, d->data, first->bytes)) return false;
-    Bits b = start(d->data, first->bytes);
+    // An odd packet ends in half a word. Its other half is never used.
+    Bits b = start(d->data, (first->bytes + 1) & ~1u);
     Header h;
     if (!parseHeader(&b, &h) || h.bytes != first->bytes || h.rate != first->rate ||
         h.blocks != first->blocks || h.mode != first->mode || h.lfe != first->lfe) return false;
@@ -409,38 +416,52 @@ static bool decode(VibeDTS *d, int64_t packet) {
     return block == h.blocks;
 }
 
+// Padding is a packet of zeros, as a CD track has after its last packet.
+typedef enum { Decoded, Damaged, Padding, Unread } Result;
+
+static Result readPacket(VibeDTS *d, int64_t packet) {
+    unsigned bytes = d->header.bytes, extension = d->info.packetBytes - bytes, zeros = 0;
+    if (!d->read(d->user, d->offset + packet * d->info.packetBytes, d->data,
+                 bytes + (extension ? ExtensionHeader : 0))) return Unread;
+    while (zeros < bytes && !d->data[zeros]) zeros++;
+    if (zeros == bytes) return Padding;
+    if (extension && extensionSize(d->data + bytes) != (int)extension) return Damaged;
+    return decode(d) ? Decoded : Damaged;
+}
+
 VibeDTS *VibeDTSOpen(VibeDTSReadBytes read, void *user, int64_t offset, int64_t size, VibeDTSInfo *info) {
-    uint8_t head[16];
+    uint8_t head[18]; // the longest header, in 14-bit words
     if (offset < 0 || size < (int64_t)sizeof head || INT64_MAX - offset < size ||
         !read(user, offset, head, sizeof head)) return NULL;
     Bits b = start(head, sizeof head);
     Header h;
     if (!parseHeader(&b, &h) || size < h.bytes) return NULL;
-    int extension = size - h.bytes >= 10 ? extensionSize(read, user, offset + h.bytes) : 0;
+    int extension = size - h.bytes >= ExtensionHeader ? extensionAt(read, user, offset + h.bytes) : 0;
     if (extension < 0 || size - h.bytes < extension) return NULL;
     unsigned stride = h.bytes + (unsigned)extension;
     int64_t packets = size / stride;
     unsigned frames = h.blocks * Bands;
     if (packets > INT64_MAX / frames) return NULL;
+    // Lossless DTS-HD changes its extension's size with each packet.
+    if (extension && packets > 1 && extensionAt(read, user, offset + stride + h.bytes) != extension) return NULL;
     VibeDTS *d = calloc(1, sizeof *d);
     if (!d) return NULL;
     d->read = read;
     d->user = user;
     d->offset = offset;
-    d->length = packets * frames;
     d->header = h;
-    d->stride = stride;
+    static const unsigned masks[] = {4, 3, 3, 3, 3, 7, 0x103, 0x107, 0x33, 0x37};
+    d->info = (VibeDTSInfo){h.rate, h.channels + !!h.lfe, masks[h.mode] | (h.lfe ? 8 : 0), stride, frames, packets * frames};
     for (int i = 0; i < Bands; i++) {
         for (int j = 0; j < Bands; j++) {
             d->cosine[i][j] = 0.25 * cos((2 * i + 1) * (2 * j + 1) * M_PI / 128);
         }
     }
-    if (!decode(d, 0)) {
+    if (readPacket(d, 0) != Decoded) {
         free(d);
         return NULL;
     }
-    static const unsigned masks[] = {4, 3, 3, 3, 3, 7, 0x103, 0x107, 0x33, 0x37};
-    *info = (VibeDTSInfo){h.rate, h.channels + !!h.lfe, masks[h.mode] | (h.lfe ? 8 : 0), stride, frames, d->length};
+    *info = d->info;
     return d;
 }
 
@@ -452,44 +473,55 @@ int64_t VibeDTSPosition(const VibeDTS *d) {
     return d->position;
 }
 
-// The synthesis filters and the prediction history span packets. Warm them
-// from earlier packets on a jump. Sequential reads keep the running state.
-static bool loadPacket(VibeDTS *d, int64_t target) {
-    if (target == d->packet) return true;
-    if (d->packet < 0 || target < d->packet || target - d->packet > 32) {
-        memset(d->history, 0, sizeof d->history);
-        memset(d->bass, 0, sizeof d->bass);
-        d->packet = target > 32 ? target - 33 : -1;
+static void clearHistory(VibeDTS *d) {
+    memset(d->history, 0, sizeof d->history);
+    memset(d->bass, 0, sizeof d->bass);
+}
+
+// The synthesis filters and the prediction history span packets. On a jump,
+// warm them from the 512 blocks before the target. Sequential reads keep the
+// running state. A damaged packet on the way costs only the history.
+static Result loadPacket(VibeDTS *d, int64_t target) {
+    int64_t warm = (512 + d->header.blocks - 1) / d->header.blocks;
+    if (d->packet < 0 || target < d->packet || target - d->packet > warm) {
+        clearHistory(d);
+        d->packet = target > warm ? target - warm - 1 : -1;
     }
     while (d->packet < target) {
-        if (!decode(d, d->packet + 1)) {
+        Result result = readPacket(d, d->packet + 1);
+        if (result == Unread || (result != Decoded && d->packet + 1 == target)) {
             d->packet = -1;
-            return false;
+            return result;
         }
+        if (result != Decoded) clearHistory(d);
         d->packet++;
     }
-    return true;
+    return Decoded;
 }
 
 bool VibeDTSSeek(VibeDTS *d, int64_t frame) {
     if (frame < 0) frame = 0;
-    if (frame > d->length) frame = d->length;
-    if (frame < d->length && !loadPacket(d, frame / (d->header.blocks * Bands))) return false;
+    if (frame > d->info.length) frame = d->info.length;
+    if (frame < d->info.length) {
+        Result result = loadPacket(d, frame / d->info.packetFrames);
+        if (result == Damaged || result == Unread) return false;
+    }
     d->position = frame;
     return true;
 }
 
 uint32_t VibeDTSRead(VibeDTS *d, float *const *planes, bool interleaved, uint32_t count, bool *failed) {
     const Header *h = &d->header;
-    unsigned frames = h->blocks * Bands, channels = h->channels + !!h->lfe;
+    unsigned frames = d->info.packetFrames, channels = d->info.channels;
     // Core puts the center first and LFE last. Deliver WAVE channel order.
-    bool center = h->mode == 5 || h->mode == 7 || h->mode == 9;
+    bool center = frontCenter(h);
     unsigned lfe = center ? 3 : h->mode == 0 ? 1 : 2;
     uint32_t got = 0;
     *failed = false;
-    while (got < count && d->position < d->length) {
-        if (!loadPacket(d, d->position / frames)) {
-            *failed = true;
+    while (got < count && d->position < d->info.length) {
+        Result result = loadPacket(d, d->position / frames);
+        if (result != Decoded) {
+            *failed = result != Padding;
             break;
         }
         unsigned at = (unsigned)(d->position % frames);

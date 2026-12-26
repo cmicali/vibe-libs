@@ -36,7 +36,7 @@ tags=(-metadata title="Fuzz Tone" -metadata artist="Seed Artist" -metadata album
 with_cover() { ff -i "$1" -i "$work/cover.$2" -map 0:a -map 1:v -c:v copy -disposition:v attached_pic "${@:4}" "$3"; }
 
 rm -rf "$seeds"
-mkdir -p "$seeds"/{tags-flac,tags-mp3,tags-m4a,tags-wav,tags-aiff,tags-ogg,tags-opus,tags-wv,tags-ape,flac-cue,cue,m3u,lrc,art,tags-dsf}
+mkdir -p "$seeds"/{tags-flac,tags-mp3,tags-m4a,tags-wav,tags-aiff,tags-ogg,tags-opus,tags-wv,tags-ape,flac-cue,cue,m3u,lrc,art,tags-dsf,tags-dts}
 
 # FLAC: plain, tagged, with a picture, with a sheet as a comment, and with a
 # binary CUESHEET block, which metaflac takes only for a 44.1 kHz stream.
@@ -93,6 +93,11 @@ cp "$here/../audio/Decode/WavPack/dsd-no-qmode.wv" "$seeds/tags-wv/dsd-no-qmode.
     -t "Title=Fuzz Tone|Artist=Seed Artist|Album=Seed Album|Year=2026|Track=3|Genre=Test" >/dev/null
 "$MAC" "$work/tone-44100.wav" "$work/plain.ape" -c4000 >/dev/null
 { printf 'ID3\x04\x00\x00\x00\x00\x00\x00'; cat "$work/plain.ape"; } > "$seeds/tags-ape/id3-before.ape"
+
+# DTS Core, which are audio/Decode's fixtures: 16-bit words, 14-bit words, and
+# packets behind a PCM header, as a DTS CD's rip holds them.
+cp "$here/../audio/Decode/DTS/peak.dts" "$here/../audio/Decode/DTS/crc-14bit.dts" "$seeds/tags-dts/"
+ff -f s16le -ar 44100 -ac 2 -i "$seeds/tags-dts/peak.dts" -c:a copy -bitexact "$seeds/tags-wav/dts.wav"
 
 # Pictures as a file or a tag carries them.
 cp "$work/cover.png" "$work/cover.jpg" "$seeds/art/"

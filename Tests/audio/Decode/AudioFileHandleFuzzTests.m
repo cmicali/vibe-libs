@@ -4,10 +4,10 @@
 //  Malformed files through AudioFileHandle: open, read the facts, decode to the
 //  end, seek and decode again, close. Every decoder the handle chooses is fed:
 //  dr_wav, dr_flac, dr_mp3, libvorbis, libwavpack, Monkey's Audio's SDK, the
-//  DSD decode, and Apple's (AAC, ALAC, Opus, and CAF). The sources are the
+//  DSD decode, the DTS Core decode, and Apple's (AAC, ALAC, Opus, and CAF). The sources are the
 //  generated fixtures, sliced to a few hundred KB, plus a few written here
-//  that no encoder on the machine makes, plus the WavPack and Monkey's Audio
-//  fixtures kept beside this file.
+//  that no encoder on the machine makes, plus the WavPack, Monkey's Audio,
+//  and DTS fixtures kept beside this file.
 //
 //  Seeded. The seed, the source and the mutator are in every failure message,
 //  and the failing mutant is attached to the result bundle.
@@ -40,6 +40,7 @@
 //  | AudioFileHandleFuzzAPETests       | Monkey's Audio: each level, 8 to 32 bits, float, 5.1, an   | 14      | 8          | 0.6     |
 //  |                                   | AIFF's samples, an APEv2 tag, an ID3v2 tag before it       |         |            |         |
 //  | AudioFileHandleFuzzDSDTests       | DSF written here: stereo LSB first, 5.1 MSB first, DSD128  | 3       | 8          | 0.9     |
+//  | AudioFileHandleFuzzDTSTests       | DTS Core: 16- and 14-bit words, mono to 5.1, and in a WAV  | 7       | 8          | 0.2     |
 //
 //  Iterations is how often each random mutator runs per source. A named shape
 //  runs once per source it applies to, whatever the count.
@@ -54,12 +55,13 @@
 #import "DSFFixtures.h"
 
 typedef NS_ENUM(NSUInteger, FuzzFamily) {
-    FuzzFamilyWAV, FuzzFamilyFLAC, FuzzFamilyMPEG, FuzzFamilyApple, FuzzFamilyWavPack, FuzzFamilyAPE, FuzzFamilyDSD
+    FuzzFamilyWAV, FuzzFamilyFLAC, FuzzFamilyMPEG, FuzzFamilyApple, FuzzFamilyWavPack, FuzzFamilyAPE, FuzzFamilyDSD,
+    FuzzFamilyDTS
 };
 
 static const uint32_t kFuzzIterations[] = {
     [FuzzFamilyWAV] = 8, [FuzzFamilyFLAC] = 8, [FuzzFamilyMPEG] = 4, [FuzzFamilyApple] = 8, [FuzzFamilyWavPack] = 8,
-    [FuzzFamilyAPE] = 8, [FuzzFamilyDSD] = 8,
+    [FuzzFamilyAPE] = 8, [FuzzFamilyDSD] = 8, [FuzzFamilyDTS] = 8,
 };
 
 // A source larger than this is sliced to kFuzzSliceBytes of audio, so a mutant decodes in milliseconds.
@@ -83,6 +85,7 @@ static NSUInteger FuzzIn(VibeFuzzRandom *random, NSRange range) {
 
 typedef NS_ENUM(NSUInteger, FuzzContainer) {
     FuzzRIFF, FuzzRF64, FuzzW64, FuzzFORM, FuzzCAF, FuzzFLAC, FuzzMP4, FuzzOgg, FuzzMPEG, FuzzADTS, FuzzWavPack, FuzzDSF,
+    FuzzDTS,
 };
 
 // One chunk, box, metadata block or page: where its size field is, and its body.
@@ -165,6 +168,7 @@ static FuzzContainer FuzzContainerOf(NSData *data) {
     if (memcmp(b, "wvpk", 4) == 0) return FuzzWavPack;
     if (memcmp(b, "DSD ", 4) == 0) return FuzzDSF;
     if (memcmp(b + 4, "ftyp", 4) == 0 || memcmp(b + 4, "moov", 4) == 0 || memcmp(b + 4, "wide", 4) == 0) return FuzzMP4;
+    if (memcmp(b, "\x7F\xFE\x80\x01", 4) == 0 || memcmp(b, "\xFF\x1F\x00\xE8", 4) == 0) return FuzzDTS;
     if (b[0] == 0xFF && (b[1] & 0xF6) == 0xF0) return FuzzADTS;
     return FuzzMPEG;
 }
@@ -281,6 +285,9 @@ static NSData *FuzzWalk(NSData *data, FuzzContainer container, NSRange *audio) {
         }
         case FuzzADTS:
             *audio = NSMakeRange(7, length - 7);
+            break;
+        case FuzzDTS:
+            *audio = NSMakeRange(MIN(18, length), length - MIN(18, length)); // past the longest header
             break;
         case FuzzDSF: {
             // Three chunks at fixed places, each with a 64-bit size that counts its header.
@@ -453,6 +460,10 @@ static NSArray<NSString *> *FuzzWrittenSources(NSURL *dir) {
                                     tones, VibeID3v2Tag(3, 0, [NSData data]));
         if ([bytes writeToURL:url atomically:NO]) [written addObject:url.path];
     }
+    // A DTS CD's rip: packets behind a PCM header.
+    NSData *packets = [NSData dataWithContentsOfURL:VibeDecodeFixture(@"DTS", @"tones.dts")];
+    NSURL *rip = VibeWriteWAV([dir URLByAppendingPathComponent:@"written-dts.wav"], packets, 44100, 2, 16, (uint32_t)packets.length);
+    if (rip) [written addObject:rip.path];
     return written;
 }
 
@@ -460,7 +471,7 @@ static FuzzFamily FuzzFamilyOf(NSString *decoder) {
     return [decoder isEqualToString:@"dr_wav"] ? FuzzFamilyWAV : [decoder isEqualToString:@"dr_flac"] ? FuzzFamilyFLAC
          : [decoder isEqualToString:@"dr_mp3"] ? FuzzFamilyMPEG : [decoder isEqualToString:@"libwavpack"] ? FuzzFamilyWavPack
          : [decoder isEqualToString:@"MACLib"] ? FuzzFamilyAPE : [decoder isEqualToString:@"dsd"] ? FuzzFamilyDSD
-         : FuzzFamilyApple;
+         : [decoder isEqualToString:@"DTS Core"] ? FuzzFamilyDTS : FuzzFamilyApple;
 }
 
 // Every fixture of `family` the generator wrote, one per coding for dr_wav's and every one for
@@ -485,6 +496,10 @@ static NSArray<FuzzSource *> *FuzzCorpus(FuzzFamily family, NSURL *scratch, NSMu
     NSString *ape = VibeAPEFixture(@"").path;
     for (NSString *name in [[NSFileManager.defaultManager contentsOfDirectoryAtPath:ape error:NULL] sortedArrayUsingSelector:@selector(compare:)]) {
         if ([name.pathExtension isEqualToString:@"ape"]) [paths addObject:[ape stringByAppendingPathComponent:name]];
+    }
+    NSString *dts = VibeDecodeFixture(@"DTS", @"").path;
+    for (NSString *name in [[NSFileManager.defaultManager contentsOfDirectoryAtPath:dts error:NULL] sortedArrayUsingSelector:@selector(compare:)]) {
+        if ([name.pathExtension isEqualToString:@"dts"]) [paths addObject:[dts stringByAppendingPathComponent:name]];
     }
     NSMutableDictionary<NSString *, FuzzSource *> *byKey = [NSMutableDictionary dictionary];
     for (NSString *path in paths) {
@@ -621,7 +636,8 @@ static BOOL FuzzSetSize(NSMutableData *bytes, FuzzSource *source, VibeFuzzRandom
 
 // Chunks a container lets stand in any order: never the outer size, and in an MP4 only the top level.
 static const FuzzChunk *FuzzMovableChunk(FuzzSource *source, VibeFuzzRandom *random) {
-    if (source.container == FuzzOgg || source.container == FuzzMPEG || source.container == FuzzADTS) return NULL;
+    if (source.container == FuzzOgg || source.container == FuzzMPEG || source.container == FuzzADTS
+            || source.container == FuzzDTS) return NULL;
     for (int attempt = 0; attempt < 8; attempt++) {
         const FuzzChunk *chunk = FuzzAnyChunk(source, random);
         if (chunk && !FuzzTagIs(chunk, "<all") && chunk->depth == 0 && chunk->end > chunk->at && chunk->end - chunk->at <= 1 << 20) return chunk;
@@ -1531,6 +1547,12 @@ static void FuzzDecodeURL(FuzzDecode *result, NSURL *url, AVAudioFramePosition b
 @end
 @implementation AudioFileHandleFuzzDSDTests
 - (void)testMutants { [self fuzzFamily:FuzzFamilyDSD]; }
+@end
+
+@interface AudioFileHandleFuzzDTSTests : AudioFileHandleFuzzTestCase
+@end
+@implementation AudioFileHandleFuzzDTSTests
+- (void)testMutants { [self fuzzFamily:FuzzFamilyDTS]; }
 @end
 
 @interface AudioFileHandleFuzzCoreAudioTests : AudioFileHandleFuzzTestCase

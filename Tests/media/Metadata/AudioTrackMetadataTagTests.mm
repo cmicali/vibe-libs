@@ -339,9 +339,19 @@ static const NSTimeInterval kMP3Duration = 38 * 1152 / 44100.0;
     NSURL *raw = VibeDecodeFixture(@"DTS", @"tones.dts");
     NSData *stream = [NSData dataWithContentsOfURL:raw];
     NSURL *wav = VibeWriteWAV([_dir URLByAppendingPathComponent:@"tones.wav"], stream, 44100, 2, 16, (uint32_t)stream.length);
-    for (NSURL *url in @[raw, wav]) {
+    // TagLib refuses a W64, and a raw stream under a name that is not .dts.
+    AVAudioFormat *cd = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatInt16 sampleRate:44100 channels:2 interleaved:NO];
+    AVAudioPCMBuffer *carrier = [[AVAudioPCMBuffer alloc] initWithPCMFormat:cd frameCapacity:(AVAudioFrameCount)stream.length / 4];
+    carrier.frameLength = carrier.frameCapacity;
+    const int16_t *words = (const int16_t *)stream.bytes;
+    for (NSUInteger i = 0; i < stream.length / 2; i++) carrier.int16ChannelData[i % 2][i / 2] = words[i];
+    NSURL *w64 = VibeWriteFixture([_dir URLByAppendingPathComponent:@"tones.w64"], carrier, NULL);
+    NSURL *misnamed = [_dir URLByAppendingPathComponent:@"tones.bin"];
+    XCTAssertTrue(w64 && [stream writeToURL:misnamed atomically:YES]);
+    for (NSURL *url in @[raw, wav, w64, misnamed]) {
         AudioTrackMetadata *metadata = Parse(url, NULL);
-        XCTAssertEqualObjects(metadata.fileType, VibeAudioFileFormatDTS);
+        XCTAssertTrue(metadata.parsedOK);
+        XCTAssertEqualObjects(metadata.fileType, VibeAudioFileFormatDTS, @"%@", url.lastPathComponent);
         XCTAssertFalse(metadata.lossless);
         XCTAssertEqual(metadata.bitDepth, 0);
         XCTAssertEqualObjects(metadata.sampleRate, @48000);
