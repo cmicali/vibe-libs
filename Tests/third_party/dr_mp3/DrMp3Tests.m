@@ -23,8 +23,9 @@
     drmp3dec_init(&decoder);
     uint8_t silence[1024] = {0};
     float pcm[DRMP3_MAX_SAMPLES_PER_FRAME];
-    drmp3dec_frame_info info;
+    drmp3dec_frame_info info = { .layer = 3 };
     XCTAssertEqual(drmp3dec_decode_frame(&decoder, silence, sizeof silence, pcm, &info), 0);
+    XCTAssertEqual(info.layer, 0);
 }
 
 @end
