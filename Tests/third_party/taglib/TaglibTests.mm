@@ -16,6 +16,12 @@
 
 @implementation TaglibTests
 
+- (void)testSupplementaryCharactersSurviveTheUTF16RoundTrip {
+    const std::string text = "水🎧";
+    const TagLib::String value(text, TagLib::String::UTF8);
+    XCTAssertTrue(value.to8Bit(true) == text);
+}
+
 - (void)testFLACPictureRoundTrips {
     TagLib::FLAC::Picture picture;
     picture.setMimeType("image/png");

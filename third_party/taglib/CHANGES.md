@@ -70,6 +70,7 @@ These are not TagLib's own source. They stand in for what TagLib's CMake build p
 | 2026-07-08 | `toolkit/utf8-cpp.checked.h` | Its iterator declares its five member types instead of deriving from `std::iterator`, which C++17 deprecates (taglib-pod `1171272`). |
 | 2026-08-08 | `LICENSE.MPL` | The Mozilla Public License 1.1's text, as its §3.6 requires (`5066dbe5`). |
 | 2026-11-11 | `taglib_config.h`, both UTF8-CPP headers | Each gained a one-line comment that points to this record. |
+| 2026-12-26 | Both UTF8-CPP headers | Updated to [4.2.0](https://github.com/nemtrif/utfcpp/tree/2d8e20b22dcb3e9b3c4f52103182ebda949c6089), the version TagLib 2.3.2 pins. Kept the names and references to this record, dropped trailing whitespace, and omitted the includes for the optional string overloads. TagLib calls the iterator forms. |
 
 UTF8-CPP is not under TagLib's license. Its own permissive license asks only that its notice stay, and it does. Its changes are recorded here anyway, so the whole directory has one record.
 
