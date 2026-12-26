@@ -89,5 +89,6 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Pass only when the checks and the tests pass
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        # A skipped or cancelled job hasn't passed either.
+        if: needs.checks.result != 'success' || needs.test.result != 'success'
         run: exit 1
