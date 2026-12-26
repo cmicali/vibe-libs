@@ -1,3 +1,4 @@
+// vibe-libs changed this file from TagLib 2.3.2. See CHANGES.md in third_party/taglib.
 /**************************************************************************
     copyright            : (C) 2007,2011 by Lukáš Lalinský
     email                : lalinsky@gmail.com
@@ -112,12 +113,12 @@ namespace TagLib {
 
     protected:
       Atom(File *file, int depth);
-      Atom(File *file, int depth, unsigned int &atomCount);
+      Atom(File *file, int depth, unsigned int &atomCount, offset_t parentEnd);
 
     private:
       friend class Atoms;
       class AtomPrivate;
-      void read(File *file, int depth, unsigned int &atomCount);
+      void read(File *file, int depth, unsigned int &atomCount, offset_t parentEnd);
       TAGLIB_MSVC_SUPPRESS_WARNING_NEEDS_TO_HAVE_DLL_INTERFACE
       std::unique_ptr<AtomPrivate> d;
     };

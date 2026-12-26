@@ -38,7 +38,8 @@ License text: <https://www.mozilla.org/MPL/1.1/>
 MPL 1.1 §3.6 requires the license text to accompany the distribution. The full
 text is vendored at `third_party/taglib/LICENSE.MPL`.
 
-vibe-libs modifies eleven of TagLib's files, with three edits of its own and seven upstream fixes that no release carries yet. MPL 1.1 §3.3 asks for a record of
+vibe-libs adapts TagLib's build, reads multiple ID3 chunks in AIFF files,
+and includes twenty upstream fixes made after 2.3.2. MPL 1.1 §3.3 asks for a record of
 the changes and their dates. It is `third_party/taglib/CHANGES.md`, and each
 modified file names it at its top.
 

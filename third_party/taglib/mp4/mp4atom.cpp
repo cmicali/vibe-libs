@@ -1,3 +1,4 @@
+// vibe-libs changed this file from TagLib 2.3.2. See CHANGES.md in third_party/taglib.
 /**************************************************************************
     copyright            : (C) 2007 by Lukáš Lalinský
     email                : lalinsky@gmail.com
@@ -38,7 +39,7 @@ namespace {
   constexpr std::array containers {
     "moov", "udta", "mdia", "meta", "ilst",
     "stbl", "minf", "moof", "traf", "trak",
-    "stsd", "stem"
+    "stsd", "stem", "mvex"
   };
   constexpr int MAX_MP4_ATOM_COUNT = 50000;
   constexpr int MAX_MP4_ATOM_COUNT_PER_LEVEL = 50000;
@@ -58,16 +59,16 @@ MP4::Atom::Atom(File *file, int depth)
   : d(std::make_unique<AtomPrivate>(file->tell()))
 {
   unsigned int atomCount = 0;
-  read(file, depth, atomCount);
+  read(file, depth, atomCount, file->length());
 }
 
-MP4::Atom::Atom(File *file, int depth, unsigned int &atomCount)
+MP4::Atom::Atom(File *file, int depth, unsigned int &atomCount, offset_t parentEnd)
   : d(std::make_unique<AtomPrivate>(file->tell()))
 {
-  read(file, depth, atomCount);
+  read(file, depth, atomCount, parentEnd);
 }
 
-void MP4::Atom::read(File *file, int depth, unsigned int &atomCount)
+void MP4::Atom::read(File *file, int depth, unsigned int &atomCount, offset_t parentEnd)
 {
   if(++atomCount > MAX_MP4_ATOM_COUNT) {
     debug("MP4: Maximum atom count exceeded");
@@ -91,15 +92,15 @@ void MP4::Atom::read(File *file, int depth, unsigned int &atomCount)
   d->length = header.toUInt();
 
   if(d->length == 0) {
-    // The last atom which extends to the end of the file.
-    d->length = file->length() - d->offset;
+    // The last atom which extends to the end of its parent.
+    d->length = parentEnd - d->offset;
   }
   else if(d->length == 1) {
     // The atom has a 64-bit length.
     d->length = file->readBlock(8).toLongLong();
   }
 
-  if(d->length < 8 || d->length > file->length() - d->offset) {
+  if(d->length < 8 || d->length > parentEnd - d->offset) {
     debug("MP4: Invalid atom size");
     d->length = 0;
     file->seek(0, File::End);
@@ -136,7 +137,12 @@ void MP4::Atom::read(File *file, int depth, unsigned int &atomCount)
         debug("MP4: Maximum nesting depth exceeded");
         return;
       }
-      while(file->tell() < d->offset + d->length) {
+      offset_t filePos;
+      while((filePos = file->tell()) < d->offset + d->length) {
+        if(d->name == "udta" && d->offset + d->length - filePos == 4) {
+          // QuickTime can end the list of user data with a 32-bit zero.
+          break;
+        }
         if(d->children.size() >= MAX_MP4_ATOM_COUNT_PER_LEVEL) {
           debug("MP4: Maximum atom count exceeded");
           d->children.clear();
@@ -144,11 +150,12 @@ void MP4::Atom::read(File *file, int depth, unsigned int &atomCount)
           file->seek(0, File::End);
           return;
         }
-        auto child = new MP4::Atom(file, depth + 1, atomCount);
+        auto child = new MP4::Atom(file, depth + 1, atomCount, d->offset + d->length);
         d->children.append(child);
         if(child->d->length == 0)
           return;
       }
+      file->seek(d->offset + d->length);
       return;
     }
   }
@@ -258,7 +265,7 @@ MP4::Atoms::Atoms(File *file) :
   offset_t end = file->tell();
   file->seek(0);
   while(file->tell() + 8 <= end) {
-    auto atom = new MP4::Atom(file, 0, atomCount);
+    auto atom = new MP4::Atom(file, 0, atomCount, end);
     d->atoms.append(atom);
     if (atom->length() == 0)
       break;
