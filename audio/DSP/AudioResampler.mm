@@ -59,6 +59,10 @@ VibeResampler *VibeResamplerCreate(double fromRate, double toRate, uint32_t chan
     return resampler;
 }
 
+uint32_t VibeResamplerPreroll(const VibeResampler *resampler) {
+    return (uint32_t)r8b_inlen(resampler->channels.front(), 1);
+}
+
 void VibeResamplerDispose(VibeResampler *resampler) {
     delete resampler;
 }

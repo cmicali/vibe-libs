@@ -32,6 +32,10 @@ typedef uint32_t (*VibeResamplerInputProc)(void *_Nullable userData, uint32_t ma
 VibeResampler *_Nullable VibeResamplerCreate(double fromRate, double toRate, uint32_t channels);
 void VibeResamplerDispose(VibeResampler *resampler);
 
+// Input frames needed for the first output from a fresh filter. For the
+// linear-phase filter this also bounds the history to feed before a cut.
+uint32_t VibeResamplerPreroll(const VibeResampler *resampler);
+
 // Up to `frames` into `output`, one buffer per channel; returns the frames made.
 uint32_t VibeResamplerFill(VibeResampler *resampler, VibeResamplerInputProc input, void *_Nullable userData,
                            uint32_t frames, float *const _Nonnull *_Nonnull output);
