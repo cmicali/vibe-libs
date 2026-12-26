@@ -14,22 +14,22 @@ str_ansi * CAPECharacterHelper::GetANSIFromUTF8(const str_utf8 * pUTF8)
 
 str_ansi * CAPECharacterHelper::GetANSIFromUTFN(const str_utfn * pUTFN)
 {
-    const int nCharacters = pUTFN ? static_cast<int>(wcslen(pUTFN)) : 0;
     #ifdef _WIN32
-        const int nANSICharacters = (2 * nCharacters);
-        str_ansi * pANSI = new str_ansi [static_cast<size_t>(nANSICharacters + 1)];
-        const size_t nBufferBytes = (sizeof(pANSI[0]) * static_cast<size_t>(nCharacters + 1));
-        memset(pANSI, 0, nBufferBytes);
-        if (pUTFN)
-            WideCharToMultiByte(CP_ACP, 0, pUTFN, -1, pANSI, nANSICharacters, APE_NULL, APE_NULL);
+        const int nNeeded = WideCharToMultiByte(CP_ACP, 0, pUTFN, -1, APE_NULL, 0, APE_NULL, APE_NULL);
+        const size_t nAlloc = (nNeeded > 0) ? static_cast<size_t>(nNeeded) : 1;
+        str_ansi * pANSI = new str_ansi [nAlloc];
+        memset(pANSI, 0, sizeof(pANSI[0]) * nAlloc);
+        if (nNeeded > 0)
+            WideCharToMultiByte(CP_ACP, 0, pUTFN, -1, pANSI, nNeeded, APE_NULL, APE_NULL);
+        return pANSI;
     #else
+        const int nCharacters = pUTFN ? static_cast<int>(wcslen(pUTFN)) : 0;
         str_utf8 * pANSI = new str_utf8 [nCharacters + 1];
         for (int z = 0; z < nCharacters; z++)
             pANSI[z] = (pUTFN[z] >= 256) ? '?' : (str_utf8)pUTFN[z];
         pANSI[nCharacters] = 0;
+        return reinterpret_cast<str_ansi *>(pANSI);
     #endif
-
-    return reinterpret_cast<str_ansi *>(pANSI);
 }
 
 str_utfn * CAPECharacterHelper::GetUTFNFromANSI(const str_ansi * pANSI)
@@ -41,7 +41,7 @@ str_utfn * CAPECharacterHelper::GetUTFNFromANSI(const str_ansi * pANSI)
         const size_t nBufferBytes = (sizeof(pUTFN[0]) * static_cast<size_t>(nCharacters + 1));
         memset(pUTFN, 0, nBufferBytes);
         if (pANSI)
-            MultiByteToWideChar(CP_ACP, 0, pANSI, -1, pUTFN, nCharacters);
+            MultiByteToWideChar(CP_ACP, 0, pANSI, -1, pUTFN, nCharacters + 1);
     #else
         for (int z = 0; z < nCharacters; z++)
             pUTFN[z] = (str_utfn) ((str_utf8) pANSI[z]);
@@ -101,7 +101,7 @@ str_utfn * CAPECharacterHelper::GetUTFNFromUTF8(const str_utf8 * pUTF8)
         }
         else
         {
-            nCode = ((static_cast<int64>(pUTF8[nIndex]) & 0x3F) << 6) | (static_cast<int64>(pUTF8[nIndex + 1]) & 0x3F);
+            nCode = ((static_cast<int64>(pUTF8[nIndex]) & 0x1F) << 6) | (static_cast<int64>(pUTF8[nIndex + 1]) & 0x3F);
             nIndex += 2;
         }
 

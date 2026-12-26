@@ -18,7 +18,7 @@ public:
 protected:
     int m_nStartBlock;
     int m_nFinishBlock;
-    str_utfn m_cImageFilename[MAX_PATH];
+    str_utfn m_cImageFilename[APE_MAX_PATH];
     bool m_bIsLinkFile;
 
     void ParseData(const char * pData, const str_utfn * pFilename);

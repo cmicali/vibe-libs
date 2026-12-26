@@ -16,6 +16,7 @@ CAPEDecompress::CAPEDecompress() :
     m_nStartBlock(0),
     m_nFinishBlock(0),
     m_nCurrentBlock(0),
+    m_nFrameZeroSeekByte(0),
     m_bIsRanged(false),
     m_bDecompressorInitialized(false)
 {
@@ -51,6 +52,7 @@ int CAPEDecompress::Initialize(IAPEInfo * pAPEInfo, int64 nStartBlock, int64 nFi
     m_bDecompressorInitialized = false;
     m_nCurrentFrame = 0;
     m_nCurrentBlock = 0;
+    m_nFrameZeroSeekByte = m_spAPEInfo->GetInfo(APE_INFO_SEEK_BYTE, 0);
 
     // set the "real" start and finish blocks
     m_nStartBlock = (nStartBlock < 0) ? 0 : APE_MIN(nStartBlock, m_spAPEInfo->GetInfo(APE_INFO_TOTAL_BLOCKS));
@@ -290,13 +292,14 @@ Read frame data and pass it to worker thread
 **************************************************************************************************/
 int CAPEDecompress::ScheduleFrameDecode(CAPEDecompressCore * pWorker, int64 nFrameIndex)
 {
-    const uint32 nSeekRemainder = static_cast<uint32>((GetInfo(APE_INFO_SEEK_BYTE, nFrameIndex) - GetInfo(APE_INFO_SEEK_BYTE, 0)) % 4);
+    const int64 nFrameSeekByte = GetInfo(APE_INFO_SEEK_BYTE, nFrameIndex);
+    const uint32 nSeekRemainder = static_cast<uint32>((nFrameSeekByte - m_nFrameZeroSeekByte) % 4);
     const uint32 nFrameBytes = static_cast<uint32>(GetInfo(APE_INFO_FRAME_BYTES, nFrameIndex)) + nSeekRemainder + 4;
 
     unsigned char * pFrameBuffer = pWorker->GetInputBuffer(nFrameBytes);
 
     int64 nBytesRead = 0;
-    int nResult = m_spIO->Seek(GetInfo(APE_INFO_SEEK_BYTE, nFrameIndex) - nSeekRemainder, SeekFileBegin);
+    int nResult = m_spIO->Seek(nFrameSeekByte - nSeekRemainder, SeekFileBegin);
     if (nResult != APE_ERROR_SUCCESS)
         return pWorker->SetErrorState(nResult);
 

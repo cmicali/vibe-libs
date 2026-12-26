@@ -77,9 +77,9 @@ void CAPELink::ParseData(const char * pData, const str_utfn * pFilename)
                 m_nFinishBlock = atoi(&pFinishBlock[strlen(APE_LINK_FINISH_BLOCK_TAG)]);
 
                 // get the path
-                char cImageFile[MAX_PATH + 1] = { 0 }; int nIndex = 0;
+                char cImageFile[APE_MAX_PATH + 1] = { 0 }; int nIndex = 0;
                 const char * pImageCharacter = &pImageFile[strlen(APE_LINK_IMAGE_FILE_TAG)];
-                while ((*pImageCharacter != 0) && (*pImageCharacter != '\r') && (*pImageCharacter != '\n'))
+                while ((*pImageCharacter != 0) && (*pImageCharacter != '\r') && (*pImageCharacter != '\n') && (nIndex < APE_MAX_PATH))
                     cImageFile[nIndex++] = *pImageCharacter++;
                 cImageFile[nIndex] = 0;
 
@@ -88,15 +88,15 @@ void CAPELink::ParseData(const char * pData, const str_utfn * pFilename)
                 // process the path
                 if ((wcsrchr(spImageFileUTFN, APE_FILENAME_SLASH) == APE_NULL) && (wcsrchr(pFilename, APE_FILENAME_SLASH) != APE_NULL))
                 {
-                    str_utfn cImagePath[MAX_PATH + 1];
-                    wcscpy_s(cImagePath, MAX_PATH, pFilename);
+                    str_utfn cImagePath[APE_MAX_PATH + 1];
+                    wcscpy_s(cImagePath, APE_MAX_PATH, pFilename);
                     str_utfn * pNext = wcsrchr(cImagePath, APE_FILENAME_SLASH) + 1;
-                    wcscpy_s(pNext, static_cast<size_t>(MAX_PATH - (pNext - cImagePath)), spImageFileUTFN);
-                    wcscpy_s(m_cImageFilename, MAX_PATH, cImagePath);
+                    wcscpy_s(pNext, static_cast<size_t>(APE_MAX_PATH - (pNext - cImagePath)), spImageFileUTFN);
+                    wcscpy_s(m_cImageFilename, APE_MAX_PATH, cImagePath);
                 }
                 else
                 {
-                    wcscpy_s(m_cImageFilename, MAX_PATH, spImageFileUTFN);
+                    wcscpy_s(m_cImageFilename, APE_MAX_PATH, spImageFileUTFN);
                 }
 
                 // this is a valid link file

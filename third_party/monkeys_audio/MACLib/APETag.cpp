@@ -89,7 +89,8 @@ int CAPETagField::SaveField(char * pBuffer, int nBytes)
     pBuffer += strlen(spFieldNameANSI) + 1;
     nBytes -= static_cast<int>(strlen(spFieldNameANSI)) + 1;
 
-    memcpy(pBuffer, m_spFieldValue, static_cast<size_t>(APE_MIN(m_nFieldValueBytes, nBytes)));
+    if (nBytes > 0)
+        memcpy(pBuffer, m_spFieldValue, static_cast<size_t>(APE_MIN(m_nFieldValueBytes, nBytes)));
 
     return GetFieldSize();
 }
@@ -299,10 +300,15 @@ int CAPETag::Analyze()
         snprintf(cTrack, 16, "%d", ID3Tag.Track);
         SetFieldString(APE_TAG_FIELD_TRACK, cTrack, false);
 
-        if ((ID3Tag.Genre == CAPETag::s_nID3GenreUndefined) || (ID3Tag.Genre >= CAPETag::s_nID3GenreCount))
+        if ((ID3Tag.Genre == CAPETag::s_nID3GenreUndefined) ||
+            (static_cast<int>(ID3Tag.Genre) >= CAPETag::s_nID3GenreCount))
+        {
             SetFieldString(APE_TAG_FIELD_GENRE, APE_TAG_GENRE_UNDEFINED);
+        }
         else
+        {
             SetFieldString(APE_TAG_FIELD_GENRE, CAPETag::s_aryID3GenreNames[ID3Tag.Genre]);
+        }
     }
 
     // try loading the APE tag
@@ -844,54 +850,73 @@ int CAPETag::SetFieldString(const str_utfn * pFieldName, const char * pFieldValu
 
 int CAPETag::SetFieldBinary(const str_utfn * pFieldName, const void * pFieldValue, intn nFieldBytes, int nFieldFlags)
 {
+    if (pFieldName == APE_NULL)
+        return APE_ERROR_UNDEFINED;
+
+    int nResult = APE_ERROR_UNDEFINED;
+
     if (!m_bAnalyzed) { Analyze(); }
-    if (pFieldName == APE_NULL) return APE_ERROR_UNDEFINED;
-    if (m_nFields >= m_nAllocatedFields)
-    {
-        const int nOriginalAllocatedFields = m_nAllocatedFields;
-        m_nAllocatedFields *= 2;
-        m_nAllocatedFields = APE_MAX(m_nAllocatedFields, 256);
-        CAPETagField ** paryFields = new CAPETagField * [static_cast<size_t>(m_nAllocatedFields)];
-        if (nOriginalAllocatedFields > 0)
-            memcpy(static_cast<void *>(paryFields), static_cast<const void *>(&m_aryFields[0]), sizeof(paryFields[0]) * static_cast<size_t>(nOriginalAllocatedFields));
-        APE_SAFE_ARRAY_DELETE(m_aryFields)
-        m_aryFields = paryFields;
-    }
 
     // check to see if we're trying to remove the field (by setting it to NULL or an empty string)
     const bool bRemoving = (pFieldValue == APE_NULL) || (nFieldBytes <= 0);
 
-    // get the index
-    int nFieldIndex = GetTagFieldIndex(pFieldName);
-    if (nFieldIndex != -1)
+    // stop adding fields at some sanity-check level instead of going forever
+    if (bRemoving || (m_nFields < 4096))
     {
-        // existing field
-
-        // fail if we're read-only (and not ignoring the read-only flag)
-        if (!m_bIgnoreReadOnly && (m_aryFields[nFieldIndex]->GetIsReadOnly()))
-            return APE_ERROR_UNDEFINED;
-
-        // erase the existing field
-        APE_SAFE_DELETE(m_aryFields[nFieldIndex])
-
-        if (bRemoving)
+        if (!bRemoving && (m_nFields >= m_nAllocatedFields))
         {
-            return RemoveField(nFieldIndex);
+            const int nOriginalAllocatedFields = m_nAllocatedFields;
+            m_nAllocatedFields *= 2;
+            m_nAllocatedFields = APE_MAX(m_nAllocatedFields, 256);
+            CAPETagField ** paryFields = new CAPETagField * [static_cast<size_t>(m_nAllocatedFields)];
+            memset(static_cast<void *>(paryFields), 0, static_cast<size_t>(m_nAllocatedFields) * sizeof(paryFields[0]));
+            if (nOriginalAllocatedFields > 0)
+                memcpy(static_cast<void *>(paryFields), static_cast<const void *>(&m_aryFields[0]), sizeof(paryFields[0]) * static_cast<size_t>(nOriginalAllocatedFields));
+            APE_SAFE_ARRAY_DELETE(m_aryFields)
+            m_aryFields = paryFields;
+        }
+
+        // get the index
+        int nFieldIndex = GetTagFieldIndex(pFieldName);
+        if (nFieldIndex != -1)
+        {
+            // existing field
+
+            // fail if we're read-only (and not ignoring the read-only flag)
+            if (!m_bIgnoreReadOnly && (m_aryFields[nFieldIndex]->GetIsReadOnly()))
+                return APE_ERROR_UNDEFINED;
+
+            // if we're removing, just do that and don't create the field below
+            if (bRemoving)
+                return RemoveField(nFieldIndex);
+
+            // erase the existing field
+            APE_SAFE_DELETE(m_aryFields[nFieldIndex])
+
+            // create the field and add it to the field array (we check against m_nFields and m_nAllocatedFields even though we don't really need to for the analyzer)
+            m_aryFields[nFieldIndex] = new CAPETagField(pFieldName, pFieldValue, static_cast<int>(nFieldBytes), nFieldFlags);
+            nResult = APE_ERROR_SUCCESS;
+        }
+        else
+        {
+            // remove a field that doesn't exist means we're already done
+            if (bRemoving)
+                return APE_ERROR_SUCCESS;
+
+            // add the field at the end
+            nFieldIndex = m_nFields;
+
+            // insert assuming there's room (and there always should be, but this keeps the analyzer happy)
+            if ((nFieldIndex >= 0) && (nFieldIndex < m_nAllocatedFields))
+            {
+                m_aryFields[nFieldIndex] = new CAPETagField(pFieldName, pFieldValue, static_cast<int>(nFieldBytes), nFieldFlags);
+                m_nFields++;
+                nResult = APE_ERROR_SUCCESS;
+            }
         }
     }
-    else
-    {
-        if (bRemoving)
-            return APE_ERROR_SUCCESS;
 
-        nFieldIndex = m_nFields;
-        m_nFields++;
-    }
-
-    // create the field and add it to the field array
-    m_aryFields[nFieldIndex] = new CAPETagField(pFieldName, pFieldValue, static_cast<int>(nFieldBytes), nFieldFlags);
-
-    return APE_ERROR_SUCCESS;
+    return nResult;
 }
 
 int CAPETag::RemoveField(int nIndex)
@@ -904,7 +929,9 @@ int CAPETag::RemoveField(int nIndex)
             m_aryFields[nIndex] = APE_NULL;
         }
 
-        memmove(static_cast<void *>(&m_aryFields[nIndex]), static_cast<void *>(&m_aryFields[static_cast<size_t>(nIndex) + 1]), (static_cast<size_t>(m_nAllocatedFields) - static_cast<size_t>(nIndex) - 1) * sizeof(m_aryFields[0]));
+        size_t nBytes = (static_cast<size_t>(m_nFields) - static_cast<size_t>(nIndex) - 1) * sizeof(m_aryFields[0]);
+        if (nBytes > 0)
+            memmove(static_cast<void *>(&m_aryFields[nIndex]), static_cast<void *>(&m_aryFields[static_cast<size_t>(nIndex) + 1]), nBytes);
         m_nFields--;
         return APE_ERROR_SUCCESS;
     }

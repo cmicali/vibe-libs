@@ -20,6 +20,7 @@ Warnings
 #pragma warning(disable: 4061)
 #pragma warning(disable: 4458)
 #pragma warning(disable: 4571)
+#pragma warning(disable: 4623) // needed to include <mutex>
 #pragma warning(disable: 4625)
 #pragma warning(disable: 4626)
 #pragma warning(disable: 4668)

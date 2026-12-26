@@ -462,15 +462,15 @@ int __stdcall CompressFileW2(const APE::str_utfn * pInputFilename, const APE::st
         if ((nHeaderBytes > APE_WAV_HEADER_OR_FOOTER_MAXIMUM_BYTES) ||
             (nTerminatingBytes > APE_WAV_HEADER_OR_FOOTER_MAXIMUM_BYTES))
         {
-            throw static_cast<intn>(APE_ERROR_INPUT_FILE_TOO_LARGE);
+            APE_THROW(APE_ERROR_INPUT_FILE_TOO_LARGE);
         }
 
         if ((spInputSource == APE_NULL) || (nResult != APE_ERROR_SUCCESS))
-            throw static_cast<intn>(nResult);
+            APE_THROW(nResult);
 
         // create the compressor
         spAPECompress.Assign(CreateIAPECompress());
-        if (spAPECompress == APE_NULL) throw static_cast<intn>(APE_ERROR_UNDEFINED);
+        if (spAPECompress == APE_NULL) APE_THROW(APE_ERROR_UNDEFINED);
 
         // set the threads
         spAPECompress->SetNumberOfThreads(nThreads);
@@ -480,7 +480,7 @@ int __stdcall CompressFileW2(const APE::str_utfn * pInputFilename, const APE::st
         if (spInputSource->GetUnknownLengthFile())
             nAudioBytes = APE_MAX_AUDIO_BYTES_UNKNOWN;
         if ((nAudioBytes <= 0) && (nAudioBytes != APE_MAX_AUDIO_BYTES_UNKNOWN))
-            throw static_cast<intn>(APE_ERROR_INPUT_FILE_TOO_SMALL);
+            APE_THROW(APE_ERROR_INPUT_FILE_TOO_SMALL);
 
         // get the header data
         if (nHeaderBytes > 0) spBuffer.AllocateArray(nHeaderBytes);
@@ -504,7 +504,7 @@ int __stdcall CompressFileW2(const APE::str_utfn * pInputFilename, const APE::st
             if (bUnknownLengthFile && (nRetVal == APE_ERROR_IO_READ))
                 break; // this means we reached the end of the file
             else if (nRetVal != APE_ERROR_SUCCESS)
-                throw(static_cast<intn>(nRetVal));
+                APE_THROW(nRetVal);
             nBytesLeft -= nBytesAdded;
 
             // update the progress
@@ -513,7 +513,7 @@ int __stdcall CompressFileW2(const APE::str_utfn * pInputFilename, const APE::st
 
             // process the kill flag
             if (spMACProgressHelper->ProcessKillFlag() != APE_ERROR_SUCCESS)
-                throw(static_cast<intn>(APE_ERROR_USER_STOPPED_PROCESSING));
+                APE_THROW(APE_ERROR_USER_STOPPED_PROCESSING);
         }
 
         // finalize the file
@@ -564,19 +564,19 @@ int __stdcall VerifyFileW2(const APE::str_utfn * pInputFilename, CAPEProgressCal
             // create decompress core
             int nFunctionRetVal = APE_ERROR_SUCCESS;
             spAPEDecompress.Assign(CreateIAPEDecompress(pInputFilename, &nFunctionRetVal, true, false, true));
-            if (spAPEDecompress == APE_NULL || nFunctionRetVal != APE_ERROR_SUCCESS) throw(static_cast<intn>(nFunctionRetVal));
+            if (spAPEDecompress == APE_NULL || nFunctionRetVal != APE_ERROR_SUCCESS) APE_THROW(nFunctionRetVal);
 
             // if we're an APL file, we need to slow verify since we're just a little chunk in a big file
             // in the past we would just check the whole file with a quick verify, but slow verify seems better in this case
             if (spAPEDecompress->GetInfo(IAPEDecompress::APE_INFO_APL))
-                throw(static_cast<intn>(APE_ERROR_UNSUPPORTED_FILE_TYPE));
+                APE_THROW(APE_ERROR_UNSUPPORTED_FILE_TYPE);
 
             // get info object from the decompress core
             const APE_FILE_INFO * pInfo = spAPEDecompress->GetFileInfo();
 
             // check version
             if ((pInfo->nVersionEncoder < 3980) || (pInfo->spAPEDescriptor == APE_NULL))
-                throw(static_cast<intn>(APE_ERROR_UNSUPPORTED_FILE_VERSION));
+                APE_THROW(APE_ERROR_UNSUPPORTED_FILE_VERSION);
 
             // set the threads
             spAPEDecompress->SetNumberOfThreads(nThreads);
@@ -603,7 +603,7 @@ int __stdcall VerifyFileW2(const APE::str_utfn * pInputFilename, CAPEProgressCal
             const APE_FILE_INFO * pInfo = spAPEDecompress->GetFileInfo();
 
             if ((pInfo->nVersionEncoder < 3980) || (pInfo->spAPEDescriptor == APE_NULL))
-                throw(static_cast<intn>(APE_ERROR_UNSUPPORTED_FILE_VERSION));
+                APE_THROW(APE_ERROR_UNSUPPORTED_FILE_VERSION);
 
             // read APE header
             CSmartPtr<unsigned char> spAPEHeader(pInfo->spAPEDescriptor->nHeaderBytes);
@@ -640,7 +640,7 @@ int __stdcall VerifyFileW2(const APE::str_utfn * pInputFilename, CAPEProgressCal
             {
                 const int64 nBytesToRead = APE_MIN<int64>(16384, nBytesLeft);
                 if (pIO->Read(spBuffer, nBytesToRead, &nBytesRead) != APE_ERROR_SUCCESS)
-                    throw(static_cast<intn>(APE_ERROR_IO_READ));
+                    APE_THROW(APE_ERROR_IO_READ);
 
                 MD5Helper.AddData(spBuffer, nBytesRead);
                 spMACProgressHelper->UpdateProgress(nBytesLeftOriginal - nBytesLeft);
@@ -648,11 +648,11 @@ int __stdcall VerifyFileW2(const APE::str_utfn * pInputFilename, CAPEProgressCal
                 nBytesLeft -= nBytesRead;
 
                 if (spMACProgressHelper->ProcessKillFlag() != APE_ERROR_SUCCESS)
-                    throw(static_cast<intn>(APE_ERROR_USER_STOPPED_PROCESSING));
+                    APE_THROW(APE_ERROR_USER_STOPPED_PROCESSING);
             }
 
             if (nBytesLeft != 0)
-                throw(static_cast<intn>(APE_ERROR_IO_READ));
+                APE_THROW(APE_ERROR_IO_READ);
 
             // add the header and seek table
             MD5Helper.AddData(spAPEHeader, pInfo->spAPEDescriptor->nHeaderBytes);
@@ -738,7 +738,7 @@ int DecompressCore(const APE::str_utfn * pInputFilename, const APE::str_utfn * p
         {
             spAPEDecompress.Assign(CreateIAPEDecompress(pInputFilename, &nFunctionRetVal, true, true, false));
         }
-        if (spAPEDecompress == APE_NULL || nFunctionRetVal != APE_ERROR_SUCCESS) throw(static_cast<intn>(nFunctionRetVal));
+        if (spAPEDecompress == APE_NULL || nFunctionRetVal != APE_ERROR_SUCCESS) APE_THROW(nFunctionRetVal);
 
         // set the threads
         spAPEDecompress->SetNumberOfThreads(nThreads);
@@ -748,7 +748,7 @@ int DecompressCore(const APE::str_utfn * pInputFilename, const APE::str_utfn * p
 
         // allocate space for the header
         spTempBuffer.AllocateArray(spAPEDecompress->GetInfo(IAPEDecompress::APE_INFO_WAV_HEADER_BYTES));
-        if (spTempBuffer == APE_NULL) throw(static_cast<intn>(APE_ERROR_INSUFFICIENT_MEMORY));
+        if (spTempBuffer == APE_NULL) APE_THROW(APE_ERROR_INSUFFICIENT_MEMORY);
 
         // get the header
         const int64 nHeaderBytes = spAPEDecompress->GetInfo(IAPEDecompress::APE_INFO_WAV_HEADER_BYTES);
@@ -772,7 +772,7 @@ int DecompressCore(const APE::str_utfn * pInputFilename, const APE::str_utfn * p
                 (spAPEDecompress->GetInfo(IAPEDecompress::APE_INFO_COMPRESSION_LEVEL) == nCompressionLevel) &&
                 (spAPEDecompress->GetInfo(IAPEDecompress::APE_INFO_APL) == false))
             {
-                throw(static_cast<intn>(APE_ERROR_SKIPPED));
+                APE_THROW(APE_ERROR_SKIPPED);
             }
 
             // flags
@@ -793,7 +793,7 @@ int DecompressCore(const APE::str_utfn * pInputFilename, const APE::str_utfn * p
 
         // allocate space for decompression
         spTempBuffer.AllocateArray(spAPEDecompress->GetInfo(IAPEDecompress::APE_INFO_BLOCK_ALIGN) * APE_BLOCKS_PER_DECODE);
-        if (spTempBuffer == APE_NULL) throw(static_cast<intn>(APE_ERROR_INSUFFICIENT_MEMORY));
+        if (spTempBuffer == APE_NULL) APE_THROW(APE_ERROR_INSUFFICIENT_MEMORY);
 
         int64 nBlocksLeft = static_cast<intn>(spAPEDecompress->GetInfo(IAPEDecompress::APE_DECOMPRESS_TOTAL_BLOCKS));
 
@@ -810,7 +810,7 @@ int DecompressCore(const APE::str_utfn * pInputFilename, const APE::str_utfn * p
             int64 nBlocksDecoded = -1;
             const int nResult = spAPEDecompress->GetData(spTempBuffer, APE_BLOCKS_PER_DECODE, &nBlocksDecoded, &Processing);
             if (nResult != APE_ERROR_SUCCESS)
-                throw(static_cast<intn>(nResult));
+                APE_THROW(nResult);
 
             // handle the output
             if (nOutputMode == APE_DECODER_OUTPUT_WAV)
@@ -822,7 +822,7 @@ int DecompressCore(const APE::str_utfn * pInputFilename, const APE::str_utfn * p
                 const int64 nBytesToWrite = nBlocksDecoded * spAPEDecompress->GetInfo(IAPEDecompress::APE_INFO_BLOCK_ALIGN);
                 const int nWriteResult = spioOutput->Write(spTempBuffer, nBytesToWrite);
                 if (nWriteResult != APE_ERROR_SUCCESS)
-                    throw(static_cast<intn>(APE_ERROR_IO_WRITE));
+                    APE_THROW(APE_ERROR_IO_WRITE);
             }
             else if (nOutputMode == APE_DECODER_OUTPUT_APE)
             {
@@ -835,7 +835,7 @@ int DecompressCore(const APE::str_utfn * pInputFilename, const APE::str_utfn * p
             // update progress and kill flag
             spMACProgressHelper->UpdateProgress();
             if (spMACProgressHelper->ProcessKillFlag() != APE_ERROR_SUCCESS)
-                throw(static_cast<intn>(APE_ERROR_USER_STOPPED_PROCESSING));
+                APE_THROW(APE_ERROR_USER_STOPPED_PROCESSING);
         }
 
         // terminate the output
@@ -845,13 +845,13 @@ int DecompressCore(const APE::str_utfn * pInputFilename, const APE::str_utfn * p
             if (spAPEDecompress->GetInfo(IAPEDecompress::APE_INFO_WAV_TERMINATING_BYTES) > 0)
             {
                 spTempBuffer.AllocateArray(spAPEDecompress->GetInfo(IAPEDecompress::APE_INFO_WAV_TERMINATING_BYTES));
-                if (spTempBuffer == APE_NULL) throw(static_cast<intn>(APE_ERROR_INSUFFICIENT_MEMORY));
+                if (spTempBuffer == APE_NULL) APE_THROW(APE_ERROR_INSUFFICIENT_MEMORY);
                 APE_THROW_ON_ERROR(spAPEDecompress->GetInfo(IAPEDecompress::APE_INFO_WAV_TERMINATING_DATA, APE_POINTER_TO_INT64(spTempBuffer.GetPtr()), spAPEDecompress->GetInfo(IAPEDecompress::APE_INFO_WAV_TERMINATING_BYTES)))
 
                 const int64 nBytesToWrite = spAPEDecompress->GetInfo(IAPEDecompress::APE_INFO_WAV_TERMINATING_BYTES);
                 const int nResult = spioOutput->Write(spTempBuffer, nBytesToWrite);
                 if (nResult != APE_ERROR_SUCCESS)
-                    throw(static_cast<intn>(APE_ERROR_IO_WRITE));
+                    APE_THROW(APE_ERROR_IO_WRITE);
             }
         }
         else if (nOutputMode == APE_DECODER_OUTPUT_APE)
@@ -866,7 +866,7 @@ int DecompressCore(const APE::str_utfn * pInputFilename, const APE::str_utfn * p
             if (nTerminatingBytes > 0)
             {
                 spTempBuffer.AllocateArray(nTerminatingBytes);
-                if (spTempBuffer == APE_NULL) throw(static_cast<intn>(APE_ERROR_INSUFFICIENT_MEMORY));
+                if (spTempBuffer == APE_NULL) APE_THROW(APE_ERROR_INSUFFICIENT_MEMORY);
 
                 APE_THROW_ON_ERROR(spAPEDecompress->GetInfo(IAPEDecompress::APE_INFO_WAV_TERMINATING_DATA, APE_POINTER_TO_INT64(spTempBuffer.GetPtr()), nTerminatingBytes))
 
