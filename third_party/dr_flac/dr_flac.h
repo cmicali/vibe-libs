@@ -6902,11 +6902,13 @@ static drflac_bool32 drflac__read_and_decode_metadata(drflac_read_proc onRead, d
     /* We'll be doing some memory allocations here against untrusted data. We'll do a basic validation check that they don't exceed the size of the file. */
     if (onTell != NULL && onSeek != NULL) {
         if (onSeek(pUserData, 0, DRFLAC_SEEK_END)) {
-            if (onTell(pUserData, &fileSize)) {
+            if (onTell(pUserData, &fileSize) && fileSize >= 0) {
                 hasKnownFileSize = DRFLAC_TRUE;
             }
 
-            onSeek(pUserData, (int)runningFilePos, DRFLAC_SEEK_SET);    /* Safe cast because runningFilePos is 42 plus the size of any ID3 tags at this point. */
+            if (runningFilePos > 0x7FFFFFFF || !onSeek(pUserData, (int)runningFilePos, DRFLAC_SEEK_SET)) {
+                return DRFLAC_FALSE;
+            }
         }
     }
 
@@ -6919,11 +6921,10 @@ static drflac_bool32 drflac__read_and_decode_metadata(drflac_read_proc onRead, d
             return DRFLAC_FALSE;
         }
 
-        if (hasKnownFileSize && (blockSize > ((drflac_uint64)fileSize - runningFilePos))) {
+        runningFilePos += 4;
+        if (hasKnownFileSize && (runningFilePos > (drflac_uint64)fileSize || blockSize > (drflac_uint64)fileSize - runningFilePos)) {
             return DRFLAC_FALSE;    /* Block size exceeds the size of the file. */
         }
-
-        runningFilePos += 4;
 
         metadata.type = blockType;
         metadata.rawDataSize = 0;
@@ -6962,6 +6963,14 @@ static drflac_bool32 drflac__read_and_decode_metadata(drflac_read_proc onRead, d
 
             case DRFLAC_METADATA_BLOCK_TYPE_SEEKTABLE:
             {
+                /* Ignore a partial seek table, but consume its entire block before reading the next header. */
+                if ((blockSize % DRFLAC_SEEKPOINT_SIZE_IN_BYTES) != 0) {
+                    if (onMeta != NULL && !onSeek(pUserData, blockSize, DRFLAC_SEEK_CUR)) {
+                        return DRFLAC_FALSE;
+                    }
+                    break;
+                }
+
                 seektablePos  = runningFilePos;
                 seektableSize = blockSize;
 

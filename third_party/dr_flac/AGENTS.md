@@ -16,6 +16,8 @@ Damage handling covers undefined arithmetic in side channels and metadata, inval
 
 A CUESHEET block's raw data is freed after the metadata callback, which reads it, not before. A VORBIS_COMMENT block too short to hold its counts is skipped, not the stream refused.
 
+The metadata reader takes the length and seek checks from [upstream](https://github.com/mackron/dr_libs/commit/cf6c28fe). It counts the four header bytes before checking what fits. When a seek table ends partway through an entry, it skips the whole table and keeps the next block aligned. It keeps the offset of any leading ID3 tags.
+
 Unknown-length streams use `drflac__find_unknown_total_pcm_frame_count` at open. It finds the end of the last valid frame by searching backward from the tail. The search window doubles after a miss. This supplies the nonzero length Vibe's `AudioPlayer` requires and permits bisection seeks. A STREAMINFO allowing no block is not searched.
 
 Rice partition orders above 8 are accepted in decoding, skipping, and the 33-bit side channel. Only the streamable subset limits them (RFC 9639 sections 7 and 9.2.7). The seek fast path keeps its distance at 64 bits. A jump of 2^32 PCM frames or more must not wrap into the current frame.
