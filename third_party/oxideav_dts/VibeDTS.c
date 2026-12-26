@@ -123,6 +123,7 @@ struct VibeDTS {
     void *user;
     int64_t offset, position, length, packet;
     Header header;
+    unsigned stride;
     uint8_t data[MaxPacket];
     Channel channel[MaxChannels];
     History history[MaxChannels];
@@ -224,6 +225,12 @@ static bool sideInfo(Bits *b, const Header *h, Channel *c, unsigned groups) {
     return !b->failed;
 }
 
+// Prediction and reconstruction each use signed 24-bit subband samples.
+// A peak that exceeds either limit must not feed back into the next sample.
+static double limit24(double x) {
+    return x < -8388608 ? -8388608 : x > 8388607 ? 8388607 : x;
+}
+
 static bool lowBand(Bits *b, const Header *h, Channel *c, History *history, unsigned j, unsigned group) {
     Band *band = &c->band[j];
     unsigned bits = band->bits;
@@ -251,12 +258,13 @@ static bool lowBand(Bits *b, const Header *h, Channel *c, History *history, unsi
     if (book) factor *= c->adjustment[bits];
     double *past = history->past[j];
     for (int i = 0; i < 8; i++) {
-        double value = factor * values[i];
+        double value = limit24(factor * values[i]);
         if (band->prediction >= 0) {
             const int16_t *coeff = ADPCM_VQ_TABLE[band->prediction];
-            for (int k = 0; k < 4; k++) value += coeff[k] / 8192.0 * past[k];
+            double prediction = 0;
+            for (int k = 0; k < 4; k++) prediction += coeff[k] / 8192.0 * past[k];
+            value = limit24(value + limit24(prediction));
         }
-        if (!isfinite(value) || fabs(value) > 1e10) return false;
         memmove(past + 1, past, 3 * sizeof(double));
         past[0] = value;
         c->samples[group * 8 + i][j] = value;
@@ -365,9 +373,27 @@ static bool subframe(VibeDTS *d, Bits *b, const Header *h, unsigned *block) {
     return !b->failed;
 }
 
+// A DTS-HD stream can put an extension substream after each Core packet.
+// Read just its size (ETSI TS 102 114, section 7.4.1). Zero means plain Core.
+static int extensionSize(VibeDTSReadBytes read, void *user, int64_t offset) {
+    uint8_t data[10];
+    if (!read(user, offset, data, sizeof data)) return -1;
+    Bits b = {.bytes = data, .left = sizeof data};
+    if (take(&b, 16) != 0x6458 || take(&b, 16) != 0x2025) return 0;
+    take(&b, 10); // user data and substream index
+    unsigned width = take(&b, 1) ? 12 : 8;
+    unsigned header = take(&b, width) + 1;
+    unsigned bytes = take(&b, width + 8) + 1;
+    if (header < sizeof data || bytes < header) return -1;
+    return (int)bytes;
+}
+
 static bool decode(VibeDTS *d, int64_t packet) {
     const Header *first = &d->header;
-    if (!d->read(d->user, d->offset + packet * first->bytes, d->data, first->bytes)) return false;
+    int64_t offset = d->offset + packet * d->stride;
+    if (packet && d->stride != first->bytes &&
+        extensionSize(d->read, d->user, offset + first->bytes) != (int)(d->stride - first->bytes)) return false;
+    if (!d->read(d->user, offset, d->data, first->bytes)) return false;
     Bits b = start(d->data, first->bytes);
     Header h;
     if (!parseHeader(&b, &h) || h.bytes != first->bytes || h.rate != first->rate ||
@@ -390,7 +416,10 @@ VibeDTS *VibeDTSOpen(VibeDTSReadBytes read, void *user, int64_t offset, int64_t 
     Bits b = start(head, sizeof head);
     Header h;
     if (!parseHeader(&b, &h) || size < h.bytes) return NULL;
-    int64_t packets = size / h.bytes;
+    int extension = size - h.bytes >= 10 ? extensionSize(read, user, offset + h.bytes) : 0;
+    if (extension < 0 || size - h.bytes < extension) return NULL;
+    unsigned stride = h.bytes + (unsigned)extension;
+    int64_t packets = size / stride;
     unsigned frames = h.blocks * Bands;
     if (packets > INT64_MAX / frames) return NULL;
     VibeDTS *d = calloc(1, sizeof *d);
@@ -400,6 +429,7 @@ VibeDTS *VibeDTSOpen(VibeDTSReadBytes read, void *user, int64_t offset, int64_t 
     d->offset = offset;
     d->length = packets * frames;
     d->header = h;
+    d->stride = stride;
     for (int i = 0; i < Bands; i++) {
         for (int j = 0; j < Bands; j++) {
             d->cosine[i][j] = 0.25 * cos((2 * i + 1) * (2 * j + 1) * M_PI / 128);
@@ -410,7 +440,7 @@ VibeDTS *VibeDTSOpen(VibeDTSReadBytes read, void *user, int64_t offset, int64_t 
         return NULL;
     }
     static const unsigned masks[] = {4, 3, 3, 3, 3, 7, 0x103, 0x107, 0x33, 0x37};
-    *info = (VibeDTSInfo){h.rate, h.channels + !!h.lfe, masks[h.mode] | (h.lfe ? 8 : 0), h.bytes, frames, d->length};
+    *info = (VibeDTSInfo){h.rate, h.channels + !!h.lfe, masks[h.mode] | (h.lfe ? 8 : 0), stride, frames, d->length};
     return d;
 }
 

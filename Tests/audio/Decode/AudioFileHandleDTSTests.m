@@ -76,6 +76,45 @@ static NSData *VibePackDTS(NSData *stream, unsigned width, BOOL little) {
     [NSFileManager.defaultManager removeItemAtURL:wav error:NULL];
 }
 
+- (void)testLoudPredictedTonesKeepTheirPeaks {
+    NSError *error = nil;
+    AudioFileHandle *file = [[AudioFileHandle alloc] initForReading:VibeDecodeFixture(@"DTS", @"peak.dts") error:&error];
+    XCTAssertNotNil(file, @"%@", error);
+    if (!file) return;
+    AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat frameCapacity:1024];
+    XCTAssertTrue([file readIntoBuffer:buffer error:&error], @"%@", error);
+    XCTAssertEqual(buffer.frameLength, 1024u);
+    // The reference decode gives 0.805805 here. Unlimited prediction gives 0.863883.
+    if (buffer.frameLength == 1024) XCTAssertEqualWithAccuracy(buffer.floatChannelData[0][565], 0.805805f, 0.00001);
+}
+
+- (void)testFixedSizeHDExtensionsLeaveTheCorePlayable {
+    NSData *core = [NSData dataWithContentsOfURL:VibeDecodeFixture(@"DTS", @"tones.dts")];
+    NSMutableData *packets = [NSMutableData data];
+    // A 16-byte extension header describes 32 bytes that the Core reader skips.
+    uint8_t extension[32] = {0x64, 0x58, 0x20, 0x25, 0, 0x01, 0xe0, 0x03, 0xe0};
+    for (NSUInteger i = 0; i + 1792 <= core.length; i += 1792) {
+        [packets appendBytes:(const uint8_t *)core.bytes + i length:1792];
+        [packets appendBytes:extension length:sizeof extension];
+    }
+    NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:
+            [NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"dts"]]];
+    NSError *error = nil;
+    XCTAssertTrue([packets writeToURL:url options:0 error:&error], @"%@", error);
+    AudioFileHandle *file = [[AudioFileHandle alloc] initForReading:url error:&error];
+    XCTAssertNotNil(file, @"%@", error);
+    if (file) {
+        XCTAssertEqual(file.fileFormat.streamDescription->mBytesPerPacket, 1824u);
+        XCTAssertEqual(file.length, 6144);
+        XCTAssertTrue([file seekToFrame:2234 error:&error], @"%@", error);
+        AVAudioPCMBuffer *out = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat frameCapacity:1];
+        XCTAssertTrue([file readIntoBuffer:out error:&error], @"%@", error);
+        XCTAssertEqual(out.frameLength, 1u);
+        if (out.frameLength) XCTAssertEqualWithAccuracy(out.floatChannelData[0][0], 0.202262f, 0.00001);
+    }
+    [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
+}
+
 - (void)testBadSecondPacketStopsBeforeItCanPlayAsPCM {
     NSMutableData *stream = [NSMutableData dataWithContentsOfURL:VibeDecodeFixture(@"DTS", @"tones.dts")];
     [stream resetBytesInRange:NSMakeRange(1792, 4)];
