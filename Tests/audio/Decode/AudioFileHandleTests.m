@@ -125,6 +125,33 @@ static int VibeDescriptorsOpenOn(NSURL *url) {
     }
 }
 
+- (void)testDTSInStereoPCMWAVIsRefused {
+    // The same DTS core frame header in 14- and 16-bit words, in both byte orders.
+    const uint8_t headers[][10] = {
+        {0xff, 0x1f, 0x00, 0xe8, 0xf1, 0x07, 0xdf, 0xfc, 0x98, 0xfc},
+        {0x1f, 0xff, 0xe8, 0x00, 0x07, 0xf1, 0xfc, 0xdf, 0xfc, 0x98},
+        {0xfe, 0x7f, 0x01, 0x80, 0x7c, 0xfc, 0xf2, 0xdf, 0xc0, 0x62},
+        {0x7f, 0xfe, 0x80, 0x01, 0xfc, 0x7c, 0xdf, 0xf2, 0x62, 0xc0},
+    };
+    for (NSUInteger i = 0; i < sizeof headers / sizeof headers[0]; i++) {
+        NSMutableData *payload = [NSMutableData dataWithLength:4096];
+        [payload replaceBytesInRange:NSMakeRange(0, sizeof headers[i]) withBytes:headers[i]];
+        NSURL *url = VibeWriteWAV([self.fixtureDirectory URLByAppendingPathComponent:@"track.wav"],
+                                  payload, 44100, 2, 16, (uint32_t)payload.length);
+        XCTAssertNotNil(url);
+        NSError *error = nil;
+        XCTAssertNil([[AudioFileHandle alloc] initForReading:url error:&error], @"header %lu", (unsigned long)i);
+        XCTAssertEqual(error.code, kAudioFileUnsupportedDataFormatError);
+    }
+}
+
+- (void)testDTSMagicWithoutTheSyncExtensionStillPlaysAsPCM {
+    const uint8_t samples[] = {0xff, 0x1f, 0x00, 0xe8, 0, 0, 0, 0, 0, 0, 0, 0};
+    NSURL *url = VibeWriteWAV([self.fixtureDirectory URLByAppendingPathComponent:@"DTS.wav"],
+                              [NSData dataWithBytes:samples length:sizeof samples], 44100, 2, 16, sizeof samples);
+    XCTAssertEqual([self open:url].length, 3);
+}
+
 - (void)testMissingPathIsRefusedWithAPOSIXError {
     NSURL *url = [self.fixtureDirectory URLByAppendingPathComponent:@"missing.wav"];
     NSError *error = nil;
