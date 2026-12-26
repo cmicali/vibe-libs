@@ -17,7 +17,7 @@ Fixes:
 - An AIFF's SSND offset and block size fields were counted as audio. Forward seeks landed late in any AIFF with a chunk after SSND.
 - AIFF-C A-law and mu-law bytes were shifted as signed 8-bit samples.
 - Unsigned 8-bit silence converted to 1/255.
-- A COMM, fact, or ds64 count was trusted past the data.
+- A COMM, fact, or ds64 count was trusted past the data. For RF64, only ADPCM uses the ds64 frame count. Some recorders set it too low (upstream `e586ef3b`, fork `1d53090`).
 - PCM seeks were placed from the frame count less the bytes remaining. A seek past 2 GB stepped in `INT_MAX` bytes, a partial frame each.
 - Data sizes of 0, 0xFFFFFFFF, or wrapped past 4 GB. The 0xFFFFFFFF recount reads from the end of the file.
 - An IMA ADPCM block cut short was counted by bytes, not groups. An MS ADPCM one was counted by a whole header however little of it was there.
