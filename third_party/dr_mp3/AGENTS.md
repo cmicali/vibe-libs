@@ -15,6 +15,7 @@ Vibe calls only its frame decoder (`drmp3dec_*`). `audio/Decode`'s `AudioFileHan
 - MPEG-1 Layer III's private bits are no longer read as the first granule's scfsi.
 - The 8 kHz row of `g_scf_mixed` (MPEG 2.5 mixed blocks) uses long bands 0–5 and short bands 3–12. Upstream's row reordered 600 lines, 24 floats past the granule, and scaled three bands by an earlier granule's scalefactors.
 - In a mixed block, each short window has its own intensity stereo bound, as ISO/IEC 11172-3 specifies. Upstream gave all three windows the highest one, and ISO's l3_10203 stream was off by up to 2.6e-4.
+- The decoder clears the stereo positions and synthesis workspace before reuse. Layer III Huffman lookahead reads zeros beyond the available bytes and stops decoding pairs past the granule's bit count. These changes come from dr_libs `c2d31fed` and minimp3 `19ff674d` and `601b520c`, adapted in the fork through `c366e6f`.
 
 The branch also carries upstream pull requests for the `drmp3` API, which Vibe does not call.
 

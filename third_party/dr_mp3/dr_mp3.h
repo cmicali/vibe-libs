@@ -1356,16 +1356,21 @@ static void drmp3_L3_huffman(float *dst, drmp3_bs *bs, const drmp3_L3_gr_info *g
 
 #define DRMP3_PEEK_BITS(n)    (bs_cache >> (32 - (n)))
 #define DRMP3_FLUSH_BITS(n)   { bs_cache <<= (n); bs_sh += (n); }
-#define DRMP3_CHECK_BITS      while (bs_sh >= 0) { bs_cache |= (drmp3_uint32)*bs_next_ptr++ << bs_sh; bs_sh -= 8; }
-#define DRMP3_BSPOS           ((bs_next_ptr - bs->buf)*8 - 24 + bs_sh)
+#define DRMP3_CHECK_BITS      while (bs_sh >= 0) { if (bs_next < bs_end) bs_cache |= (drmp3_uint32)bs->buf[bs_next] << bs_sh; bs_next++; bs_sh -= 8; }
+#define DRMP3_BSPOS           (bs_next*8 - 24 + bs_sh)
 
     float one = 0.0f;
     int ireg = 0, big_val_cnt = gr_info->big_values;
     const drmp3_uint8 *sfb = gr_info->sfbtab;
-    const drmp3_uint8 *bs_next_ptr = bs->buf + bs->pos/8;
-    drmp3_uint32 bs_cache = (((bs_next_ptr[0]*256u + bs_next_ptr[1])*256u + bs_next_ptr[2])*256u + bs_next_ptr[3]) << (bs->pos & 7);
+    int bs_next = bs->pos/8, bs_end = bs->limit/8;
+    drmp3_uint32 bs_cache = 0;
     int pairs_to_decode, np, bs_sh = (bs->pos & 7) - 8;
-    bs_next_ptr += 4;
+    int i;
+
+    /* Lookahead past the last byte is zero. Keep counting bits without forming a pointer past the buffer. */
+    for (i = 0; i < 4; i++, bs_next++)
+        bs_cache = (bs_cache << 8) | (bs_next < bs_end ? bs->buf[bs_next] : 0);
+    bs_cache <<= (bs->pos & 7);
 
     while (big_val_cnt > 0)
     {
@@ -1384,6 +1389,8 @@ static void drmp3_L3_huffman(float *dst, drmp3_bs *bs, const drmp3_L3_gr_info *g
                 {
                     int j, w = 5;
                     int leaf = codebook[DRMP3_PEEK_BITS(w)];
+                    if (DRMP3_BSPOS > layer3gr_limit)
+                        goto done;
                     while (leaf < 0)
                     {
                         DRMP3_FLUSH_BITS(w);
@@ -1421,6 +1428,8 @@ static void drmp3_L3_huffman(float *dst, drmp3_bs *bs, const drmp3_L3_gr_info *g
                 {
                     int j, w = 5;
                     int leaf = codebook[DRMP3_PEEK_BITS(w)];
+                    if (DRMP3_BSPOS > layer3gr_limit)
+                        goto done;
                     while (leaf < 0)
                     {
                         DRMP3_FLUSH_BITS(w);
@@ -1465,6 +1474,7 @@ static void drmp3_L3_huffman(float *dst, drmp3_bs *bs, const drmp3_L3_gr_info *g
         DRMP3_CHECK_BITS;
     }
 
+done:
     bs->pos = layer3gr_limit;
 }
 
@@ -2238,6 +2248,7 @@ static void drmp3d_synth_granule(float *qmf_state, float *grbuf, int nbands, int
     }
 
     DRMP3_COPY_MEMORY(lins, qmf_state, sizeof(float)*15*64);
+    DRMP3_ZERO_MEMORY(lins + 15*64, sizeof(float)*nbands*64);
 
     for (i = 0; i < nbands; i += 2)
     {
@@ -2320,6 +2331,9 @@ DRMP3_API int drmp3dec_decode_frame(drmp3dec *dec, const drmp3_uint8 *mp3, int m
     const drmp3_uint8 *hdr;
     drmp3_bs bs_frame[1];
 
+    DRMP3_ZERO_MEMORY(dec->scratch.ist_pos, sizeof(dec->scratch.ist_pos));
+    info->layer = 0;
+
     if (mp3_bytes > 4 && dec->header[0] == 0xff && drmp3_hdr_compare(dec->header, mp3))
     {
         frame_size = drmp3_hdr_frame_bytes(mp3, dec->free_format_bytes) + drmp3_hdr_padding(mp3);
@@ -2366,7 +2380,7 @@ DRMP3_API int drmp3dec_decode_frame(drmp3dec *dec, const drmp3_uint8 *mp3, int m
         {
             for (igr = 0; igr < (DRMP3_HDR_TEST_MPEG1(hdr) ? 2 : 1); igr++, pcm = DRMP3_OFFSET_PTR(pcm, sizeof(drmp3d_sample_t)*576*info->channels))
             {
-                DRMP3_ZERO_MEMORY(dec->scratch.grbuf[0], 576*2*sizeof(float));
+                DRMP3_ZERO_MEMORY(dec->scratch.grbuf, sizeof(dec->scratch.grbuf));
                 drmp3_L3_decode(dec, &dec->scratch, dec->scratch.gr_info + igr*info->channels, info->channels);
                 drmp3d_synth_granule(dec->qmf_state, dec->scratch.grbuf[0], 18, info->channels, (drmp3d_sample_t*)pcm, dec->scratch.syn[0]);
             }
@@ -2385,7 +2399,7 @@ DRMP3_API int drmp3dec_decode_frame(drmp3dec *dec, const drmp3_uint8 *mp3, int m
 
         drmp3_L12_read_scale_info(hdr, bs_frame, sci);
 
-        DRMP3_ZERO_MEMORY(dec->scratch.grbuf[0], 576*2*sizeof(float));
+        DRMP3_ZERO_MEMORY(dec->scratch.grbuf, sizeof(dec->scratch.grbuf));
         for (i = 0, igr = 0; igr < 3; igr++)
         {
             if (12 == (i += drmp3_L12_dequantize_granule(dec->scratch.grbuf[0] + i, bs_frame, sci, info->layer | 1)))
@@ -2393,7 +2407,7 @@ DRMP3_API int drmp3dec_decode_frame(drmp3dec *dec, const drmp3_uint8 *mp3, int m
                 i = 0;
                 drmp3_L12_apply_scf_384(sci, sci->scf + igr, dec->scratch.grbuf[0]);
                 drmp3d_synth_granule(dec->qmf_state, dec->scratch.grbuf[0], 12, info->channels, (drmp3d_sample_t*)pcm, dec->scratch.syn[0]);
-                DRMP3_ZERO_MEMORY(dec->scratch.grbuf[0], 576*2*sizeof(float));
+                DRMP3_ZERO_MEMORY(dec->scratch.grbuf, sizeof(dec->scratch.grbuf));
                 pcm = DRMP3_OFFSET_PTR(pcm, sizeof(drmp3d_sample_t)*384*info->channels);
             }
             if (bs_frame->pos > bs_frame->limit)
