@@ -45,7 +45,10 @@ int WavpackSeekSample64 (WavpackContext *wpc, int64_t sample)
     int stream_index = 0;
     int32_t *buffer;
 
-    if (wpc->total_samples == -1 || sample >= wpc->total_samples ||
+    if (wpc->seek_failure)
+        return FALSE;
+
+    if (sample < 0 || wpc->total_samples == -1 || sample >= wpc->total_samples ||
         !wpc->reader->can_seek (wpc->wv_in) || (wpc->open_flags & OPEN_STREAMING) ||
         (wpc->wvc_flag && !wpc->reader->can_seek (wpc->wvc_in)))
             return FALSE;
@@ -74,14 +77,18 @@ int WavpackSeekSample64 (WavpackContext *wpc, int64_t sample)
             free_streams (wpc);
             wpc->filepos = find_sample (wpc, wpc->wv_in, wpc->filepos, sample);
 
-            if (wpc->filepos == -1)
+            if (wpc->filepos == -1) {
+                wpc->seek_failure = TRUE;
                 return FALSE;
+            }
 
             if (wpc->wvc_flag) {
                 wpc->file2pos = find_sample (wpc, wpc->wvc_in, 0, sample);
 
-                if (wpc->file2pos == -1)
+                if (wpc->file2pos == -1) {
+                    wpc->seek_failure = TRUE;
                     return FALSE;
+                }
             }
     }
 
@@ -91,6 +98,7 @@ int WavpackSeekSample64 (WavpackContext *wpc, int64_t sample)
         WavpackLittleEndianToNative (&wps->wphdr, WavpackHeaderFormat);
 
         if ((wps->wphdr.ckSize & 1) || wps->wphdr.ckSize < 24 || wps->wphdr.ckSize >= 1024 * 1024) {
+            wpc->seek_failure = TRUE;
             free_streams (wpc);
             return FALSE;
         }
@@ -100,6 +108,7 @@ int WavpackSeekSample64 (WavpackContext *wpc, int64_t sample)
 
         if (wpc->reader->read_bytes (wpc->wv_in, wps->blockbuff + sizeof (WavpackHeader), wps->wphdr.ckSize - 24) !=
             wps->wphdr.ckSize - 24) {
+                wpc->seek_failure = TRUE;
                 free_streams (wpc);
                 return FALSE;
         }
@@ -121,6 +130,7 @@ int WavpackSeekSample64 (WavpackContext *wpc, int64_t sample)
             WavpackLittleEndianToNative (&wps->wphdr, WavpackHeaderFormat);
 
             if ((wps->wphdr.ckSize & 1) || wps->wphdr.ckSize < 24 || wps->wphdr.ckSize >= 1024 * 1024) {
+                wpc->seek_failure = TRUE;
                 free_streams (wpc);
                 return FALSE;
             }
@@ -130,6 +140,7 @@ int WavpackSeekSample64 (WavpackContext *wpc, int64_t sample)
 
             if (wpc->reader->read_bytes (wpc->wvc_in, wps->block2buff + sizeof (WavpackHeader), wps->wphdr.ckSize - 24) !=
                 wps->wphdr.ckSize - 24) {
+                    wpc->seek_failure = TRUE;
                     free_streams (wpc);
                     return FALSE;
             }
@@ -146,6 +157,7 @@ int WavpackSeekSample64 (WavpackContext *wpc, int64_t sample)
         }
 
         if (!wps->init_done && !unpack_init (wpc, stream_index)) {
+            wpc->seek_failure = TRUE;
             free_streams (wpc);
             return FALSE;
         }
@@ -157,6 +169,7 @@ int WavpackSeekSample64 (WavpackContext *wpc, int64_t sample)
         if (++stream_index == wpc->num_streams) {
 
             if (wpc->num_streams == wpc->max_streams) {
+                wpc->seek_failure = TRUE;
                 free_streams (wpc);
                 return FALSE;
             }
@@ -168,6 +181,7 @@ int WavpackSeekSample64 (WavpackContext *wpc, int64_t sample)
             bcount = read_next_header (wpc->reader, wpc->wv_in, &wps->wphdr);
 
             if (bcount == (uint32_t) -1) {
+                wpc->seek_failure = TRUE;
                 free_streams (wpc);
                 return FALSE;
             }
@@ -177,6 +191,7 @@ int WavpackSeekSample64 (WavpackContext *wpc, int64_t sample)
 
             if (wpc->reader->read_bytes (wpc->wv_in, wps->blockbuff + 32, wps->wphdr.ckSize - 24) !=
                 wps->wphdr.ckSize - 24) {
+                    wpc->seek_failure = TRUE;
                     free_streams (wpc);
                     return FALSE;
             }
@@ -188,14 +203,18 @@ int WavpackSeekSample64 (WavpackContext *wpc, int64_t sample)
                 memcpy (wps->blockbuff, &wps->wphdr, 32);
             }
 
+            SET_BLOCK_INDEX (wps->wphdr, GET_BLOCK_INDEX (wps->wphdr) - wpc->initial_index);
+            memcpy (wps->blockbuff, &wps->wphdr, sizeof (WavpackHeader));
             wps->init_done = FALSE;
 
             if (wpc->wvc_flag && !read_wvc_block (wpc, stream_index)) {
+                wpc->seek_failure = TRUE;
                 free_streams (wpc);
                 return FALSE;
             }
 
             if (!wps->init_done && !unpack_init (wpc, stream_index)) {
+                wpc->seek_failure = TRUE;
                 free_streams (wpc);
                 return FALSE;
             }
@@ -208,8 +227,10 @@ int WavpackSeekSample64 (WavpackContext *wpc, int64_t sample)
 
     if (sample < wps->sample_index) {
         for (stream_index = 0; stream_index < wpc->num_streams; stream_index++)
-            if (!unpack_init (wpc, stream_index))
+            if (!unpack_init (wpc, stream_index)) {
+                wpc->seek_failure = TRUE;
                 return FALSE;
+            }
             else
                 wpc->streams [stream_index]->init_done = TRUE;
     }
@@ -217,6 +238,7 @@ int WavpackSeekSample64 (WavpackContext *wpc, int64_t sample)
     samples_to_skip = (uint32_t) (sample - wps->sample_index);
 
     if (samples_to_skip > 131072) {
+        wpc->seek_failure = TRUE;
         free_streams (wpc);
         return FALSE;
     }
@@ -240,7 +262,9 @@ int WavpackSeekSample64 (WavpackContext *wpc, int64_t sample)
         decimate_dsd_reset (wpc->decimation_context);
 
     if (samples_to_decode) {
-        buffer = (int32_t *)calloc (1, samples_to_decode * wpc->config.num_channels * 4);
+        int num_channels = wpc->reduced_channels ? wpc->reduced_channels : wpc->config.num_channels;
+
+        buffer = (int32_t *)calloc (1, (size_t) samples_to_decode * num_channels * 4);
 
         if (buffer) {
             WavpackUnpackSamples (wpc, buffer, samples_to_decode);

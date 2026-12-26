@@ -156,11 +156,11 @@ four notices are `third_party/Sparkle/LICENSE.txt`.
 
 ## libwavpack
 
-The WavPack decoder by David Bryant, release 5.9.0. Copyright (c) 1998 - 2025
+The WavPack decoder by David Bryant, commit `23e51ba0` after 5.9.0. Copyright (c) 1998 - 2025
 David Bryant. Licensed under the BSD 3-Clause license. The full text is
 vendored at `third_party/wavpack/LICENSE.txt` (upstream's `COPYING`, renamed
-so the build leaves it out of the bundles). It is unmodified, and only its
-decoder is vendored. The license:
+so the build leaves it out of the bundles). Only the decoder is vendored. It accepts native DSD
+with no source bit order in the new configuration. The license:
 
 ```
                   Copyright (c) 1998 - 2025 David Bryant
