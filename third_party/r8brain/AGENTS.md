@@ -2,6 +2,10 @@
 
 [r8brain-free-src](https://github.com/avaneev/r8brain-free-src), upstream commit `5792291a`, version 7.7, Aleksey Vaneev's sample rate converter. `audio/DSP`'s resampler wraps it (`AudioResampler.mm`), and `audio/Player`'s voice bus resamples with that. Other authors' code: **do not restyle it.** It depends on nothing. Its template is `VibeLibsR8brain`.
 
+## Local changes
+
+Keep [PFFFT a31e433b](https://github.com/marton78/pffft/commit/a31e433b) in `fft/pffft_priv_impl.h` until the bundled copy checks both allocations. In `CDSPRealFFT.h`, a failed double-precision setup throws `std::bad_alloc` before it can enter the shared pool. `VibeResamplerCreate` catches it and returns null.
+
 ## Building
 
 It is header-only apart from two files: `DLL/r8bsrc.cpp`, upstream's C entry points, where every template is instantiated, and `fft/pffft_double.c`. Apps include `"r8brain/DLL/r8bsrc.h"`, so the template searches `third_party/` itself. The template builds both files with:

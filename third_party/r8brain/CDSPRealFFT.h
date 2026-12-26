@@ -20,6 +20,7 @@
 #define R8B_CDSPREALFFT_INCLUDED
 
 #include "r8bbase.h"
+#include <new>
 
 #if R8B_PFFFT_DOUBLE
 	#include "fft/pffft_double.h"
@@ -142,6 +143,11 @@ private:
 	#elif R8B_PFFFT_DOUBLE
 
 		setup = pffftd_new_setup( Len, PFFFT_REAL );
+
+		if( setup == R8B_NULL )
+		{
+			throw std::bad_alloc();
+		}
 
 	#else // R8B_PFFFT_DOUBLE
 
