@@ -9,6 +9,7 @@
 
 #include <flacpicture.h>
 #include <tstring.h>
+#include <tbytevectorstream.h>
 
 @interface TaglibTests : XCTestCase
 @end
@@ -24,6 +25,21 @@
     XCTAssertTrue(parsed.mimeType() == "image/png");
     XCTAssertEqual(parsed.type(), TagLib::FLAC::Picture::FrontCover);
     XCTAssertEqual(parsed.data().size(), 4u);
+}
+
+- (void)testSliceStopsAtItsSource {
+    const TagLib::ByteVector data("0123456789", 10);
+    const TagLib::ByteVector slice(data, 3, 4);
+    XCTAssertTrue(TagLib::ByteVector(slice, 3, 5) == "6");
+    XCTAssertTrue(TagLib::ByteVector(slice, 9, 2).isEmpty());
+    XCTAssertTrue(TagLib::ByteVector() == TagLib::ByteVector());
+}
+
+- (void)testInvalidReplacementLeavesTheStreamAlone {
+    TagLib::ByteVectorStream stream(TagLib::ByteVector("audio", 5));
+    stream.insert(TagLib::ByteVector("tags", 4), 3, 4);
+    stream.seek(0);
+    XCTAssertTrue(stream.readBlock(5) == "audio");
 }
 
 - (void)testStringConvertsCase {

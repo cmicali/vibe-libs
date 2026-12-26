@@ -7,7 +7,7 @@ This is the dated record of every change made to the TagLib files vendored here.
 - **Version:** TagLib 2.3.2, as `toolkit/taglib.h` says.
 - **Source:** the `taglib/` directory of tag `v2.3.2` of <https://github.com/taglib/taglib>, commit `deadc2990767dfbda0701e0ab35fdeea653db08f`.
 - **Subset:** only the files `AGENTS.md` lists. Every other upstream file is left out, unchanged.
-- **Cherry-picks:** seven later upstream commits, which no release carried on 2026-11-17. Each is a dated row below that names its commit. A release that carries them replaces them.
+- **Cherry-picks:** twenty later upstream commits, which no release carried on 2026-12-26. Each is a dated row below that names its commit. A release that carries them replaces them.
 
 On 2026-11-20, `dsf/`'s four files joined the subset, unchanged from that tag.
 
@@ -41,6 +41,19 @@ On 2026-11-20, the subset gained `wavpack/`'s four files from the same tag, unch
 | 2026-11-17 | `toolkit/tbytevector.cpp` | Upstream `58499cb` (TagLib #1493), not yet released. `ByteVector::containsAt` and `endsWith` check their bounds without wrapping. `containsAt` with an offset near 2^32 read out of bounds and crashed. |
 | 2026-11-20 | `ape/apefile.cpp`, `ape/apefile.h`, `ape/apeproperties.cpp`, `ape/apeproperties.h` | Joined the subset from tag `v2.3.2`, unchanged, so Monkey's Audio files are read. Nothing else changed. |
 | 2026-11-20 | `riff/aiff/aifffile.cpp` | Read ID3 frames spread across AIFF and AIFF-C chunks. Later text takes precedence, and distinct pictures are kept. |
+| 2026-12-26 | `ogg/oggpageheader.cpp`, `toolkit/tbytevectorstream.cpp` | Upstream `1819fda4`. Reject truncated Ogg pages and invalid replacement ranges before a save. |
+| 2026-12-26 | `toolkit/tfile.cpp` | Upstream `f151d86c`. Find a signature that crosses two buffers when searching backwards. |
+| 2026-12-26 | `mpeg/mpegfile.cpp`, `mpeg/mpegutils.h` | Upstream `8875f397`. Scan for MPEG frames and ID3 tags in 64 KB blocks. |
+| 2026-12-26 | `mp4/mp4atom.cpp`, `mp4/mp4properties.cpp` | Upstream `56f41b66`. Read the duration of a fragmented MP4 from its movie extends header or segment index. |
+| 2026-12-26 | `mp4/mp4properties.cpp` | Upstream `aae4acd2`. Read a version 1 movie header when the media header has no duration. Also check that the version byte exists. |
+| 2026-12-26 | `mp4/mp4nerochapterlist.cpp`, `mp4/mp4tag.cpp` | Upstream `08df116e`. Insert MP4 tags and chapters after the full header of a 64-bit parent. The tag helper goes in a new anonymous namespace here. |
+| 2026-12-26 | `toolkit/tbytevectorstream.cpp` | Upstream `d5367a3a`. Bound reads and writes on an in-memory stream. The DSF checks stay in the writer, so it can explain why a save would lose data. |
+| 2026-12-26 | `mp4/mp4atom.cpp`, `mp4/mp4atom.h` | Upstream `02cc1ee2`. Keep each MP4 atom inside its parent. |
+| 2026-12-26 | `mp4/mp4nerochapterlist.cpp`, `mp4/mp4qtchapterlist.cpp`, `mp4/mp4tag.cpp` | Upstream `284d8fd1`. Update offsets in every MP4 fragment after an edit. |
+| 2026-12-26 | `mp4/mp4atom.cpp` | Upstream `8203b6ab`. Accept a four-byte terminator at the end of a QuickTime user data list. |
+| 2026-12-26 | `toolkit/tbytevector.cpp` | Upstream `1f66e8e8`. Compare empty byte vectors without passing null to memcmp. |
+| 2026-12-26 | `toolkit/tbytevector.cpp`, `toolkit/tbytevector.h` | Upstream `9703a6f8`. Limit each byte vector slice to its source. |
+| 2026-12-26 | `riff/rifffile.cpp` | Upstream `96c78933`. Keep a truncated audio chunk from hiding tags appended to WAV and AIFF files. Applied to the 2.3.2 chunk writer and its 64-bit offsets. |
 
 ## Files added around TagLib
 
