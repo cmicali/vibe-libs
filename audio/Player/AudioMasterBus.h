@@ -28,7 +28,8 @@ OSStatus VibeMasterBusRender(void *context, const AudioTimeStamp * _Nullable tim
 // queue-side reader finds it absent.
 VibeMasterBus *VibeMasterBusCreate(void);
 // The output volume's gain, 0..1, from any thread; the render ramps to it
-// across its next slice, or lands on it at the next output start. 1, the
+// across one slice, or lands on it at the next output start. With a device
+// cut, compensation supplies the matching target for the slice. 1, the
 // default, leaves every sample untouched.
 void VibeMasterBusSetVolume(VibeMasterBus *master, float gain);
 // Frees the varispeed, the listening, loudness, compensation, and dither
