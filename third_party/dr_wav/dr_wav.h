@@ -3938,10 +3938,12 @@ DRWAV_PRIVATE drwav_bool32 drwav_init__internal(drwav* pWav, drwav_chunk_proc on
 
     /*
     A RIFF "fact" chunk's sample count is used only for Microsoft ADPCM. For other formats it is either unreliable, or I'm not
-    understanding it properly. A W64 fact count and an RF64 ds64 count are used for every format.
+    understanding it properly. A W64 fact count is used for every format. For RF64, only ADPCM needs the ds64 count to trim a partial block.
     */
     if ((pWav->container == drwav_container_riff || pWav->container == drwav_container_rifx) && translatedFormatTag == DR_WAVE_FORMAT_ADPCM) {
         sampleCountFromFactChunk = riffFactSampleCount;
+    } else if (pWav->container == drwav_container_rf64 && !drwav__is_compressed_format_tag(translatedFormatTag)) {
+        sampleCountFromFactChunk = 0;
     }
 
     /* We may have moved passed the data chunk. If so we need to move back. If running in sequential mode we can assume we are already sitting on the data chunk. */
