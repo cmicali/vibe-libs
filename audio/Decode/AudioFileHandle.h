@@ -277,13 +277,4 @@ FOUNDATION_EXPORT BOOL (^const VibeNeverWaitsForAStream)(void);
 
 @end
 
-@interface AudioFileHandle (DTSCheck)
-
-// Whether a stereo 16-bit WAV whose data chunk starts with `head` holds DTS
-// packets, which a play decodes in place of the PCM its header states. It
-// needs 6 bytes, so an indexer asks before it opens a decoder for the facts.
-+ (BOOL)dataHoldsDTS:(NSData *)head;
-
-@end
-
 NS_ASSUME_NONNULL_END

@@ -623,26 +623,7 @@ static NSDictionary<VibeTagField, NSString *> *_Nullable DecodedTexts(NSCoder *c
     return metadata;
 }
 
-// Whether a WAV's data chunk holds DTS, read through TagLib's open file, so a
-// scan opens a decoder only for a DTS CD.
-static BOOL WAVHoldsDTS(TagLib::File *file) {
-    TagLib::offset_t at = 12;
-    for (int chunks = 0; chunks < 64; chunks++) { // more is damage
-        file->seek(at);
-        const TagLib::ByteVector chunk = file->readBlock(8);
-        if (chunk.size() < 8) return NO;
-        if (chunk.startsWith("data")) {
-            const TagLib::ByteVector head = file->readBlock(6);
-            return [AudioFileHandle dataHoldsDTS:[NSData dataWithBytes:head.data() length:head.size()]];
-        }
-        const unsigned int size = chunk.toUInt(4U, false);
-        at += 8 + static_cast<TagLib::offset_t>(size) + (size & 1);
-    }
-    return NO;
-}
-
-// A DTS CD's PCM header describes the carrier. Only the decoder knows
-// the sample rate and packet duration of the audio inside it.
+// A raw DTS stream's facts, which only the decoder knows.
 - (BOOL)loadDTSFactsFromURL:(NSURL *)url {
     AudioFileHandle *handle = [[AudioFileHandle alloc] initForReading:url interleaved:NO
                                                           interrupted:VibeNeverWaitsForAStream error:NULL];
@@ -667,21 +648,20 @@ static BOOL WAVHoldsDTS(TagLib::File *file) {
     // std::terminate. A malformed file degrades to a failed parse instead.
     try {
         uint64_t length = 0;
-        VibeTagByteRangeRead read = VibeTagRangeReadForPath(url.path, &length);
-        // First, since TagLib can take a sync inside a packet for an MP3's.
-        if (!read && [url.pathExtension.lowercaseString isEqualToString:@"dts"] && [self loadDTSFactsFromURL:url]) {
+        NSString *path = url.path;
+        VibeTagByteRangeRead read = VibeTagRangeReadForPath(path, &length);
+        // By name, and first, since TagLib can take a sync inside a packet for
+        // an MP3's. A DTS CD's WAV keeps its PCM facts here: to look for its
+        // packets would cost every WAV of a scan a read.
+        const char *name = path.UTF8String;
+        const size_t bytes = name ? strlen(name) : 0;
+        if (bytes > 4 && strcasecmp(name + bytes - 4, ".dts") == 0 && !read && [self loadDTSFactsFromURL:url]) {
             [self.artwork adoptParsedArtData:nil];
             self.parsedOK = YES;
             return;
         }
-        TagLibAudioFile fileRef(url.path.UTF8String, true, read, length);
+        TagLibAudioFile fileRef(name, true, read, length);
         if (fileRef.isNull()) {
-            // A W64, or a raw stream under another name, can hold DTS too.
-            if (!read && [self loadDTSFactsFromURL:url]) {
-                [self.artwork adoptParsedArtData:nil];
-                self.parsedOK = YES;
-                return;
-            }
             [self loadCoreAudioFactsFromURL:url];
             return;
         }
@@ -749,10 +729,6 @@ static BOOL WAVHoldsDTS(TagLib::File *file) {
         self.ratings = VibeTagRatingFields(file, properties);
         self.audioMD5 = audioMD5FromTagLibFile(file);
         self.bitDepth = bitsPerSampleFromTagLibFile(file);
-        if (!read && self.bitDepth == 16 && [self.fileType isEqualToString:VibeAudioFileFormatWAV]
-                && file->audioProperties()->channels() == 2 && WAVHoldsDTS(file)) {
-            [self loadDTSFactsFromURL:url];
-        }
         // A hybrid WavPack file plays lossless when its correction file
         // opens beside it, so it reads lossless then. Only for hybrid files,
         // so the open costs no other file anything. A file still downloading
