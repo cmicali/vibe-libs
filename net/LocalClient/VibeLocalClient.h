@@ -26,7 +26,8 @@ typedef void (^VibeLocalDownloadProgress)(uint64_t written, int64_t size, NSStri
 @end
 
 // The caller starts and stops on its serial queue. A removed service
-// comes back with a nil address. TXT values are raw bytes.
+// comes back with a nil address. So does one that can't be reached, and the
+// browser keeps trying it while Bonjour lists it. TXT values are raw bytes.
 @interface VibeLocalBrowser : NSObject
 - (instancetype)initWithType:(NSString *)type queue:(dispatch_queue_t)queue;
 - (instancetype)init NS_UNAVAILABLE;

@@ -27,6 +27,10 @@ static void DNSSD_API ServiceResolved(DNSServiceRef ref, DNSServiceFlags flags, 
     nw_browser_t _browser;
     NSMutableDictionary<NSString *, nw_connection_t> *_resolving;
     NSMutableDictionary<NSString *, dispatch_source_t> *_lookups;
+    // The services Bonjour lists now, and how many lookups in a row failed
+    // for each.
+    NSMutableDictionary<NSString *, nw_browse_result_t> *_listed;
+    NSMutableDictionary<NSString *, NSNumber *> *_failures;
     NSUInteger _generation;
 }
 
@@ -36,6 +40,8 @@ static void DNSSD_API ServiceResolved(DNSServiceRef ref, DNSServiceFlags flags, 
         _queue = queue;
         _resolving = [NSMutableDictionary dictionary];
         _lookups = [NSMutableDictionary dictionary];
+        _listed = [NSMutableDictionary dictionary];
+        _failures = [NSMutableDictionary dictionary];
     }
     return self;
 }
@@ -51,7 +57,27 @@ static void DNSSD_API ServiceResolved(DNSServiceRef ref, DNSServiceFlags flags, 
 - (void)remove:(NSString *)name {
     if (!name) return;
     [self cancelLookup:name];
+    [_listed removeObjectForKey:name];
+    [_failures removeObjectForKey:name];
     if (_changed) _changed(name, @{}, nil, 0);
+}
+
+// Bonjour lists a service once, so a lookup that fails tries again by itself
+// while the service is still listed: after 1 s, 2, 4, 8, then every 15. The
+// first failure reports the service as gone.
+- (void)lookupFailed:(NSString *)name {
+    [self cancelLookup:name];
+    nw_browse_result_t result = _listed[name];
+    if (!result) return;
+    NSUInteger failures = _failures[name].unsignedIntegerValue;
+    _failures[name] = @(failures + 1);
+    NSTimeInterval delay = failures < 4 ? 1 << failures : 15;
+    __weak VibeLocalBrowser *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), _queue, ^{
+        VibeLocalBrowser *browser = weakSelf;
+        if (browser && browser->_listed[name] == result) [browser resolve:result];
+    });
+    if (!failures && _changed) _changed(name, @{}, nil, 0);
 }
 
 // A saved endpoint should follow the service across address changes.
@@ -62,13 +88,15 @@ static void DNSSD_API ServiceResolved(DNSServiceRef ref, DNSServiceFlags flags, 
     VibeServiceResolved reply = ^(NSString *host, uint16_t port) {
         VibeLocalBrowser *browser = weakSelf;
         if (!browser || !active || browser->_lookups[name] != active) return;
+        if (!host.length) return [browser lookupFailed:name];
         [browser cancelLookup:name];
-        if (browser.changed) browser.changed(name, info, host.length ? host : nil, host.length ? port : 0);
+        [browser->_failures removeObjectForKey:name];
+        if (browser.changed) browser.changed(name, info, host, port);
     };
     DNSServiceRef ref = NULL;
     if (DNSServiceResolve(&ref, 0, kDNSServiceInterfaceIndexAny, name.UTF8String, _type.UTF8String,
                           "local.", ServiceResolved, (__bridge void *)reply)) {
-        [self remove:name];
+        [self lookupFailed:name];
         return;
     }
     dispatch_source_t source = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, DNSServiceRefSockFD(ref), 0, _queue);
@@ -111,8 +139,10 @@ static void DNSSD_API ServiceResolved(DNSServiceRef ref, DNSServiceFlags flags, 
         VibeLocalBrowser *browser = weakSelf;
         nw_connection_t active = weakConnection;
         if (!browser || !active || browser->_resolving[name] != active) return;
-        if (state == nw_connection_state_failed) {
-            [browser remove:name];
+        // Waiting is a refused connection or no route yet. Only a change of
+        // network would end it, so it counts as a failure.
+        if (state == nw_connection_state_failed || state == nw_connection_state_waiting) {
+            [browser lookupFailed:name];
         } else if (state == nw_connection_state_ready) {
             nw_path_t path = nw_connection_copy_current_path(active);
             nw_endpoint_t endpoint = path ? nw_path_copy_effective_remote_endpoint(path) : nil;
@@ -121,14 +151,16 @@ static void DNSSD_API ServiceResolved(DNSServiceRef ref, DNSServiceFlags flags, 
             struct in_addr ipv4;
             NSString *host = address && inet_pton(AF_INET, address, &ipv4) == 1 ? @(address) : nil;
             free(address);
+            if (!host) return [browser lookupFailed:name];
             nw_connection_cancel(active);
             [browser->_resolving removeObjectForKey:name];
+            [browser->_failures removeObjectForKey:name];
             if (browser.changed) browser.changed(name, info.copy, host, port);
         }
     });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), _queue, ^{
         VibeLocalBrowser *browser = weakSelf;
-        if (browser && weakConnection && browser->_resolving[name] == weakConnection) [browser remove:name];
+        if (browser && weakConnection && browser->_resolving[name] == weakConnection) [browser lookupFailed:name];
     });
     nw_connection_start(connection);
 }
@@ -157,7 +189,11 @@ static void DNSSD_API ServiceResolved(DNSServiceRef ref, DNSServiceFlags flags, 
         VibeLocalBrowser *browser = weakSelf;
         if (!browser || browser->_generation != generation) return;
         if (old && (!next || ![ServiceName(old) isEqual:ServiceName(next)])) [browser remove:ServiceName(old)];
-        if (next) [browser resolve:next];
+        NSString *name = next ? ServiceName(next) : nil;
+        if (!name) return;
+        browser->_listed[name] = next;
+        [browser->_failures removeObjectForKey:name];
+        [browser resolve:next];
     });
     nw_browser_start(_browser);
 }
@@ -170,6 +206,8 @@ static void DNSSD_API ServiceResolved(DNSServiceRef ref, DNSServiceFlags flags, 
     [_resolving removeAllObjects];
     for (dispatch_source_t lookup in _lookups.allValues) dispatch_source_cancel(lookup);
     [_lookups removeAllObjects];
+    [_listed removeAllObjects];
+    [_failures removeAllObjects];
 }
 
 - (void)dealloc {
