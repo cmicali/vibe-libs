@@ -1,5 +1,8 @@
 #import <XCTest/XCTest.h>
 #import "VibeLocalClient.h"
+#import <arpa/inet.h>
+#import <dns_sd.h>
+#import <sys/socket.h>
 
 @interface VibeLocalClientTests : XCTestCase
 @end
@@ -11,6 +14,39 @@
     XCTAssertFalse(browser.prefersHostName);
     browser.prefersHostName = YES;
     XCTAssertTrue(browser.prefersHostName);
+}
+
+// A Mac that refuses the first connection, as one whose server is still
+// starting, is found once it answers. Bonjour never lists it a second time.
+- (void)testAServiceThatAnswersLateIsFound {
+    int listener = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in address = {.sin_len = sizeof address, .sin_family = AF_INET};
+    socklen_t length = sizeof address;
+    XCTAssertEqual(bind(listener, (struct sockaddr *)&address, length), 0);
+    XCTAssertEqual(getsockname(listener, (struct sockaddr *)&address, &length), 0);
+    NSString *service = [@"late-" stringByAppendingString:[NSUUID.UUID.UUIDString substringToIndex:8]];
+    DNSServiceRef ref = NULL;
+    // Bound and not listening, so each connection is refused.
+    XCTAssertEqual(DNSServiceRegister(&ref, 0, kDNSServiceInterfaceIndexAny, service.UTF8String, "_vibe-late._tcp",
+                                      "local.", NULL, address.sin_port, 0, NULL, NULL, NULL),
+                   kDNSServiceErr_NoError);
+    XCTestExpectation *refused = [self expectationWithDescription:@"refused"];
+    XCTestExpectation *found = [self expectationWithDescription:@"found"];
+    refused.assertForOverFulfill = YES;
+    VibeLocalBrowser *browser = [[VibeLocalBrowser alloc] initWithType:@"_vibe-late._tcp" queue:dispatch_get_main_queue()];
+    browser.changed = ^(NSString *name, NSDictionary *info, NSString *host, uint16_t port) {
+        if (![name isEqual:service]) return;
+        if (!host) return [refused fulfill];
+        XCTAssertEqual(port, ntohs(address.sin_port));
+        [found fulfill];
+    };
+    [browser start];
+    [self waitForExpectations:@[refused] timeout:15];
+    XCTAssertEqual(listen(listener, 8), 0);
+    [self waitForExpectations:@[found] timeout:15];
+    [browser stop];
+    DNSServiceRefDeallocate(ref);
+    close(listener);
 }
 
 - (void)testLateRequestsAfterClose {
