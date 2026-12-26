@@ -212,11 +212,11 @@ WavpackContext *WavpackOpenFileInputEx64 (WavpackStreamReader64 *reader, void *w
             wpc->config.bits_per_sample = 24;
         }
         else {
-            if (error) strcpy (error, "not configured to handle DSD WavPack files!");
+            if (error) strcpy (error, "WavPack DSD file handling not enabled by application!");
             return WavpackCloseFile (wpc);
         }
 #else
-        if (error) strcpy (error, "not configured to handle DSD WavPack files!");
+        if (error) strcpy (error, "WavPack library not built with DSD file support!");
         return WavpackCloseFile (wpc);
 #endif
     }
@@ -592,8 +592,15 @@ static int read_config_info (WavpackContext *wpc, WavpackMetadata *wpmd)
         // honor it now (but this has been replaced with NEW_CONFIG)
 
         if (bytecnt) {
-            wpc->config.qmode = (wpc->config.qmode & ~0xff) | *byteptr;
+            int qmode = wpc->config.qmode = (wpc->config.qmode & ~0xff) | *byteptr;
             wpc->version_five = 1;
+
+            // verify that qmode is internally consistent and matches DSD_FLAG in WavPack header
+
+            if ((!(qmode & QMODE_DSD_AUDIO) && (qmode & QMODE_DSD_IN_BLOCKS))       ||
+                ((qmode & QMODE_DSD_LSB_FIRST) && (qmode & QMODE_DSD_MSB_FIRST))    ||
+                (!(qmode & QMODE_DSD_AUDIO) != !(wpc->streams [0]->wphdr.flags & DSD_FLAG)))
+                    return FALSE;
         }
     }
 
@@ -604,7 +611,7 @@ static int read_config_info (WavpackContext *wpc, WavpackMetadata *wpmd)
 
 static int read_new_config_info (WavpackContext *wpc, WavpackMetadata *wpmd)
 {
-    int bytecnt = wpmd->byte_length;
+    int bytecnt = wpmd->byte_length, qmode = 0;
     unsigned char *byteptr = (unsigned char *)wpmd->data;
 
     wpc->version_five = 1;      // just having this block signals version 5.0
@@ -620,8 +627,16 @@ static int read_new_config_info (WavpackContext *wpc, WavpackMetadata *wpmd)
 
     if (bytecnt >= 2) {
         wpc->file_format = *byteptr++;
-        wpc->config.qmode = (wpc->config.qmode & ~0xff) | *byteptr++;
+        qmode = wpc->config.qmode = (wpc->config.qmode & ~0xff) | *byteptr++;
         bytecnt -= 2;
+
+        // Native DSD uses the block flag even when the source format is missing.
+
+        if ((!(qmode & QMODE_DSD_AUDIO) && (qmode & QMODE_DSD_IN_BLOCKS))       ||
+            ((qmode & QMODE_DSD_LSB_FIRST) && (qmode & QMODE_DSD_MSB_FIRST))    ||
+            ((qmode || !(wpc->open_flags & OPEN_DSD_NATIVE)) &&
+             (!(qmode & QMODE_DSD_AUDIO) != !(wpc->streams [0]->wphdr.flags & DSD_FLAG))))
+                return FALSE;
 
         // another byte indicates a channel layout
 
@@ -814,7 +829,7 @@ static int process_metadata (WavpackContext *wpc, WavpackMetadata *wpmd, int str
 #ifdef ENABLE_DSD
             return init_dsd_block (wps, wpmd);
 #else
-            strcpy (wpc->error_message, "not configured to handle DSD WavPack files!");
+            strcpy (wpc->error_message, "WavPack library not built with DSD file support!");
             return FALSE;
 #endif
 
@@ -845,7 +860,7 @@ static int process_metadata (WavpackContext *wpc, WavpackMetadata *wpmd, int str
                 int i, j;
 
                 for (i = j = 0; i < wpmd->byte_length; ++i)
-                    if (isalnum (((char *) wpmd->data) [i]))
+                    if (isalnum (((unsigned char *) wpmd->data) [i]))
                         wpc->file_extension [j++] = ((char *) wpmd->data) [i];
 
                 wpc->file_extension [j] = 0;
@@ -914,13 +929,15 @@ uint32_t bs_close_read (Bitstream *bs)
 // function forces a seek to the end of the file to pick up any trailing wrapper
 // stored there (then use WavPackGetWrapper**() to obtain). This can obviously only
 // be used for seekable files (not pipes) and is not available for pre-4.0 WavPack
-// files.
+// files. This won't do anything if called again before the wrapper is freed.
 
 void WavpackSeekTrailingWrapper (WavpackContext *wpc)
 {
-    if ((wpc->open_flags & OPEN_WRAPPER) &&
-        wpc->reader->can_seek (wpc->wv_in) && !wpc->stream3)
+    if (!wpc->seek_failure && !wpc->trailing_wrapper_read && (wpc->open_flags & OPEN_WRAPPER) &&
+        wpc->reader->can_seek (wpc->wv_in) && !wpc->stream3) {
             seek_eof_information (wpc, NULL, TRUE);
+            wpc->trailing_wrapper_read = 1;     // don't do this again until this wrapper is freed
+    }
 }
 
 // Get any MD5 checksum stored in the metadata (should be called after reading
@@ -930,7 +947,7 @@ void WavpackSeekTrailingWrapper (WavpackContext *wpc)
 int WavpackGetMD5Sum (WavpackContext *wpc, unsigned char data [16])
 {
     if (wpc->config.flags & CONFIG_MD5_CHECKSUM) {
-        if (!wpc->config.md5_read && wpc->reader->can_seek (wpc->wv_in))
+        if (!wpc->config.md5_read && wpc->reader->can_seek (wpc->wv_in) && !wpc->seek_failure)
             seek_eof_information (wpc, NULL, FALSE);
 
         if (wpc->config.md5_read) {
@@ -1220,23 +1237,30 @@ static int seek_eof_information (WavpackContext *wpc, int64_t *final_index, int 
                 bcount -= 2;
             }
 
+            // if the metadata seems to go beyond end of the block (which means something's corrupt),
+            // truncate the metadata rather than walk off the end of the block
+
+            if (meta_bc > bcount)
+                meta_bc = bcount;
+
             meta_size = (meta_id & ID_ODD_SIZE) ? meta_bc - 1 : meta_bc;
             meta_id &= ID_UNIQUE;
 
-            if (get_wrapper && (meta_id == ID_RIFF_TRAILER || (alt_types && meta_id == ID_ALT_TRAILER)) && meta_bc) {
-                wpc->wrapper_data = (unsigned char *)realloc (wpc->wrapper_data, wpc->wrapper_bytes + meta_bc);
+            if (get_wrapper && (meta_id == ID_RIFF_TRAILER || (alt_types && meta_id == ID_ALT_TRAILER)) && meta_bc &&
+                wpc->wrapper_bytes < MAX_WRAPPER_BYTES && wpc->wrapper_bytes + meta_bc > wpc->wrapper_bytes) {
+                    wpc->wrapper_data = (unsigned char *)realloc (wpc->wrapper_data, wpc->wrapper_bytes + meta_bc);
 
-                if (!wpc->wrapper_data) {
-                    reader->set_pos_abs (id, restore_pos);
-                    return FALSE;
-                }
+                    if (!wpc->wrapper_data) {
+                        reader->set_pos_abs (id, restore_pos);
+                        return FALSE;
+                    }
 
-                if (reader->read_bytes (id, wpc->wrapper_data + wpc->wrapper_bytes, meta_bc) == meta_bc)
-                    wpc->wrapper_bytes += meta_size;
-                else {
-                    reader->set_pos_abs (id, restore_pos);
-                    return FALSE;
-                }
+                    if (reader->read_bytes (id, wpc->wrapper_data + wpc->wrapper_bytes, meta_bc) == meta_bc)
+                        wpc->wrapper_bytes += meta_size;
+                    else {
+                        reader->set_pos_abs (id, restore_pos);
+                        return FALSE;
+                    }
             }
             else if (meta_id == ID_MD5_CHECKSUM || (alt_types && meta_id == ID_ALT_MD5_CHECKSUM)) {
                 if (meta_bc == 16 && bcount >= 16) {

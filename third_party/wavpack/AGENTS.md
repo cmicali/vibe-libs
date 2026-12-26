@@ -1,6 +1,6 @@
 # third_party/wavpack
 
-[libwavpack](https://github.com/dbry/WavPack) 5.9.0, the release tagged `5.9.0`, `src/wavpack_version.h`'s version. It is the WavPack decoder on both platforms. It is unmodified. Other authors' code: **do not restyle it.** It depends on nothing. Its template is `VibeLibsWavpack`.
+[libwavpack](https://github.com/dbry/WavPack) at [23e51ba0](https://github.com/dbry/WavPack/commit/23e51ba0810adc5078b45651584ef72a7301e2e3), after 5.9.0. It is the WavPack decoder on both platforms. Other authors' code: **do not restyle it.** It depends on nothing. Its template is `VibeLibsWavpack`.
 
 ## What is vendored
 
@@ -18,6 +18,10 @@ The template searches `include/`, so callers include `<wavpack.h>`. Only `src/`'
 **TRAP: `wavpack.h` names a struct `ChunkHeader`, as CoreServices' `AIFF.h` does.** A file that also imports Foundation renames it around the include: `#define ChunkHeader VibeWavPackChunkHeader`, then `#undef` after. `audio/Decode/AudioFileHandleInternal.h` and this piece's test do.
 
 How `audio/Decode` uses it, and what it plays and refuses, is `audio/Decode/AGENTS.md`.
+
+## Local change
+
+In `open_utils.c`, `read_new_config_info` accepts a zero qmode byte for native DSD. The decoder follows the block flag. Keep this change when updating. `testDSDWithoutItsBitOrderStillPlaysAsDSD` compares the samples with the original file.
 
 ## Updating
 

@@ -139,7 +139,7 @@ int WavpackGetQualifyMode (WavpackContext *wpc)
 
 char *WavpackGetErrorMessage (WavpackContext *wpc)
 {
-    return wpc->error_message;
+    return wpc->seek_failure ? "failure seeking to requested position!" : wpc->error_message;
 }
 
 // Get total number of samples contained in the WavPack file, or -1 if unknown
@@ -164,6 +164,9 @@ uint32_t WavpackGetSampleIndex (WavpackContext *wpc)
 int64_t WavpackGetSampleIndex64 (WavpackContext *wpc)
 {
     if (wpc) {
+        if (wpc->seek_failure)
+            return -1;
+
 #ifdef ENABLE_LEGACY
         if (wpc->stream3)
             return get_sample_index3 (wpc);
@@ -198,7 +201,7 @@ int WavpackLossyBlocks (WavpackContext *wpc)
 
 double WavpackGetProgress (WavpackContext *wpc)
 {
-    if (wpc && wpc->total_samples != -1 && wpc->total_samples != 0)
+    if (wpc && !wpc->seek_failure && wpc->total_samples != -1 && wpc->total_samples != 0)
         return (double) WavpackGetSampleIndex64 (wpc) / wpc->total_samples;
     else
         return -1.0;
@@ -224,7 +227,7 @@ static int64_t actual_total_samples (WavpackContext *wpc)
 {
     int64_t total_samples = wpc->total_samples;
 
-    if (wpc->wv_out && wpc->streams && wpc->streams [0] && wpc->streams [0]->sample_index)
+    if (wpc->wv_out && !wpc->seek_failure && wpc->streams && wpc->streams [0] && wpc->streams [0]->sample_index)
         total_samples = wpc->streams [0]->sample_index;
 
     return total_samples;
@@ -237,7 +240,7 @@ static int64_t actual_total_samples (WavpackContext *wpc)
 
 double WavpackGetRatio (WavpackContext *wpc)
 {
-    if (wpc && actual_total_samples (wpc) != -1 && wpc->filelen) {
+    if (wpc && !wpc->seek_failure && actual_total_samples (wpc) != -1 && wpc->filelen) {
         double output_size = (double) actual_total_samples (wpc) * wpc->config.num_channels *
             wpc->config.bytes_per_sample;
         double input_size = (double) wpc->filelen + wpc->file2len;
@@ -276,7 +279,7 @@ double WavpackGetInstantBitrate (WavpackContext *wpc)
     if (wpc && wpc->stream3)
         return WavpackGetAverageBitrate (wpc, TRUE);
 
-    if (wpc && wpc->streams && wpc->streams [0] && wpc->streams [0]->wphdr.block_samples && WavpackGetSampleRate (wpc)) {
+    if (wpc && !wpc->seek_failure && wpc->streams && wpc->streams [0] && wpc->streams [0]->wphdr.block_samples && WavpackGetSampleRate (wpc)) {
         double output_time = (double) wpc->streams [0]->wphdr.block_samples / WavpackGetSampleRate (wpc);
         double input_size = 0;
         int si;
@@ -316,8 +319,17 @@ double WavpackGetInstantBitrate (WavpackContext *wpc)
 
 uint32_t WavpackGetChannelLayout (WavpackContext *wpc, unsigned char *reorder)
 {
-    if ((wpc->channel_layout & 0xff) && wpc->channel_reordering && reorder)
-        memcpy (reorder, wpc->channel_reordering, wpc->channel_layout & 0xff);
+    int nchans = wpc->channel_layout & 0xff;
+
+    // the layout channel count is read verbatim from the file metadata and is not
+    // guaranteed to match the actual channel count, so clip the reorder string to the
+    // number of channels the caller has allocated space for
+
+    if (nchans > wpc->config.num_channels)
+        nchans = wpc->config.num_channels;
+
+    if (nchans && wpc->channel_reordering && reorder)
+        memcpy (reorder, wpc->channel_reordering, nchans);
 
     return wpc->channel_layout;
 }
@@ -359,31 +371,6 @@ void WavpackGetChannelIdentities (WavpackContext *wpc, unsigned char *identities
 
     *identities = 0;
 }
-
-#ifdef ENABLE_THREADS
-
-static void worker_threads_destroy (WavpackContext *wpc)
-{
-    if (wpc->workers) {
-        int i;
-
-        for (i = 0; i < wpc->num_workers; ++i) {
-            wp_mutex_obtain (wpc->mutex);
-            wpc->workers [i].state = Quit;
-            wp_condvar_signal (wpc->workers [i].worker_cond);
-            wp_mutex_release (wpc->mutex);
-            wp_thread_join (wpc->workers [i].thread);
-            wp_thread_delete (wpc->workers [i].thread);
-            wp_condvar_delete (wpc->workers [i].worker_cond);
-        }
-
-        free (wpc->workers);
-        wpc->workers = NULL;
-        wp_mutex_delete (wpc->mutex);
-    }
-}
-
-#endif
 
 // For local use only. Install a callback to be executed when WavpackCloseFile() is called,
 // usually used to dump some statistics accumulated during encode or decode.
@@ -449,7 +436,8 @@ WavpackContext *WavpackCloseFile (WavpackContext *wpc)
 #endif
 
 #ifdef ENABLE_THREADS
-    worker_threads_destroy (wpc);
+    if (wpc->workers)
+        workersDeinit (wpc->workers);
 #endif
 
     free (wpc);
@@ -474,6 +462,8 @@ unsigned char *WavpackGetWrapperData (WavpackContext *wpc)
 
 void WavpackFreeWrapper (WavpackContext *wpc)
 {
+    wpc->trailing_wrapper_read = 0;     // allow trailing wrapper to be read again if freed
+
     if (wpc && wpc->wrapper_data) {
         free (wpc->wrapper_data);
         wpc->wrapper_data = NULL;
@@ -698,7 +688,7 @@ void WavpackLittleEndianToNative (void *data, char *format)
                 break;
 
             default:
-                if (isdigit (*format))
+                if (isdigit ((unsigned char)*format))
                     cp += *format - '0';
 
                 break;
@@ -744,7 +734,7 @@ void WavpackNativeToLittleEndian (void *data, char *format)
                 break;
 
             default:
-                if (isdigit (*format))
+                if (isdigit ((unsigned char)*format))
                     cp += *format - '0';
 
                 break;
@@ -783,7 +773,7 @@ void WavpackBigEndianToNative (void *data, char *format)
                 break;
 
             default:
-                if (isdigit (*format))
+                if (isdigit ((unsigned char)*format))
                     cp += *format - '0';
 
                 break;
@@ -829,7 +819,7 @@ void WavpackNativeToBigEndian (void *data, char *format)
                 break;
 
             default:
-                if (isdigit (*format))
+                if (isdigit ((unsigned char)*format))
                     cp += *format - '0';
 
                 break;
