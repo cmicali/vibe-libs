@@ -120,7 +120,7 @@ NSData *VibeMixMap(AVAudioFormat *source, AVAudioFormat *target, BOOL *routesOnl
 }
 
 // into[out] = Σ map[in][out] · source[in], over `frames`.
-static void VibeApplyMixMap(const float *map, AVAudioPCMBuffer *source, AVAudioPCMBuffer *into, uint32_t frames) {
+void VibeApplyMixMap(const float *map, AVAudioPCMBuffer *source, AVAudioPCMBuffer *into, uint32_t frames) {
     uint32_t inputs = source.format.channelCount, outputs = into.format.channelCount;
     for (uint32_t o = 0; o < outputs; o++) {
         float *out = into.floatChannelData[o];

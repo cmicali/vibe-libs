@@ -6,7 +6,7 @@
 //  record the queue and the decoder share, the ivars, and the decoder's
 //  methods the queue calls. The bus is three files: AudioVoiceBus.m is the
 //  queue side, AudioVoiceBusRender.m the render and AudioVoiceBus+Decoder.m
-//  the decode pool's side. Only they and the tests import this. The host-less
+//  the decode pool's side. The FLAC writer uses the mix. The host-less
 //  suite calls VibeVoiceBusRender directly over the bus's mix and buffers,
 //  with no pipeline.
 //
@@ -20,6 +20,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 NSData *VibeMixMap(AVAudioFormat *source, AVAudioFormat *target, BOOL *routesOnly);
+void VibeApplyMixMap(const float *map, AVAudioPCMBuffer *source, AVAudioPCMBuffer *into, uint32_t frames);
 
 enum {
     kVoiceSlots = 8,
