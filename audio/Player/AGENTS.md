@@ -24,7 +24,7 @@ Everything between a decoded file and the speaker: the transport, the voice bus,
 | `PlaybackGainRules.h` | the file gain an item carries: the one guard on it, and its conversion from decibels |
 | `AudioPlayer+Debug` | the seam: manual rendering, the pipeline's counters, and the holds the render suites use. It compiles in every configuration and wraps its body in `#if DEBUG` |
 | `VibeManualRenderPump` | the manual render pump, which stands in for the output unit (The manual render pump, below). Debug only, as the seam is |
-| `Mac/VibePlayableFLAC` | a stereo FLAC of one playable item on a worker, using the decoder, stereo mix, and resampler that play the item |
+| `Mac/VibePlayableFLAC` | a stereo FLAC or WAV of one playable item on a worker, using the decoder, stereo mix, and resampler that play the item |
 | `Mac/AudioPlayer+Devices` | the unit's device binding, rates and device observations, and the mac's private device header (Mac/, below) |
 | `Mac/AudioPlayer+BitPerfect` | bit-perfect and exclusive output: the format prepare and restore, the hog, and the report, with its type and fold (Bit-perfect output, below) |
 | `iOS/AudioPlayer+Recovery` | the unit's route rate and its lazy creation; session verdicts (iOS/, below) |
@@ -310,9 +310,9 @@ Every voice start, resume, seek, buffering release, gapless promotion, track-end
 
 The player queue polls every 100 ms and emits one summary on first signal or expiry. Summaries keep the filename, play, voice, and start reason. Gapless keeps the owning play identifier but names the promoted file. Empty superseded summaries are omitted. The probe's origin is the pipeline's own clock at the start: the master bus's frames rendered plus the block in flight. Its cutoff, when a track change is still fading out, is the render that saw the last fading voice die. **TRAP: the varispeed emits the bus's frames late by its kernel's half-width.** That is 64 input frames, and ceil(64 × ratio) above a ratio of 1, which play in half / ratio output frames. So the cutoff is padded by `varispeedLatencyOnQueue`, which is 0 at zero pitch, where the render skips the converter. Unpadded, the probe reads the outgoing track's tail as the incoming one's first signal (`AudioPlayer+Diagnostics.m`).
 
-## A FLAC of one track on the Mac
+## A stereo copy of one track on the Mac
 
-`VibeEncodePlayableFLAC` reads a complete local file and its CUE window. The caller picks a rate and a depth of 16 or 24 bits, and supplies adjacent items when available. The writer ignores the item's gain. It dithers a 16-bit result after a stereo fold, a rate change, or a source wider than 16 bits. A mono copy in both channels keeps its original samples.
+`VibeEncodePlayableFLAC` and `VibeEncodePlayableWAV` read a complete local file and its CUE window. A WAV holds signed integer PCM and must fit in a standard RIFF file. The caller picks a rate and a depth of 16 or 24 bits, and supplies adjacent items when available. The writer ignores the item's gain. It dithers a 16-bit result after a stereo fold, a rate change, or a source wider than 16 bits. A mono copy in both channels keeps its original samples.
 
 For a rate change, give the track's start in decoded frames from the beginning of the album. Each cut rounds there, so the tracks add up to the whole album. The filter takes its history and tail from the image, or from the end and start of the adjacent files. The reader starts on the same filter phase as the album. The two sides of a DSD join also share the decoder's filter. One conversion can hold two reading handles and one writer. The tests in `VibePlayableFLACTests` compare the joins with a continuous render.
 
