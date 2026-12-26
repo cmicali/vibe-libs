@@ -44,6 +44,7 @@ protected:
     int64 m_nStartBlock;
     int64 m_nFinishBlock;
     int64 m_nCurrentBlock;
+    int64 m_nFrameZeroSeekByte;
     bool m_bIsRanged;
     bool m_bDecompressorInitialized;
 

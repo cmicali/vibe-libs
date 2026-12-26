@@ -40,7 +40,7 @@ template <class INTTYPE, class DATATYPE> CPredictorCompress<INTTYPE, DATATYPE>::
     }
     else
     {
-        throw(static_cast<intn>(APE_ERROR_UNDEFINED));
+        APE_THROW(APE_ERROR_UNDEFINED);
     }
 }
 
@@ -179,7 +179,7 @@ template <class INTTYPE, class DATATYPE> CPredictorDecompress3950toCurrent<INTTY
     }
     else
     {
-        throw(static_cast<intn>(APE_ERROR_UNDEFINED));
+        APE_THROW(APE_ERROR_UNDEFINED);
     }
 }
 

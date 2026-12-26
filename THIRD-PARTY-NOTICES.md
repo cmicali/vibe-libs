@@ -193,8 +193,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Monkey's Audio SDK
 
-The decoding half of the Monkey's Audio SDK 13.47, by Matthew T. Ashland,
-from <https://monkeysaudio.com>. Copyright 2000-2026 Matthew T. Ashland.
+The decoding half of the Monkey's Audio SDK 13.73, by Matthew T. Ashland,
+from <https://monkeysaudio.com>. Copyright 2000-2027 Matthew T. Ashland.
 Licensed under the BSD 3-Clause license. The full text is vendored at
 `third_party/monkeys_audio/LICENSE.txt` (the SDK's `License.txt`). The copy is
 modified: `third_party/monkeys_audio/AGENTS.md` lists the changes. The license:
@@ -202,7 +202,7 @@ modified: `third_party/monkeys_audio/AGENTS.md` lists the changes. The license:
 ```
 Monkey's Audio License Agreement (3 clause BSD)
 
-Copyright 2000-2026 Matthew T. Ashland. All rights reserved.
+Copyright 2000-2027 Matthew T. Ashland. All rights reserved.
 
 Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
 

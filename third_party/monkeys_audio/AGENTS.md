@@ -1,6 +1,6 @@
 # third_party/monkeys_audio
 
-The decoding half of the [Monkey's Audio](https://monkeysaudio.com) SDK 13.47 (`MAC_1347_SDK.zip`, `Version.h`'s 13.47), by Matthew T. Ashland. It decodes `.ape` files, every compression level from Fast to Insane, and files older than 3.99 through its old decoder. `audio/Decode`'s `AudioFileHandle` reads through it, behind the C surface of `audio/Decode/VibeAPEDecoder.h`. Other authors' code: **do not restyle it.** It depends on nothing. Its template is `VibeLibsMonkeysAudio`.
+The decoding half of the [Monkey's Audio](https://monkeysaudio.com) SDK 13.73 (`MAC_1373_SDK.zip`, `Version.h`'s 13.73), by Matthew T. Ashland. It decodes `.ape` files, every compression level from Fast to Insane, and files older than 3.99 through its old decoder. `audio/Decode`'s `AudioFileHandle` reads through it, behind the C surface of `audio/Decode/VibeAPEDecoder.h`. Other authors' code: **do not restyle it.** It depends on nothing. Its template is `VibeLibsMonkeysAudio`.
 
 ## What is vendored
 
@@ -11,7 +11,7 @@ Four edits. The files keep upstream's CRLF line ends.
 - **The folder is flat.** The SDK's `Source/Shared/` and `Source/MACLib/Old/` files sit beside `Source/MACLib/`'s, so every quoted include finds its header beside the file, and no search path is needed.
 - So three includes of `"Old/X.h"` lost the `Old/`: in `MACLib.cpp`, `APEDecompressCore.cpp`, and `UnBitArrayBase.cpp`.
 - `All.h` comments out `#define APE_SUPPORT_COMPRESS`, the SDK's own switch, so `MACLib.cpp` compiles without the encoder.
-- `APEDecompressCore.h` makes `m_bExit` a `std::atomic<bool>`, and includes `<atomic>`. The worker reads it at the top of its loop, after it posts a decoded frame, and the close sets it from another thread with no lock between the two. That was a data race, which the thread sanitizer reported in every close after a read. The race is upstream's, in 13.47.
+- `APEDecompressCore.h` makes `m_bExit` a `std::atomic<bool>`, and includes `<atomic>`. The worker reads it at the top of its loop, after it posts a decoded frame, and the close sets it from another thread with no lock between the two. That was a data race, which the thread sanitizer reported in every close after a read. The race is upstream's, in 13.73.
 
 ## Building
 
@@ -44,7 +44,7 @@ Files older than 3.99, from 2000 to 2003, decode through `Old/`. No such file wa
 
 ## Speed
 
-Measured on 2026-11-20 on an M4 Max (12 performance cores), at a load average of 7 to 8, best of five runs. The source is five minutes of 16-bit stereo at 44.1 kHz, pink noise under a few modulated tones, so every level compresses it to 23 MB. FLAC is the same audio at `flac -5`, 22 MB. Each file is decoded to float32, planar, in 4,096-frame reads, as the handle reads it: `VibeAPEDecoder` for APE and the vendored dr_flac for FLAC, both at `-O3`. The seek is the worst case, one whole frame decoded, worked out from the speed.
+Measured with 13.47 on 2026-11-20 on an M4 Max (12 performance cores), at a load average of 7 to 8, best of five runs. The source is five minutes of 16-bit stereo at 44.1 kHz, pink noise under a few modulated tones, so every level compresses it to 23 MB. FLAC is the same audio at `flac -5`, 22 MB. Each file is decoded to float32, planar, in 4,096-frame reads, as the handle reads it: `VibeAPEDecoder` for APE and the vendored dr_flac for FLAC, both at `-O3`. The seek is the worst case, one whole frame decoded, worked out from the speed.
 
 | Level | Frame | Decode | Times real time | Worst seek |
 | --- | --- | --- | --- | --- |
@@ -60,7 +60,7 @@ The wall time equals the CPU time: the worker decodes while the caller waits, so
 - **Every level is far faster than playback needs.** Even Insane decodes a second of audio in 11 ms.
 - **The whole-file passes feel it.** The waveform and the analysis read a whole file. A one-hour mix takes about 7 s at Normal and 40 s at Insane, against under 1 s for FLAC.
 - **Insane's seek is the one cost a listener can notice.** A seek decodes from the start of its 26.7 s frame, up to 0.3 s. Extra High's 25 ms is not noticed.
-- **The waveform's detail pass seeks before each block of 65,536 frames, so a seek to where the decoder already is must cost nothing** (`VibeAPEDecoderSeek`). Without that, each seek dropped the frame decoded ahead and decoded its own frame again. Measured on 2026-11-20 at a load of 22, the same five minutes read that way: Normal at 483× real time with the skip, against 159× without it. Insane at 86×, against under 5.4× without it (five runs did not finish in 280 s).
+- **The waveform's detail pass seeks before each block of 65,536 frames, so a seek to where the decoder already is must cost nothing** (`VibeAPEDecoderSeek`). Without that, each seek dropped the frame decoded ahead and decoded its own frame again. Measured with 13.47 on 2026-11-20 at a load of 22, the same five minutes read that way: Normal at 483× real time with the skip, against 159× without it. Insane at 86×, against under 5.4× without it (five runs did not finish in 280 s).
 - **Nothing is special-cased yet.** The SDK can decode frames on more threads (`SetNumberOfThreads`), which would speed the whole-file passes at the cost of more cores. The handle uses one.
 
 ## Making test files
@@ -80,4 +80,4 @@ Copy the same files from the new SDK, flatten them into `MACLib/` again, and re-
 
 ## License
 
-BSD 3-Clause, in `LICENSE.txt` (the SDK's `License.txt`). Copyright 2000-2026 Matthew T. Ashland. `MD5.cpp` and `MD5.h` are derived from the RSA Data Security, Inc. MD5 Message-Digest Algorithm, under RSA's notice in those files. `THIRD-PARTY-NOTICES.md` at the repo root has both texts.
+BSD 3-Clause, in `LICENSE.txt` (the SDK's `License.txt`). Copyright 2000-2027 Matthew T. Ashland. `MD5.cpp` and `MD5.h` are derived from the RSA Data Security, Inc. MD5 Message-Digest Algorithm, under RSA's notice in those files. `THIRD-PARTY-NOTICES.md` at the repo root has both texts.

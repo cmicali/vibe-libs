@@ -39,7 +39,7 @@ CPredictorDecompress3930to3950::CPredictorDecompress3930to3950(int nCompressionL
     }
     else
     {
-        throw(static_cast<intn>(APE_ERROR_UNDEFINED));
+        APE_THROW(APE_ERROR_UNDEFINED);
     }
 }
 

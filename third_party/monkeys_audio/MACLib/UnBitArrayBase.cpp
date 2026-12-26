@@ -133,7 +133,7 @@ bool CUnBitArrayBase::EnsureBitsAvailable(uint32 nBits, bool bThrowExceptionOnFa
 
             // throw exception if specified
             if (bThrowExceptionOnFailure)
-                throw(static_cast<intn>(APE_ERROR_UNDEFINED));
+                APE_THROW(APE_ERROR_UNDEFINED);
 
             // data not available
             bResult = false;

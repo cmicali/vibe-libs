@@ -650,7 +650,7 @@ void CPrepare::Unprepare(int * paryValues, const WAVEFORMATEX * pWaveFormatEx, u
                     // error check (for overflows)
                     if ((nR < -32768) || (nR > 32767) || (nL < -32768) || (nL > 32767))
                     {
-                        throw(static_cast<intn>(APE_ERROR_UNDEFINED));
+                        APE_THROW(APE_ERROR_UNDEFINED);
                     }
 
                     *pOutput16 = static_cast<int16>(nR); pOutput16++;
@@ -665,7 +665,7 @@ void CPrepare::Unprepare(int * paryValues, const WAVEFORMATEX * pWaveFormatEx, u
                     // error check (for overflows)
                     if ((nR < -32768) || (nR > 32767) || (nL < -32768) || (nL > 32767))
                     {
-                        throw(static_cast<intn>(APE_ERROR_UNDEFINED));
+                        APE_THROW(APE_ERROR_UNDEFINED);
                     }
 
                     *pOutput16 = static_cast<int16>(nR); pOutput16++;
@@ -682,7 +682,7 @@ void CPrepare::Unprepare(int * paryValues, const WAVEFORMATEX * pWaveFormatEx, u
                     // error check (for overflows)
                     if ((nR < -32768) || (nR > 32767) || (nL < -32768) || (nL > 32767))
                     {
-                        throw(static_cast<intn>(APE_ERROR_UNDEFINED));
+                        APE_THROW(APE_ERROR_UNDEFINED);
                     }
 
                     *pOutput16 = static_cast<int16>(nR); pOutput16++;
@@ -697,7 +697,7 @@ void CPrepare::Unprepare(int * paryValues, const WAVEFORMATEX * pWaveFormatEx, u
                     // error check (for overflows)
                     if ((nR < -32768) || (nR > 32767) || (nL < -32768) || (nL > 32767))
                     {
-                        throw(static_cast<intn>(APE_ERROR_UNDEFINED));
+                        APE_THROW(APE_ERROR_UNDEFINED);
                     }
 
                     *pOutput16 = static_cast<int16>(nR); pOutput16++;
@@ -712,7 +712,7 @@ void CPrepare::Unprepare(int * paryValues, const WAVEFORMATEX * pWaveFormatEx, u
                     // error check (for overflows)
                     if ((nR < -32768) || (nR > 32767) || (nL < -32768) || (nL > 32767))
                     {
-                        throw(static_cast<intn>(APE_ERROR_UNDEFINED));
+                        APE_THROW(APE_ERROR_UNDEFINED);
                     }
 
                     *pOutput16 = static_cast<int16>(nR); pOutput16++;
@@ -728,7 +728,7 @@ void CPrepare::Unprepare(int * paryValues, const WAVEFORMATEX * pWaveFormatEx, u
                     // error check (for overflows)
                     if ((nR < -32768) || (nR > 32767) || (nL < -32768) || (nL > 32767))
                     {
-                        throw(static_cast<intn>(APE_ERROR_UNDEFINED));
+                        APE_THROW(APE_ERROR_UNDEFINED);
                     }
 
                     *pOutput16 = static_cast<int16>(nR); pOutput16++;
@@ -773,7 +773,7 @@ void CPrepare::Unprepare(int * paryValues, const WAVEFORMATEX * pWaveFormatEx, u
             // error check (for overflows)
             if ((nR < -32768) || (nR > 32767) || (nL < -32768) || (nL > 32767))
             {
-                throw(static_cast<intn>(APE_ERROR_UNDEFINED));
+                APE_THROW(APE_ERROR_UNDEFINED);
             }
 
             int16 * pOutput16 = reinterpret_cast<int16 *>(pOutput);
