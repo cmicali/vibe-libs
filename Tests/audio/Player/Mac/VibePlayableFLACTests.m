@@ -10,14 +10,11 @@
 
 @implementation VibePlayableFLACTests
 
-- (NSData *)convert:(VibeTestTrack *)track previous:(VibeTestTrack *)previous next:(VibeTestTrack *)next
-              start:(int64_t)start rate:(double)rate bits:(unsigned)bits {
-    NSURL *url = [_temporary URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".flac"]];
+- (NSData *)samplesAt:(NSURL *)url format:(AudioFormatID)codec rate:(double)rate bits:(unsigned)bits {
     NSError *error = nil;
-    XCTAssertTrue(VibeEncodePlayableFLAC(track, previous, next, start, rate, bits, url, nil, &error), @"%@", error);
     AudioFileHandle *file = [self open:url];
     AudioStreamBasicDescription format = *file.fileFormat.streamDescription;
-    XCTAssertEqual(format.mFormatID, kAudioFormatFLAC);
+    XCTAssertEqual(format.mFormatID, codec);
     XCTAssertEqual(format.mSampleRate, rate);
     XCTAssertEqual(format.mChannelsPerFrame, 2u);
     XCTAssertEqual(VibeSourceBitDepth(format), bits);
@@ -25,6 +22,14 @@
     XCTAssertTrue(VibeReadToEnd(file, samples, &error), @"%@", error);
     XCTAssertEqual(samples.length, (NSUInteger)file.length * 2 * sizeof(float));
     return samples;
+}
+
+- (NSData *)convert:(VibeTestTrack *)track previous:(VibeTestTrack *)previous next:(VibeTestTrack *)next
+              start:(int64_t)start rate:(double)rate bits:(unsigned)bits {
+    NSURL *url = [_temporary URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".flac"]];
+    NSError *error = nil;
+    XCTAssertTrue(VibeEncodePlayableFLAC(track, previous, next, start, rate, bits, url, nil, &error), @"%@", error);
+    return [self samplesAt:url format:kAudioFormatFLAC rate:rate bits:bits];
 }
 
 - (void)testSixteenBitCueWindowIsAnExactCopyWithoutGain {
@@ -158,6 +163,22 @@
     [joined appendData:[self convert:left previous:nil next:right start:0 rate:44100 bits:24]];
     [joined appendData:[self convert:right previous:left next:nil start:first.length rate:44100 bits:24]];
     [self assertSamples:joined withinOneStepOf:[audio subdataWithRange:NSMakeRange(0, 44100 * 8)]];
+}
+
+- (void)testWAVUsesTheSameCutAndResampler {
+    NSURL *url = VibeWriteNoiseWAV([_temporary URLByAppendingPathComponent:@"source.wav"], 2, 52);
+    VibeTestTrack *track = [[VibeTestTrack alloc] initWithURL:url cueStart:25 cueEnd:100];
+    for (NSNumber *depth in @[@16, @24]) {
+        NSURL *out = [_temporary URLByAppendingPathComponent:[depth.stringValue stringByAppendingPathExtension:@"wav"]];
+        unsigned bits = depth.unsignedIntValue;
+        double rate = bits == 16 ? 44100 : 48000;
+        NSError *error = nil;
+        XCTAssertTrue(VibeEncodePlayableWAV(track, nil, nil, 14700, rate, bits, out, nil, &error), @"%@", error);
+        NSData *wave = [self samplesAt:out format:kAudioFormatLinearPCM rate:rate bits:bits];
+        NSData *flac = [self convert:track previous:nil next:nil start:14700 rate:rate bits:bits];
+        if (bits == 16) XCTAssertEqualObjects(wave, flac);
+        else [self assertSamples:wave withinOneStepOf:flac];
+    }
 }
 
 - (void)testCancellationErrorsAndPublication {

@@ -5,6 +5,7 @@
 #import "CueWindowMath.h"
 #import "OutputFormatRules.h"
 #import "VibeDither.h"
+#include <errno.h>
 
 static BOOL Fail(NSInteger code, NSError **error) {
     if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:nil];
@@ -53,13 +54,45 @@ static AudioFileHandle *Open(id<VibePlayableItem> item, NSRange *window, NSError
     return file;
 }
 
-@interface VibeFLACConversion : NSObject
+static AudioFileHandle *OpenWriter(NSURL *url, AudioFileTypeID type, uint32_t rate, unsigned bits,
+                                   int64_t frames, NSError **error) {
+    AudioStreamBasicDescription format = {.mSampleRate = rate, .mChannelsPerFrame = 2};
+    if (type == kAudioFileWAVEType) {
+        UInt32 bytes = 2 * (bits / 8);
+        // Leave the first page for Core Audio's RIFF header and metadata.
+        if (frames > (UINT32_MAX - 4096) / bytes) {
+            if (error) *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:EFBIG userInfo:nil];
+            return nil;
+        }
+        format.mFormatID = kAudioFormatLinearPCM;
+        format.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
+        format.mFramesPerPacket = 1;
+        format.mBytesPerFrame = format.mBytesPerPacket = bytes;
+        format.mBitsPerChannel = bits;
+    } else {
+        format.mFormatID = kAudioFormatFLAC;
+        // TRAP: Core Audio reports success but writes no audio if the
+        // entire window fits inside one incomplete packet.
+        format.mFramesPerPacket = (UInt32)MIN(4608, frames);
+        format.mFormatFlags = bits == 16 ? kAppleLosslessFormatFlag_16BitSourceData : kAppleLosslessFormatFlag_24BitSourceData;
+    }
+    AVAudioFormat *target = [[AVAudioFormat alloc] initWithStreamDescription:&format];
+    AVAudioFormat *pcm = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate channels:2];
+    if (!target || !pcm) {
+        Fail(NSFileWriteUnknownError, error);
+        return nil;
+    }
+    return [[AudioFileHandle alloc] initForWriting:url fileType:type
+                                        fileFormat:target processingFormat:pcm error:error];
+}
+
+@interface VibeStereoConversion : NSObject
 - (BOOL)encode:(id<VibePlayableItem>)item previous:(id<VibePlayableItem>)previous next:(id<VibePlayableItem>)next
-    albumStart:(int64_t)start rate:(uint32_t)rate bits:(unsigned)bits to:(NSURL *)url
+    albumStart:(int64_t)start rate:(uint32_t)rate bits:(unsigned)bits type:(AudioFileTypeID)type to:(NSURL *)url
      cancelled:(BOOL (^)(void))cancelled error:(NSError **)error;
 @end
 
-@implementation VibeFLACConversion {
+@implementation VibeStereoConversion {
     AudioFileHandle *_file, *_before, *_after;
     id<VibePlayableItem> _next;
     int64_t _silence, _left, _center, _right;
@@ -136,7 +169,7 @@ static AudioFileHandle *Open(id<VibePlayableItem> item, NSRange *window, NSError
 }
 
 static uint32_t Supply(void *context, uint32_t wanted, const float **channels) {
-    VibeFLACConversion *input = (__bridge VibeFLACConversion *)context;
+    VibeStereoConversion *input = (__bridge VibeStereoConversion *)context;
     NSError *error = nil;
     if (![input read:MIN(wanted, kDecodeChunkFrames) error:&error]) {
         input->_failure = error;
@@ -177,7 +210,7 @@ static uint32_t Supply(void *context, uint32_t wanted, const float **channels) {
 }
 
 - (BOOL)encode:(id<VibePlayableItem>)item previous:(id<VibePlayableItem>)previous next:(id<VibePlayableItem>)next
-    albumStart:(int64_t)start rate:(uint32_t)rate bits:(unsigned)bits to:(NSURL *)url
+    albumStart:(int64_t)start rate:(uint32_t)rate bits:(unsigned)bits type:(AudioFileTypeID)type to:(NSURL *)url
      cancelled:(BOOL (^)(void))cancelled error:(NSError **)error {
     _cancelled = cancelled;
     NSRange window;
@@ -212,27 +245,16 @@ static uint32_t Supply(void *context, uint32_t wanted, const float **channels) {
     int64_t skip = Converted(lead, from, rate);
     int64_t frames = Converted(lead + (int64_t)window.length, from, rate) - skip;
     if (frames <= 0) return Fail(NSFileReadCorruptFileError, error);
-    AudioStreamBasicDescription flac = {
-        .mFormatID = kAudioFormatFLAC, .mSampleRate = rate, .mChannelsPerFrame = 2,
-        // TRAP: Core Audio reports success but writes no audio if the
-        // entire window fits inside one incomplete packet.
-        .mFramesPerPacket = (UInt32)MIN(4608, frames),
-        .mFormatFlags = bits == 16 ? kAppleLosslessFormatFlag_16BitSourceData : kAppleLosslessFormatFlag_24BitSourceData
-    };
-    AVAudioFormat *target = [[AVAudioFormat alloc] initWithStreamDescription:&flac];
-    AVAudioFormat *pcm = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate channels:2];
-    if (!target || !pcm) return Fail(NSFileWriteUnknownError, error);
-    AudioFileHandle *writer = [[AudioFileHandle alloc] initForWriting:url fileType:kAudioFileFLACType
-                                                           fileFormat:target processingFormat:pcm error:error];
+    AudioFileHandle *writer = OpenWriter(url, type, rate, bits, frames, error);
     if (!writer) return NO;
     BOOL success = [self write:writer skip:skip frames:frames error:error];
     return [writer closeWithError:success ? error : NULL] && success;
 }
 @end
 
-BOOL VibeEncodePlayableFLAC(id<VibePlayableItem> item, id<VibePlayableItem> previous, id<VibePlayableItem> next,
-                            int64_t albumStartFrame, double sampleRate, unsigned bits,
-                            NSURL *destination, BOOL (^cancelled)(void), NSError **error) {
+static BOOL Encode(id<VibePlayableItem> item, id<VibePlayableItem> previous, id<VibePlayableItem> next,
+                   int64_t albumStartFrame, double sampleRate, unsigned bits, AudioFileTypeID type,
+                   NSURL *destination, BOOL (^cancelled)(void), NSError **error) {
     if (cancelled && cancelled()) return Fail(NSUserCancelledError, error);
     if (!destination.isFileURL) return Fail(NSFileWriteUnsupportedSchemeError, error);
     if (albumStartFrame < 0 || !VibeDitherSupportsBits(bits)
@@ -244,11 +266,24 @@ BOOL VibeEncodePlayableFLAC(id<VibePlayableItem> item, id<VibePlayableItem> prev
     NSURL *folder = [destination.URLByDeletingLastPathComponent URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
     if (![files createDirectoryAtURL:folder withIntermediateDirectories:NO attributes:@{NSFilePosixPermissions:@0700}
                                error:error]) return NO;
-    NSURL *output = [folder URLByAppendingPathComponent:@"audio.flac"];
-    BOOL success = [[VibeFLACConversion new] encode:item previous:previous next:next albumStart:albumStartFrame
-                                               rate:(uint32_t)sampleRate bits:bits to:output cancelled:cancelled error:error];
+    NSURL *output = [folder URLByAppendingPathComponent:type == kAudioFileWAVEType ? @"audio.wav" : @"audio.flac"];
+    BOOL success = [[VibeStereoConversion new] encode:item previous:previous next:next albumStart:albumStartFrame
+                                                 rate:(uint32_t)sampleRate bits:bits type:type to:output
+                                            cancelled:cancelled error:error];
     if (success && cancelled && cancelled()) success = Fail(NSUserCancelledError, error);
     if (success) success = [files moveItemAtURL:output toURL:destination error:error];
     [files removeItemAtURL:folder error:NULL];
     return success;
+}
+
+BOOL VibeEncodePlayableFLAC(id<VibePlayableItem> item, id<VibePlayableItem> previous, id<VibePlayableItem> next,
+                            int64_t albumStartFrame, double sampleRate, unsigned bits,
+                            NSURL *destination, BOOL (^cancelled)(void), NSError **error) {
+    return Encode(item, previous, next, albumStartFrame, sampleRate, bits, kAudioFileFLACType, destination, cancelled, error);
+}
+
+BOOL VibeEncodePlayableWAV(id<VibePlayableItem> item, id<VibePlayableItem> previous, id<VibePlayableItem> next,
+                            int64_t albumStartFrame, double sampleRate, unsigned bits,
+                            NSURL *destination, BOOL (^cancelled)(void), NSError **error) {
+    return Encode(item, previous, next, albumStartFrame, sampleRate, bits, kAudioFileWAVEType, destination, cancelled, error);
 }

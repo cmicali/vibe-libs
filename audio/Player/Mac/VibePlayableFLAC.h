@@ -16,4 +16,13 @@ FOUNDATION_EXPORT BOOL VibeEncodePlayableFLAC(id<VibePlayableItem> item,
                                               NSURL *destination, BOOL (^_Nullable cancelled)(void),
                                               NSError *_Nullable *_Nullable error);
 
+// The same stereo conversion, written as signed integer PCM in a WAV.
+// A result too long for a standard RIFF file fails before encoding.
+FOUNDATION_EXPORT BOOL VibeEncodePlayableWAV(id<VibePlayableItem> item,
+                                             id<VibePlayableItem> _Nullable previous,
+                                             id<VibePlayableItem> _Nullable next,
+                                             int64_t albumStartFrame, double sampleRate, unsigned bits,
+                                             NSURL *destination, BOOL (^_Nullable cancelled)(void),
+                                             NSError *_Nullable *_Nullable error);
+
 NS_ASSUME_NONNULL_END
