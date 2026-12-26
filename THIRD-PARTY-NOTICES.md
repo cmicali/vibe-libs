@@ -50,7 +50,7 @@ a Boost-Software-License-style permissive grant requiring only that the
 copyright notice and license text be retained, which the vendored files do.
 Their small changes are listed in `third_party/taglib/CHANGES.md`.
 
-Copyright 2006 Nemanja Trifunovic.
+Copyright 2006 and 2006-2016 Nemanja Trifunovic.
 
 ## r8brain-free-src
 
