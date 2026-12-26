@@ -623,6 +623,22 @@ static NSDictionary<VibeTagField, NSString *> *_Nullable DecodedTexts(NSCoder *c
     return metadata;
 }
 
+// A DTS CD's PCM header describes the carrier. Only the decoder knows
+// the sample rate and packet duration of the audio inside it.
+- (BOOL)loadDTSFactsFromURL:(NSURL *)url {
+    AudioFileHandle *handle = [[AudioFileHandle alloc] initForReading:url interleaved:NO
+                                                          interrupted:VibeNeverWaitsForAStream error:NULL];
+    if (!handle) return NO;
+    AudioStreamBasicDescription format = *handle.fileFormat.streamDescription;
+    if (format.mFormatID != kVibeAudioFormatDTS) return NO;
+    self.fileType = VibeAudioFileFormatDTS;
+    self.bitDepth = 0;
+    self.sampleRate = @(format.mSampleRate);
+    self.duration = handle.length / format.mSampleRate;
+    self.bitrate = @(lround(8.0 * format.mBytesPerPacket * format.mSampleRate / format.mFramesPerPacket / 1000));
+    return YES;
+}
+
 - (void)loadFromURL:(NSURL*)url {
 
     self.artwork = [[AudioTrackArtwork alloc] initWithSourceFilePath:url.path
@@ -634,6 +650,11 @@ static NSDictionary<VibeTagField, NSString *> *_Nullable DecodedTexts(NSCoder *c
     try {
         uint64_t length = 0;
         VibeTagByteRangeRead read = VibeTagRangeReadForPath(url.path, &length);
+        if (!read && [url.pathExtension.lowercaseString isEqualToString:@"dts"] && [self loadDTSFactsFromURL:url]) {
+            [self.artwork adoptParsedArtData:nil];
+            self.parsedOK = YES;
+            return;
+        }
         TagLibAudioFile fileRef(url.path.UTF8String, true, read, length);
         if (fileRef.isNull()) {
             [self loadCoreAudioFactsFromURL:url];
@@ -703,6 +724,10 @@ static NSDictionary<VibeTagField, NSString *> *_Nullable DecodedTexts(NSCoder *c
         self.ratings = VibeTagRatingFields(file, properties);
         self.audioMD5 = audioMD5FromTagLibFile(file);
         self.bitDepth = bitsPerSampleFromTagLibFile(file);
+        if (!read && self.bitDepth == 16 && [self.fileType isEqualToString:VibeAudioFileFormatWAV]
+                && file->audioProperties() && file->audioProperties()->channels() == 2) {
+            [self loadDTSFactsFromURL:url];
+        }
         // A hybrid WavPack file plays lossless when its correction file
         // opens beside it, so it reads lossless then. Only for hybrid files,
         // so the open costs no other file anything. A file still downloading

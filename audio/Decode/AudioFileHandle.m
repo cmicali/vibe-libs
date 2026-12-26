@@ -114,7 +114,7 @@ uint32_t VibeID3v2TagBytes(const uint8_t header[10]) {
 }
 
 - (NSString *)decoderName {
-    return _mpeg ? @"dr_mp3" : _flac ? @"dr_flac" : _wav ? @"dr_wav" : _vorbis ? @"libvorbis"
+    return _mpeg ? @"dr_mp3" : _flac ? @"dr_flac" : _dts ? @"DTS Core" : _wav ? @"dr_wav" : _vorbis ? @"libvorbis"
             : _wavpackSamples ? @"libwavpack" : _ape ? @"MACLib" : _dsd ? @"dsd" : @"apple";
 }
 
@@ -851,21 +851,9 @@ static BOOL VibeMP4ItemsInside(void *context, uint64_t fileSize) {
     return NO;
 }
 
-// A normal DTS frame starts with a 32-bit sync word and six more set bits
-// (ETSI TS 102 114, section 5.3). A CD can pack those bits 14 to a word.
-static BOOL VibeDTSFrameStartsHere(const uint8_t *header) {
-    switch (OSReadBigInt32(header, 0)) {
-        case 0x7ffe8001: return (OSReadBigInt16(header, 4) & 0xfc00) == 0xfc00;
-        case 0xfe7f0180: return (OSReadLittleInt16(header, 4) & 0xfc00) == 0xfc00;
-        case 0x1fffe800: return (OSReadBigInt16(header, 4) & 0xfff0) == 0x07f0;
-        case 0xff1f00e8: return (OSReadLittleInt16(header, 4) & 0xfff0) == 0x07f0;
-        default: return NO;
-    }
-}
-
 // These streams keep a PCM WAV header. dr_wav would play the compressed
 // bytes as samples, so check the start of the data chunk before any read.
-static NSString *VibeUnsupportedWAVCoding(AudioFileHandle *handle) {
+static NSString *VibeCheckWAVCoding(AudioFileHandle *handle, BOOL interleaved) {
     const drwav *wav = handle->_wav;
     uint8_t header[10];
     UInt32 got = 0;
@@ -876,8 +864,11 @@ static NSString *VibeUnsupportedWAVCoding(AudioFileHandle *handle) {
             || got != sizeof header) {
         return nil;
     }
-    if (wav->channels == 2 && wav->bitsPerSample == 16 && VibeDTSFrameStartsHere(header)) {
-        return @"DTS";
+    if (wav->channels == 2 && wav->bitsPerSample == 16 && VibeDTSStartsHere(header)) {
+        SInt64 offset = (SInt64)wav->dataChunkDataPos;
+        SInt64 size = (SInt64)wav->dataChunkDataSize;
+        [handle closeStreamDecoder];
+        return [handle openDTSAt:offset size:size interleaved:interleaved] ? nil : @"unsupported DTS";
     }
     if (wav->container == drwav_container_riff && wav->fmt.formatTag == DR_WAVE_FORMAT_PCM
             && memcmp(header, "wvpk", 4) == 0) {
@@ -901,7 +892,7 @@ static NSString *VibeUnsupportedWAVCoding(AudioFileHandle *handle) {
     // each Vorbis file's first 128 frames (macOS 27; this piece's
     // AGENTS.md).
     if ([self openOwnDecoderInterleaved:interleaved] || _waitError) {
-        NSString *unsupported = _waitError ? nil : VibeUnsupportedWAVCoding(self);
+        NSString *unsupported = _waitError ? nil : VibeCheckWAVCoding(self, interleaved);
         if (unsupported) {
             return [self failWithError:error status:kAudioFileUnsupportedDataFormatError
                            description:[NSString stringWithFormat:@"%@ uses %@", name, unsupported]];
@@ -1146,6 +1137,7 @@ static NSString *VibeUnsupportedWAVCoding(AudioFileHandle *handle) {
     if (_flac) {
         return (AVAudioFramePosition)_flac->currentPCMFrame;
     }
+    if (_dts) return VibeDTSPosition(_dts);
     if (_wav) {
         return (AVAudioFramePosition)_wav->readCursorInPCMFrames;
     }
@@ -1211,6 +1203,7 @@ static NSString *VibeUnsupportedWAVCoding(AudioFileHandle *handle) {
         // bytes. An interrupted read leaves nothing.
         SInt64 target = MAX(0, frame);
         BOOL landed = (_flac ? drflac_seek_to_pcm_frame(_flac, (drflac_uint64)target)
+                       : _dts ? VibeDTSSeek(_dts, target)
                        : _wav ? drwav_seek_to_pcm_frame(_wav, (drwav_uint64)target)
                        : _wavpack ? [self seekWavPackToFrame:target]
                        : _ape ? VibeAPEDecoderSeek(_ape, target)

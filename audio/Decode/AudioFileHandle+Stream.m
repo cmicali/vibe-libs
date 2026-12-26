@@ -10,6 +10,7 @@
 //
 
 #import "AudioFileHandleInternal.h"
+#import "AudioFileFormat.h"
 
 @implementation AudioFileHandle (Stream)
 
@@ -41,6 +42,9 @@
             || (got >= 12 && memcmp(head, "FORM", 4) == 0 && (memcmp(head + 8, "AIFF", 4) == 0 || memcmp(head + 8, "AIFC", 4) == 0))
             || (got >= sizeof wave64 && memcmp(head, wave64, sizeof wave64) == 0)) {
         return [self openWAVInterleaved:interleaved] || [self openMPEGInWAVInterleaved:interleaved];
+    }
+    if (got >= 6 && VibeDTSStartsHere(head)) {
+        return [self openDTSAt:at size:_size - at interleaved:interleaved];
     }
     if (got >= 4 && memcmp(head, "fLaC", 4) == 0) {
         return [self openFLACInterleaved:interleaved];
@@ -270,6 +274,24 @@ static drwav_uint64 VibeReadAIFFChunk(void *user, drwav_read_proc onRead, drwav_
                                       layout:layout interleaved:interleaved];
 }
 
+static bool VibeReadDTSBytes(void *user, int64_t position, void *bytes, uint32_t count) {
+    UInt32 got = 0;
+    return VibeHandleRead(user, position, count, bytes, &got) == noErr && got == count;
+}
+
+- (BOOL)openDTSAt:(SInt64)offset size:(SInt64)size interleaved:(BOOL)interleaved {
+    if (offset < 0 || offset >= _size) return NO;
+    VibeDTSInfo info;
+    _dts = VibeDTSOpen(VibeReadDTSBytes, (__bridge void *)self, offset, MIN(size, _size - offset), &info);
+    if (!_dts) return NO;
+    AudioStreamBasicDescription description = {
+        .mSampleRate = info.sampleRate, .mFormatID = kVibeAudioFormatDTS, .mChannelsPerFrame = info.channels,
+        .mFramesPerPacket = info.packetFrames, .mBytesPerPacket = info.packetBytes,
+    };
+    return [self keepStreamDecoderWithLength:info.length description:description
+                                     layout:VibeMaskLayout(info.channelMask, info.channels) interleaved:interleaved];
+}
+
 // Vorbis I's channel order (section 4.3.9) for three to eight channels, as
 // labels. The app's voice bus then folds each channel as the file means it. Nil for
 // mono and stereo, and for a wider stream, whose order is the encoder's own.
@@ -340,10 +362,12 @@ AVAudioChannelLayout *VibeLabeledLayout(const AudioChannelLabel *labels, UInt32 
 }
 
 - (BOOL)hasStreamDecoder {
-    return _flac || _wav || _vorbis || _wavpack || _ape;
+    return _flac || _wav || _dts || _vorbis || _wavpack || _ape;
 }
 
 - (void)closeStreamDecoder {
+    VibeDTSClose(_dts);
+    _dts = NULL;
     drflac_close(_flac);
     _flac = NULL;
     if (_wav) {
@@ -408,6 +432,10 @@ AVAudioChannelLayout *VibeLabeledLayout(const AudioChannelLabel *labels, UInt32 
     BOOL failed = NO;
     if (_vorbis) {
         got = [self readVorbisInto:planes frameCount:(AVAudioFrameCount)frames failed:&failed];
+    } else if (_dts) {
+        bool readFailed = false;
+        got = VibeDTSRead(_dts, planes, _processingFormat.isInterleaved, (uint32_t)frames, &readFailed);
+        failed = readFailed;
     } else if (_wavpack) {
         got = [self readWavPackInto:planes frameCount:(AVAudioFrameCount)frames];
     } else if (_ape) {

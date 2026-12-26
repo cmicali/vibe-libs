@@ -1,0 +1,7 @@
+#!/bin/sh
+# Six different tones in WAVE order. 1,344 kbps gives 1,792 bytes per
+# packet, which also packs into a whole number of 14-bit words.
+set -eu
+cd "$(dirname "$0")"
+ffmpeg -v error -y -f lavfi -i 'aevalsrc=0.25*sin(2*PI*400*t)|0.25*sin(2*PI*600*t)|0.25*sin(2*PI*800*t)|0.25*sin(2*PI*80*t)|0.25*sin(2*PI*1000*t)|0.25*sin(2*PI*1200*t):c=5.1:s=48000' \
+    -c:a dca -strict -2 -b:a 1344k -frames:a 12 -f dts tones.dts

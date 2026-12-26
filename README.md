@@ -6,7 +6,7 @@ The first pieces come from [Vibe](https://github.com/cmicali/vibe). Anything in 
 
 ## The pieces
 
-**The first sixty-three pieces are here.** Each came from Vibe, but for `net/Pairing`, `net/LocalServer`, `net/LocalClient`, libwavpack, the Monkey's Audio SDK, `audio/LoudnessEqualizer`, `audio/Listening`, `audio/LoudnessCompensation`, `audio/Dither`, `audio/EQPresets`, `ui/EQEditor`, and `media/Lyrics`. The ten under `third_party/` are vendored libraries. The plan for the rest is [docs/plan.md](docs/plan.md).
+**The first sixty-four pieces are here.** Each came from Vibe, but for the DTS Core port, `net/Pairing`, `net/LocalServer`, `net/LocalClient`, libwavpack, the Monkey's Audio SDK, `audio/LoudnessEqualizer`, `audio/Listening`, `audio/LoudnessCompensation`, `audio/Dither`, `audio/EQPresets`, `ui/EQEditor`, and `media/Lyrics`. The ten under `third_party/` are vendored libraries. The plan for the rest is [docs/plan.md](docs/plan.md).
 
 | Piece | What it holds |
 | --- | --- |
@@ -66,6 +66,7 @@ The first pieces come from [Vibe](https://github.com/cmicali/vibe). Anything in 
 | `third_party/taglib` | TagLib, which reads and writes tags. |
 | `third_party/dr_mp3` | dr_mp3, which decodes MP3, MP2, and MP1. |
 | `third_party/dr_flac` | dr_flac, which decodes FLAC. |
+| `third_party/oxideav_dts` | The C port of OxideAV’s DTS Core decoder. |
 | `third_party/dr_wav` | dr_wav, which decodes WAV, W64, RF64, and AIFF. |
 | `third_party/r8brain` | r8brain-free-src, the resampler. |
 | `third_party/ogg` | libogg's page reader. |

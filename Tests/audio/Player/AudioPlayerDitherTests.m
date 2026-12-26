@@ -7,6 +7,7 @@
 //
 
 #import "AudioPlayerCodedTestCase.h"
+#import "AudioFileFixtures.h"
 #import "AudioPlayer+Diagnostics.h"
 #import "CoreAudioUtil.h"
 #import "VibeLoudnessCompensation.h"
@@ -59,6 +60,21 @@
                 }
             }
         }
+    }
+}
+
+- (void)testDTSKeepsEachSpeakerOnTheSurroundBus {
+    [self startSurroundPlayer];
+    [self playTrack:[VibeTestTrack withURL:VibeDecodeFixture(@"DTS", @"tones.dts")]];
+    NSError *error = nil;
+    AVAudioPCMBuffer *out = [_player debugRenderFrames:4096 error:&error];
+    XCTAssertEqual(out.format.channelCount, 6u, @"%@", error);
+    XCTAssertEqual(out.frameLength, 4096u);
+    if (out.format.channelCount != 6 || out.frameLength < 4096) return;
+    // Reference samples for left, right, center, LFE, left surround, and right surround.
+    const float expected[] = {0.064707f, -0.095687f, 0.125000f, 0.055725f, -0.152195f, 0.176803f};
+    for (unsigned ch = 0; ch < 6; ch++) {
+        XCTAssertEqualWithAccuracy(out.floatChannelData[ch][3517], expected[ch], 0.00001);
     }
 }
 

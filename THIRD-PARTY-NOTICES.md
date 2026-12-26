@@ -19,6 +19,7 @@ vibe-libs is licensed under Apache 2.0 (see `LICENSE`). Each library under `thir
 | libwavpack | `third_party/wavpack/` | BSD 3-Clause |
 | Monkey's Audio SDK | `third_party/monkeys_audio/` | BSD 3-Clause; modified |
 | RSA Data Security MD5 | `third_party/monkeys_audio/MACLib/MD5.*` | RSA's MD5 license (permissive, with attribution) |
+| OxideAV DTS | `third_party/oxideav_dts/` | MIT |
 | bs2b's crossfeed | `audio/Listening/VibeListeningStage.m` | MIT; its filters and levels, rewritten |
 
 ## TagLib
@@ -268,3 +269,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+
+## OxideAV DTS
+
+The DTS Core decoder is a C implementation based on [oxideav-dts](https://github.com/OxideAV/oxideav-dts/tree/1a994eab7fa7f9b9f366c6ccc1d2ef702ddff305).
+Its tables are adapted from that revision.

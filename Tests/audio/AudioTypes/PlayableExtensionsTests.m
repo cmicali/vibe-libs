@@ -30,10 +30,11 @@
     XCTAssertLessThan([ordered indexOfObject:@"dsf"], [ordered indexOfObject:@"caf"]);
 }
 
-- (void)testTagLibParsesAllButW64AndCaf {
+- (void)testTagLibParsesAllButW64CafAndDTS {
     NSMutableSet<NSString *> *expected = [PlayableExtensions.lookup mutableCopy];
     [expected removeObject:@"w64"];
     [expected removeObject:@"caf"];
+    [expected removeObject:@"dts"];
     XCTAssertEqualObjects(PlayableExtensions.tagParsed, expected);
 }
 

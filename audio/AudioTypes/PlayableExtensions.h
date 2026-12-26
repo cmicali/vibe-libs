@@ -24,8 +24,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (class, readonly) NSSet<NSString *> *lookup;
 
 // The playable ones TagLib parses (the tag parser's open by extension, adts
-// by its content). The rest — w64, caf — take their facts from
-// CoreAudio, which reads only a whole local file.
+// by its content). W64 and CAF use CoreAudio. Raw DTS uses the Core decoder.
+// All three read a whole local file.
 @property (class, readonly) NSSet<NSString *> *tagParsed;
 
 // A hybrid WavPack file's correction file, which is never a song: the

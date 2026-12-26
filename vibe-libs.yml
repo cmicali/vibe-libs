@@ -297,7 +297,7 @@ targetTemplates:
   # it would VibeLibsVorbis. The handle includes libvorbis's vorbisfile.h.
   VibeLibsDecode:
     templates: [VibeLibsCommon, VibeLibsAudioTypes, VibeLibsFileLoading, VibeLibsDrMp3, VibeLibsDrFlac, VibeLibsDrWav,
-                VibeLibsVorbis, VibeLibsWavpack, VibeLibsMonkeysAudio]
+                VibeLibsVorbis, VibeLibsWavpack, VibeLibsMonkeysAudio, VibeLibsOxideavDts]
     sources:
       - path: audio/Decode
         excludes: ["**/*.md", "${excludedPlatform}/**", "**/*.c"]
@@ -880,6 +880,15 @@ targetTemplates:
     settings:
       base:
         HEADER_SEARCH_PATHS: ["$(inherited)", "$(VIBE_LIBS_ROOT)/third_party"]
+
+  VibeLibsOxideavDts:
+    sources:
+      - path: third_party/oxideav_dts
+        includes: ["*.c", "*.h"]
+        compilerFlags: ["-O3"]
+    settings:
+      base:
+        HEADER_SEARCH_PATHS: ["$(inherited)", "$(VIBE_LIBS_ROOT)/third_party/oxideav_dts"]
 
   VibeLibsDrWav:
     sources:
