@@ -1,8 +1,17 @@
 # third_party/vorbis
 
-[libvorbis](https://github.com/xiph/vorbis), upstream commit `1b75110b` of xiph/vorbis, after 1.3.7. It is Vibe's Ogg Vorbis decoder on both platforms. It is unmodified. Other authors' code: **do not restyle it.** It depends on `third_party/ogg`. Its template is `VibeLibsVorbis`, which lists `VibeLibsOgg`.
+[libvorbis](https://github.com/xiph/vorbis), upstream commit `1b75110b` of xiph/vorbis, after 1.3.7. It is Vibe's Ogg Vorbis decoder on both platforms. Other authors' code: **do not restyle it.** It depends on `third_party/ogg`. Its template is `VibeLibsVorbis`, which lists `VibeLibsOgg`.
 
 Master is used for the decoder fixes made since the last release, among them a use-after-free in `ov_pcm_page_seek` and large stack allocations.
+
+## Changes from upstream
+
+Keep these patches from xiph/vorbis until upstream includes them.
+
+- [#138](https://github.com/xiph/vorbis/pull/138) keeps the stream state usable across chained seeks and uses the current link's block size.
+- [#141](https://github.com/xiph/vorbis/pull/141) treats extreme granule positions as unknown before doing arithmetic on them.
+- [#144](https://github.com/xiph/vorbis/pull/144) checks codebook dimensions before narrowing them to a signed byte.
+- [#148](https://github.com/xiph/vorbis/pull/148) checks the amplitude width in floor 0 and scales a 32-bit amplitude without overflow.
 
 ## What is vendored
 
