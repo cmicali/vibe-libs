@@ -110,7 +110,8 @@ Copyright (c) 2002 (libogg) and 2002-2020 (libvorbis), Xiph.org Foundation.
 Licensed under the BSD 3-Clause license. The full texts are vendored at
 `third_party/ogg/LICENSE.txt` and `third_party/vorbis/LICENSE.txt`
 (upstream's `COPYING`, renamed so the build leaves them out of the bundles).
-Both are unmodified. The license, as libvorbis states it:
+Each library's `AGENTS.md` records its source and any changes.
+The license, as libvorbis states it:
 
 ```
 Copyright (c) 2002-2020 Xiph.org Foundation

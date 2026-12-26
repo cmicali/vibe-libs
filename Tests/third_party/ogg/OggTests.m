@@ -14,6 +14,15 @@
 
 @implementation OggTests
 
+- (void)testPageSearchBeforeTheFirstRead {
+    ogg_sync_state sync;
+    ogg_sync_init(&sync);
+    ogg_page page;
+    XCTAssertEqual(ogg_sync_pageseek(&sync, &page), 0L);
+    XCTAssertEqual(ogg_sync_pageout(&sync, &page), 0);
+    ogg_sync_clear(&sync);
+}
+
 - (void)testFindsNoPageInJunk {
     ogg_sync_state sync;
     ogg_sync_init(&sync);
