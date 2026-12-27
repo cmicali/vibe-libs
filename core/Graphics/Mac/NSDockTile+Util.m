@@ -12,30 +12,24 @@ static NSUInteger VibeDockIconGeneration = 0;
 
 const CGFloat kVibeDockIconCanvasSize = 512;
 
-// TRAP: setting the tile's contentView to nil and installing a view again
-// leaks a dock-tile context per transition. Keep one view installed and swap
-// its image. Reset draws the app icon into the same view.
+// TRAP: clearing the tile's contentView and installing a view again leaks
+// a Dock context. Swap images in the same view for artwork and resets.
 static NSImageView *VibeDockIconView = nil;
-static NSImage *VibeDockAppIcon = nil;
+
+static NSImage *VibeCurrentAppIcon(void) {
+    // TRAP: applicationIconImage can still be nil during launch.
+    return NSApp.applicationIconImage ?: [NSImage imageNamed:NSImageNameApplicationIcon];
+}
 
 static NSImageView *VibeInstalledDockIconView(void) {
     if (!VibeDockIconView) {
-        // TRAP: applicationIconImage is nil before launch finishes (the
-        // player controller is built in applicationWillFinishLaunching:), and
-        // a cached nil paints a transparent tile all session; imageNamed:
-        // covers it.
-        VibeDockAppIcon = [NSApp applicationIconImage]
-                ?: [NSImage imageNamed:NSImageNameApplicationIcon];
         VibeDockIconView = [[NSImageView alloc] initWithFrame:
                             NSMakeRect(0, 0, kVibeDockIconCanvasSize, kVibeDockIconCanvasSize)];
-        // TRAP: the default scaling never enlarges, and the app icon reports
-        // 256pt (512px at 2x), so it would draw at half the canvas.
+        // TRAP: the default scaling never enlarges a small app icon.
         VibeDockIconView.imageScaling = NSImageScaleProportionallyUpOrDown;
     }
-    // TRAP: assigning NSApp.applicationIconImage replaces the content view —
-    // AppKit's own image view for a custom icon, nil for the reset — so an
-    // image on a detached view shows nothing. Re-attach on every install; the
-    // re-attach itself leaks nothing (the assignment does, see setAppIcon:).
+    // TRAP: assigning applicationIconImage installs AppKit's image view.
+    // Put ours back before showing artwork.
     if ([NSApp dockTile].contentView != VibeDockIconView) {
         [[NSApp dockTile] setContentView:VibeDockIconView];
     }
@@ -52,8 +46,7 @@ static NSImageView *VibeInstalledDockIconView(void) {
     if (!VibeDockIconView || [NSApp dockTile].contentView != VibeDockIconView) {
         return;
     }
-    // Live, so a theme's custom icon reads through; the capture covers nil.
-    VibeDockIconView.image = [NSApp applicationIconImage] ?: VibeDockAppIcon;
+    VibeDockIconView.image = VibeCurrentAppIcon();
     [[NSApp dockTile] display];
 }
 
@@ -168,13 +161,16 @@ NSImage *_Nullable VibeMacStyleIconFromImage(NSImage *sourceImage, CGFloat canva
         composedFrom = image;
     }
     NSImage *icon = !image ? nil : shaped ? composed : image;
-    // TRAP: only on a change. The setter itself puts a view on the tile for
-    // a custom icon and nils it for the reset, so each custom-then-reset
-    // round trip leaks one 256KB dock-tile context inside AppKit, whatever
-    // the tile shows and whether or not our view is ever installed.
     if (icon != assigned) {
+        // TRAP: assigning nil after a custom icon clears the tile's view
+        // and leaks a 256 KB Dock context. Copy the bundle icon before the
+        // first change. AppKit updates the original image in place.
+        static NSImage *bundleIcon = nil;
+        if (!bundleIcon) {
+            bundleIcon = [VibeCurrentAppIcon() copy];
+        }
         assigned = icon;
-        NSApp.applicationIconImage = icon;
+        NSApp.applicationIconImage = icon ?: bundleIcon;
     }
 }
 
