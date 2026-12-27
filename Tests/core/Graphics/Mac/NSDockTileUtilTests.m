@@ -1,7 +1,5 @@
 //
-//  The picture on the system's icon grid: its canvas, its margin, its rounded
-//  corners, and its fit. The tile itself needs a running app, so an app's own
-//  checks cover it.
+//  The app icon and the picture on the system's icon grid.
 //
 
 #import <XCTest/XCTest.h>
@@ -30,6 +28,20 @@
     NSBitmapImageRep *rep = (NSBitmapImageRep *)image.representations.firstObject;
     XCTAssertTrue([rep isKindOfClass:NSBitmapImageRep.class]);
     return [[rep colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+}
+
+- (void)testResetRestoresTheOriginalIconWithoutClearingTheTile {
+    [NSApplication sharedApplication];
+    NSSize size = NSMakeSize(64, 64);
+    NSData *original = [NSApp.applicationIconImage resizedImage:size].TIFFRepresentation;
+    XCTAssertNotNil(original);
+
+    [NSDockTile setAppIcon:[self imageOfColor:self.magenta size:size] shaped:NO];
+    XCTAssertNotEqualObjects([NSApp.applicationIconImage resizedImage:size].TIFFRepresentation, original);
+
+    [NSDockTile setAppIcon:nil shaped:NO];
+    XCTAssertNotNil(NSApp.dockTile.contentView);
+    XCTAssertEqualObjects([NSApp.applicationIconImage resizedImage:size].TIFFRepresentation, original);
 }
 
 - (void)testTheIconFillsTheGridsContentSquare {

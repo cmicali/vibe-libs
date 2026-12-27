@@ -31,7 +31,8 @@ Images, colors, and type for an app on either platform. It depends on nothing. I
   - `setDockIcon:shaped:` composes artwork onto the grid off main, and a later call or a reset wins over a slower composition. Unshaped, it installs the picture as it is, at once. An app that composes its own picture passes NO.
   - `setAppIcon:shaped:` composes a custom icon synchronously and assigns `NSApp.applicationIconImage`, which the Dock, the app switcher, and the About surfaces read. nil restores the bundle's icon.
   - `resetToAppIcon` puts the application's icon back in the tile. It reads the icon live, so a custom icon shows through.
-  - **The file's `TRAP:`s are the authority.** One view is installed for good and only its image swaps, since detaching and installing a view again leaks a 256KB Dock tile context per transition. Assigning `applicationIconImage` replaces the tile's content view, so every install attaches ours again. Each custom-icon-then-reset round trip of `applicationIconImage` also leaks one context inside AppKit's setter, so `setAppIcon:shaped:` assigns only on a change. The application's icon is nil until launch ends, and the default image scaling never enlarges.
+  - **TRAP: clearing the tile's content view and installing it again leaks a Dock context.** Swap images in one view. Assigning `applicationIconImage` installs AppKit's image view. Put the artwork view back before showing art. The default scaling never enlarges a small icon.
+  - **TRAP: assigning nil to `applicationIconImage` after a custom icon clears the view and leaks 256 KB per reset.** This happens even without artwork. Copy the bundle icon before the first change and assign the copy on reset. AppKit changes the original image in place. During launch, `applicationIconImage` can still be nil. Fall back to `NSImageNameApplicationIcon`.
 
 ## iOS/
 
@@ -41,6 +42,6 @@ Images, colors, and type for an app on either platform. It depends on nothing. I
 
 ## Tests
 
-`Tests/core/Graphics/` holds the bounded decode's tests, and its `Mac/` folder the hex color, image, blur, symbol, and icon grid tests. The Dock tile itself needs a running app, so an app's checks cover it. The iOS target builds the shared files and the iOS half. Vibe's tests of its artwork, themes, and waveform colors stay in Vibe, since they go through Vibe's classes. The minimal consumer round-trips a color with alpha through its hex form.
+`Tests/core/Graphics/` holds the bounded decode's tests, and its `Mac/` folder the hex color, image, blur, symbol, and icon grid tests. The app icon test checks that a reset restores the original picture and leaves a view on the tile. Check the Dock's memory use in a running app with `vmmap -noCoalesce`. The iOS target builds the shared files and the iOS half. Vibe's tests of its artwork, themes, and waveform colors stay in Vibe, since they go through Vibe's classes. The minimal consumer round-trips a color with alpha through its hex form.
 
 `Tests/Fuzz/` also fuzzes this piece by coverage, under sanitizers, through its `art` target ([Tests/Fuzz/AGENTS.md](../../Tests/Fuzz/AGENTS.md)).
