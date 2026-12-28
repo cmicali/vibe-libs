@@ -19,6 +19,7 @@
 #import "AudioTrackMetadataInternal.h"
 #import "AudioTrackMetadataTagFixtures.h"
 #import "DSFFixtures.h"
+#import "DSTFixtures.h"
 #import "OggFixtures.h"
 #import "PlatformImage.h"
 #import "VibeTagWriter.h"
@@ -515,6 +516,37 @@ static const NSTimeInterval kMP3Duration = 38 * 1152 / 44100.0;
     XCTAssertEqualWithAccuracy(metadata.duration, 1, 0.001);
     XCTAssertTrue(metadata.isLossless);
     [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
+}
+
+// TagLib and CoreAudio read neither, so the handle that plays them states their facts.
+- (void)testDSDIFFAndSACDTakeTheirFactsFromTheHandle {
+    NSMutableData *dsd = [NSMutableData dataWithLength:75 * 4704 * 2]; // one second
+    memset(dsd.mutableBytes, 0x69, dsd.length);
+    NSDictionary<NSString *, NSData *> *files = @{
+        @"plain.dff": VibeDFFFile(dsd, 2, 2822400, NO), @"coded.dff": VibeDFFFile(dsd, 2, 2822400, YES),
+        @"disc.iso": VibeSACDImage(dsd, 2, NO, @[@0], @[@"One"], 0, NO),
+    };
+    for (NSString *name in files) {
+        NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:
+                [NSUUID.UUID.UUIDString stringByAppendingString:name]]];
+        XCTAssertTrue([files[name] writeToURL:url atomically:YES]);
+        AudioTrackMetadata *metadata = Parse(url, NULL);
+        XCTAssertTrue(metadata.parsedOK, @"%@", name);
+        XCTAssertEqualObjects(metadata.fileType, VibeAudioFileFormatDSD, @"%@", name);
+        XCTAssertEqualObjects(metadata.sampleRate, @2822400, @"%@", name);
+        XCTAssertEqual(metadata.bitDepth, 1, @"%@", name);
+        XCTAssertEqualWithAccuracy(metadata.duration, 1, 0.001, @"%@", name);
+        XCTAssertTrue(metadata.isLossless, @"%@", name);
+        if ([name isEqualToString:@"coded.dff"]) XCTAssertLessThan(metadata.bitrate.intValue, 5645);
+        else XCTAssertEqualObjects(metadata.bitrate, @5645, @"%@", name);
+        [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
+    }
+    // Any other .iso is still a failed parse.
+    NSURL *other = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:
+            [NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"iso"]]];
+    XCTAssertTrue([[NSMutableData dataWithLength:2000000] writeToURL:other atomically:YES]);
+    XCTAssertFalse(Parse(other, NULL).parsedOK);
+    [NSFileManager.defaultManager removeItemAtURL:other error:NULL];
 }
 
 - (void)testAC3TakesItsKindFromItsCodec {

@@ -24,7 +24,7 @@ static inline void VibeDSTPut(VibeDSTWriter *w, unsigned value, unsigned count) 
     while (count--) {
         if (w->count == w->capacity) {
             w->capacity = w->capacity ? w->capacity * 2 : 65536;
-            w->bits = realloc(w->bits, w->capacity);
+            w->bits = (uint8_t *)realloc(w->bits, w->capacity);
         }
         w->bits[w->count++] = value >> count & 1;
     }
@@ -171,7 +171,7 @@ static inline NSData *VibeDSTEncodeFrame(const uint8_t *dsd, unsigned channels, 
     for (unsigned c = 0; c < channels; c++) {
         if (c == 0 || filterOf[c]) VibeDSTFitFilter(dsd, channels, c, bits, length, filters[filterOf[c]]);
     }
-    int16_t *sums = malloc(bits * channels * sizeof *sums);
+    int16_t *sums = (int16_t *)malloc(bits * channels * sizeof *sums);
     for (unsigned c = 0; c < channels; c++) {
         for (size_t i = 0; i < bits; i++) {
             int sum = 0;
@@ -229,7 +229,7 @@ static inline NSData *VibeDSTEncodeFrame(const uint8_t *dsd, unsigned channels, 
     }
     VibeDSTPut(&w, coder.low, 12);
     NSMutableData *frame = [NSMutableData dataWithLength:(w.count + 7) / 8];
-    uint8_t *bytes = frame.mutableBytes;
+    uint8_t *bytes = (uint8_t *)frame.mutableBytes;
     for (size_t i = 0; i < w.count; i++) bytes[i / 8] |= (uint8_t)(w.bits[i] << (7 - i % 8));
     free(w.bits);
     free(sums);

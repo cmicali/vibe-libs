@@ -636,7 +636,13 @@ static NSDictionary<VibeTagField, NSString *> *_Nullable DecodedTexts(NSCoder *c
         VibeTagByteRangeRead read = VibeTagRangeReadForPath(url.path, &length);
         TagLibAudioFile fileRef(url.path.UTF8String, true, read, length);
         if (fileRef.isNull()) {
-            [self loadCoreAudioFactsFromURL:url];
+            NSString *extension = url.pathExtension.lowercaseString;
+            if ([extension isEqualToString:@"dff"] || [extension isEqualToString:@"iso"]) {
+                [self loadDSDFactsFromURL:url];
+            }
+            else {
+                [self loadCoreAudioFactsFromURL:url];
+            }
             return;
         }
 
@@ -822,6 +828,28 @@ static NSInteger CoreAudioBitDepth(const AudioStreamBasicDescription &format) {
 }
 
 // CoreAudio's facts for a file TagLib cannot read (this piece's AGENTS.md).
+// A DSDIFF file's or an SACD image's, which neither TagLib nor CoreAudio
+// reads, from the handle that plays it. The facts are the DSD's, as a DSF's are.
+- (void)loadDSDFactsFromURL:(NSURL *)url {
+    AudioFileHandle *handle = [[AudioFileHandle alloc] initForReading:url interleaved:NO
+                                                           interrupted:VibeNeverWaitsForAStream error:NULL];
+    if (handle.dsdSampleRate <= 0 || handle.length <= 0) {
+        return;
+    }
+    self.duration = handle.length / handle.processingFormat.sampleRate;
+    self.sampleRate = @((int)handle.dsdSampleRate);
+    self.bitDepth = 1;
+    self.fileType = VibeAudioFileFormatDSD;
+    // DST compresses, so a file smaller than its DSD states its own rate. An
+    // image also holds what does not play, so its size only bounds the rate.
+    NSNumber *bytes = nil;
+    [url getResourceValue:&bytes forKey:NSURLFileSizeKey error:NULL];
+    double dsd = handle.dsdSampleRate * handle.processingFormat.channelCount, stored = bytes.doubleValue * 8 / self.duration;
+    self.bitrate = @((int)lround((stored > 0 ? MIN(dsd, stored) : dsd) / 1000));
+    [self.artwork adoptParsedArtData:nil];
+    self.parsedOK = YES;
+}
+
 - (void)loadCoreAudioFactsFromURL:(NSURL *)url {
     // The parser open playback makes for a file its own decoders refuse.
     // TRAP: the handle closes the parser when released, which ARC may do
