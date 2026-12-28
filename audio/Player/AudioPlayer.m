@@ -498,6 +498,9 @@ submittedPlayIdentifier:(uint64_t)submittedPlayIdentifier {
     // From the request's track, which a Loading rebind may have moved to
     // another row of the file. An empty window fails as an empty file does,
     // so a broken sheet cannot auto-advance through every row.
+#if TARGET_OS_OSX
+    if (file) [self followDoPOnQueueForFile:file];
+#endif
     double sampleRate = file.processingFormat.sampleRate;
     BOOL estimated = NO; // a settle after the window is taken is republished
     NSRange window = file ? VibeTrackWindowInFile(track, file, &estimated) : NSMakeRange(0, 0);
@@ -1298,6 +1301,9 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
     if ([self bitPerfectOnQueue]) {
         milliseconds = MIN(milliseconds, kFadeDurationMilliseconds);
     }
+    if (_masterBus && atomic_load_explicit(&_masterBus->dop, memory_order_relaxed)) {
+        milliseconds = 0; // a fade would destroy the DSD (VibeDoP.h)
+    }
     if (!self.declick && milliseconds <= kFadeDurationMilliseconds) {
         milliseconds = 0;
     }
@@ -1306,7 +1312,7 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
 }
 
 - (float)fileGainOfItem:(nullable id<VibePlayableItem>)item inFile:(nullable AudioFileHandle *)file {
-    return VibeFileGainOfItemInFile(item, file.dsdSampleRate > 0);
+    return file.deliversDoP ? kVibeFileGainUnity : VibeFileGainOfItemInFile(item, file.dsdSampleRate > 0);
 }
 
 - (VibeVoiceID)startVoiceOnQueueForFile:(AudioFileHandle *)file atFrame:(AVAudioFramePosition)frame

@@ -52,7 +52,7 @@
 //  filters, to float at 176.4 kHz, or 192 kHz in the 48 kHz family, whatever
 //  its DSD rate (docs/dsd-to-pcm.md). The same DSD decodes to the same
 //  samples in either. The facts are that PCM's. dsdSampleRate keeps the DSD
-//  rate. A DSDIFF file (.dff) is refused.
+//  rate. A DSDIFF file (.dff) and an SACD image (.iso) decode the same way.
 //
 //  A file a remote transfer is still writing from byte 0
 //  (CloudFileMaterializer's availabilityForURL:) is read from its part file
@@ -136,10 +136,18 @@ FOUNDATION_EXPORT BOOL (^const VibeNeverWaitsForAStream)(void);
 // that holds, and decodes lossless with it. Nil for every other open, a
 // hybrid file played lossy included.
 @property (nonatomic, readonly, nullable) NSURL *correctionFileURL;
-// The native DSD rate in a DSF or WavPack file, in samples per channel per
+// The native DSD rate of a file that holds DSD, in samples per channel per
 // second. Zero for other files. fileFormat gives the decoded PCM rate.
 // VibeDSD.h names a rate's multiple of DSD64.
 @property (nonatomic, readonly) double dsdSampleRate;
+// YES while reads deliver the DSD itself, as DoP (audio/AudioTypes/VibeDoP.h),
+// and not PCM converted from it. NO at the open, and always for a file that
+// holds no DSD.
+//
+// TRAP: setting it changes processingFormat, fileFormat, and length, and moves
+// the cursor to the start. So nothing may be reading the handle, and a frame
+// counted before means another time after.
+@property (nonatomic) BOOL deliversDoP;
 
 @property (nonatomic, readonly) NSURL *url;
 // For property reads while the handle lives. NULL once one of the handle's

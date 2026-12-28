@@ -9,6 +9,8 @@
 #import "AudioDevice.h"
 #import "CoreAudioUtil.h"
 #import "HelperMacros.h"
+#import "AudioMasterBusInternal.h"
+#import "VibeDoP.h"
 #import "VibeMacros.h"
 
 // Format changes and restoration wait, with the output stopped, for the
@@ -151,6 +153,74 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
     } while (NSProcessInfo.processInfo.systemUptime < deadline);
     LogWarn(@"bit-perfect: format confirmation deadline expired on device %u", deviceID);
     return NO;
+}
+
+- (BOOL)wantsDoPOnQueueForFile:(AudioFileHandle *)file {
+    if (!_dopWanted || !_bitPerfectWanted || file.dsdSampleRate <= 0 || file.processingFormat.channelCount != 2) {
+        return NO;
+    }
+    double rate = file.dsdSampleRate / (double)kVibeDoPBitsPerFrame;
+#if DEBUG
+    if (_manualPump) {
+        return [self masterBusFormatOnQueue].sampleRate == rate;
+    }
+#endif
+    AudioDevice *device = [self bitPerfectDeviceOnQueue];
+    AudioStreamID stream = kAudioObjectUnknown;
+    AudioStreamBasicDescription current = {0};
+    AudioStreamRangedDescription *formats = NULL;
+    UInt32 count = 0;
+    if (!device || ![CoreAudioUtil readOutputStream:&stream physicalFormat:&current availableFormats:&formats
+                                              count:&count forDeviceID:(AudioDeviceID)device.deviceId]) {
+        return NO;
+    }
+    AudioStreamBasicDescription source = {.mSampleRate = rate, .mFormatID = kAudioFormatLinearPCM,
+        .mFormatFlags = kAudioFormatFlagIsSignedInteger, .mBitsPerChannel = 24, .mChannelsPerFrame = 2}, chosen;
+    BOOL offered = VibeBitPerfectTargetRate(rate, 2, formats, count) == rate
+            && VibeBitPerfectChooseFormat(source, 0, rate, formats, count, &chosen) && VibePCMFormatCarries(chosen, source);
+    free(formats);
+    return offered;
+}
+
+- (void)setBusCarriesDoPOnQueue:(BOOL)dop {
+    if (atomic_load_explicit(&_masterBus->dop, memory_order_relaxed) != dop) {
+        // What still sounds is the other kind, so it is cut.
+        [self stopOutputOnQueue];
+        atomic_store_explicit(&_masterBus->dop, dop, memory_order_relaxed);
+        LogInfo(@"bit-perfect: DoP %@", dop ? @"on" : @"off");
+    }
+}
+
+- (void)followDoPOnQueueForFile:(AudioFileHandle *)file {
+    BOOL dop = [self wantsDoPOnQueueForFile:file];
+    file.deliversDoP = dop;
+    [self setBusCarriesDoPOnQueue:dop];
+    if (!dop || [self masterBusFormatOnQueue].sampleRate == file.processingFormat.sampleRate) {
+        return;
+    }
+    // The device may refuse the rate it offers. DoP converted to another is
+    // noise, so the file then plays as PCM.
+    [self followSongChannelsOnQueueForFile:file];
+    [self prepareOutputOnQueueForFile:file];
+    if ([self masterBusFormatOnQueue].sampleRate != file.processingFormat.sampleRate) {
+        LogWarn(@"bit-perfect: the device did not take %.0f Hz for DoP", file.processingFormat.sampleRate);
+        file.deliversDoP = NO;
+        [self setBusCarriesDoPOnQueue:NO];
+    }
+}
+
+- (void)followDoPOnQueueForCurrentFileAtPosition:(NSTimeInterval)position {
+    AudioFileHandle *file = _file;
+    if (file.deliversDoP == [self wantsDoPOnQueueForFile:file]) {
+        return;
+    }
+    [self retireVoiceOnQueue:[self unpublishVoiceOnQueue] milliseconds:0];
+    [self followDoPOnQueueForFile:file];
+    _currentFileGain = [self fileGainOfItem:self.currentTrack inFile:file];
+    os_unfair_lock_lock(&_stateLock);
+    _window = VibeTrackWindowInFile(self.currentTrack, file, NULL);
+    os_unfair_lock_unlock(&_stateLock);
+    [self revoiceOnQueueAtPosition:position];
 }
 
 - (void)prepareOutputOnQueueForFile:(AudioFileHandle *)file {
@@ -634,6 +704,26 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
     });
 }
 
+- (BOOL)dopOutput {
+    __block BOOL wanted = NO;
+    [self runSyncOnQueue:^{ wanted = self->_dopWanted; }];
+    return wanted;
+}
+
+- (void)setDopOutput:(BOOL)dopOutput {
+    dispatch_async(_queue, ^{
+        if (self->_terminating || self->_dopWanted == dopOutput) {
+            return;
+        }
+        self->_dopWanted = dopOutput;
+        if (self->_bitPerfectWanted) {
+            NSInteger requested = self.currentlyRequestedAudioDeviceId;
+            [self configureOutputDeviceOnQueue:requested >= 0 ? (AudioDeviceID)requested : kAudioObjectUnknown];
+            [self publishBitPerfectReportOnQueue];
+        }
+    });
+}
+
 #pragma mark - Diagnostics
 
 static NSString *VibeBitPerfectStatusName(VibeBitPerfectStatus status) {
@@ -676,6 +766,7 @@ static NSString *VibeBitPerfectStatusName(VibeBitPerfectStatus status) {
         @"channelsMatch": @(r.channelsMatch),
         @"hogWanted": @(r.hogWanted),
         @"exclusive": @(r.exclusive),
+        @"dop": @(atomic_load_explicit(&_masterBus->dop, memory_order_relaxed)),
     };
 }
 

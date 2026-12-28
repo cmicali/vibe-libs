@@ -7,6 +7,7 @@ CUE sheets, also embedded in FLAC, and M3U playlists, read and written as record
 | `VibePlaylistEntry.{h,m}` | the record: a file whole, or a CUE sheet's window of one with the sheet's names, plus the length and names the writer's `#EXTINF` line takes. A plain value, made once and never changed, so it crosses threads freely |
 | `VibePlaylistFile.{h,m}` | the M3U reader and writer, the entry rungs, and the extensions it expands. `VibePlaylistFile.h` states each method's contract. The text decoding is `core/Common`'s `VibeTextDecoding` |
 | `VibePlaylistFile+CUE.m` | the CUE reader, and the sheet a FLAC carries |
+| `VibePlaylistFile+SACD.m` | an SACD image's tracks as windows of it, with the disc's names (`docs/sacd.md`) |
 | `VibePlaylistFileInternal.h` | the entry rungs and the name cleanup the two files share. Nothing else imports it |
 
 ## Records

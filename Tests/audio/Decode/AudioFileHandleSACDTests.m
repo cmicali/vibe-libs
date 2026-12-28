@@ -1,0 +1,207 @@
+//
+//  AudioFileHandleSACDTests.m
+//  vibe-libs
+//
+//  DSD in a DSDIFF file, plain or DST, and in an SACD image. Each must decode
+//  to the samples the same DSD gives in a DSF. Then the seeks, and damaged
+//  and hostile files. The fixtures are made here (DSTFixtures.h).
+//
+
+#import <XCTest/XCTest.h>
+
+#import "AudioFileHandle.h"
+#import "AudioFileFixtures.h"
+#import "DSFFixtures.h"
+#import "DSTFixtures.h"
+#import "VibeDST.h"
+
+@interface AudioFileHandleSACDTests : XCTestCase
+@property (strong) NSURL *directory;
+@end
+
+@implementation AudioFileHandleSACDTests
+
+- (void)setUp {
+    [super setUp];
+    self.directory = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]
+                                isDirectory:YES];
+    XCTAssertTrue([NSFileManager.defaultManager createDirectoryAtURL:self.directory withIntermediateDirectories:YES
+                                                          attributes:nil error:NULL]);
+}
+
+- (void)tearDown {
+    [NSFileManager.defaultManager removeItemAtURL:self.directory error:NULL];
+    [super tearDown];
+}
+
+- (AudioFileHandle *)open:(NSData *)data named:(NSString *)name {
+    NSURL *url = [self.directory URLByAppendingPathComponent:name];
+    XCTAssertTrue([data writeToURL:url atomically:NO]);
+    return [[AudioFileHandle alloc] initForReading:url error:NULL];
+}
+
+- (NSData *)decode:(AudioFileHandle *)handle {
+    NSMutableData *capture = [NSMutableData data];
+    NSError *error = nil;
+    XCTAssertTrue(VibeReadToEnd(handle, capture, &error), @"%@", error);
+    return capture;
+}
+
+// A tone a channel, `frames` frames of 1/75 s at `multiple` times DSD64.
+static VibeDSFSignal VibeSACDTones(void) {
+    return ^double(uint32_t channel, double t) { return 0.4 * sin(2 * M_PI * (500 + 400 * channel) * t); };
+}
+
+static NSData *VibeInterleavedDSD(uint32_t channels, uint32_t multiple, size_t frames) {
+    size_t bytes = frames * 4704 * multiple;
+    NSMutableData *dsd = [NSMutableData dataWithLength:bytes * channels];
+    uint8_t *plane = malloc(bytes);
+    for (uint32_t c = 0; c < channels; c++) {
+        VibeDSDModulate(VibeSACDTones(), c, 2822400.0 * multiple, bytes * 8, plane);
+        for (size_t i = 0; i < bytes; i++) {
+            ((uint8_t *)dsd.mutableBytes)[i * channels + c] = plane[i];
+        }
+    }
+    free(plane);
+    return dsd;
+}
+
+- (void)testADSDIFFFileDecodesAsTheSameDSDInADSF {
+    // A DSF's channel types for the same speakers, in the same order.
+    struct { uint32_t channels, type, multiple; } kinds[] = {{1, 1, 1}, {2, 2, 1}, {2, 2, 2}, {2, 2, 4}, {5, 6, 1}, {6, 7, 1}};
+    for (size_t k = 0; k < sizeof kinds / sizeof kinds[0]; k++) {
+        uint32_t channels = kinds[k].channels, multiple = kinds[k].multiple;
+        const size_t frames = 9;
+        NSData *dsd = VibeInterleavedDSD(channels, multiple, frames);
+        AudioFileHandle *dsf = [self open:VibeDSFFile(kinds[k].type, multiple, NO, frames * 37632 * multiple, VibeSACDTones(), nil)
+                                    named:@"same.dsf"];
+        NSData *expected = [self decode:dsf];
+        for (int dst = 0; dst < 2; dst++) {
+            AudioFileHandle *handle = [self open:VibeDFFFile(dsd, channels, 2822400 * multiple, dst) named:@"same.dff"];
+            XCTAssertNotNil(handle);
+            XCTAssertEqualObjects(handle.decoderName, @"dsd");
+            XCTAssertEqual(handle.dsdSampleRate, 2822400.0 * multiple);
+            XCTAssertEqual(handle.length, dsf.length);
+            XCTAssertEqualObjects(handle.processingFormat, dsf.processingFormat);
+            XCTAssertEqualObjects([self decode:handle], expected, @"%u channels, %ux, DST %d", channels, multiple, dst);
+        }
+    }
+}
+
+- (void)testAnSACDImageDecodesAsTheSameDSDInADSF {
+    const size_t frames = 24;
+    for (NSNumber *count in @[@2, @5, @6]) {
+        uint32_t channels = count.unsignedIntValue;
+        NSData *dsd = VibeInterleavedDSD(channels, 1, frames);
+        AudioFileHandle *dsf = [self open:VibeDSFFile(channels == 2 ? 2 : channels + 1, 1, NO, frames * 37632, VibeSACDTones(), nil)
+                                    named:@"same.dsf"];
+        NSData *expected = [self decode:dsf];
+        for (int kind = 0; kind < 4; kind++) {
+            AudioFileHandle *handle = [self open:VibeSACDImage(dsd, channels, kind & 1, @[@0, @8], @[@"A", @"B"],
+                                                              kind & 2 ? 150 : 0, kind & 2) named:@"disc.ISO"];
+            XCTAssertNotNil(handle);
+            XCTAssertEqual(handle.length, dsf.length);
+            XCTAssertEqualObjects(handle.processingFormat, dsf.processingFormat);
+            XCTAssertEqualObjects([self decode:handle], expected, @"%u channels, kind %d", channels, kind);
+        }
+    }
+}
+
+- (void)testASeekLandsOnTheSamplesAReadFromTheStartGives {
+    const size_t frames = 40;
+    NSData *dsd = VibeInterleavedDSD(2, 1, frames);
+    NSArray<NSArray *> *files = @[@[@"plain.dff", VibeDFFFile(dsd, 2, 2822400, NO)], @[@"dst.dff", VibeDFFFile(dsd, 2, 2822400, YES)],
+                                  @[@"plain.iso", VibeSACDImage(dsd, 2, NO, @[@0], @[@"A"], 0, NO)],
+                                  @[@"dst.iso", VibeSACDImage(dsd, 2, YES, @[@0], @[@"A"], 150, NO)]];
+    for (NSArray *file in files) {
+        AudioFileHandle *handle = [self open:file[1] named:file[0]];
+        NSData *all = [self decode:handle];
+        AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:handle.processingFormat frameCapacity:3000];
+        for (NSNumber *target in @[@50000, @0, @2351, @2352, @2353, @90000, @41000, @(handle.length - 100), @7]) {
+            AVAudioFramePosition frame = target.longLongValue;
+            NSError *error = nil;
+            XCTAssertTrue([handle seekToFrame:frame error:&error], @"%@", error);
+            XCTAssertTrue([handle readIntoBuffer:buffer frameCount:3000 error:&error], @"%@", error);
+            XCTAssertEqual((SInt64)buffer.frameLength, MIN(3000, handle.length - frame));
+            const float *expected = (const float *)all.bytes + frame * 2;
+            BOOL same = YES;
+            for (AVAudioFrameCount i = 0; i < buffer.frameLength * 2; i++) {
+                float sample = buffer.format.isInterleaved ? buffer.floatChannelData[0][i] : buffer.floatChannelData[i % 2][i / 2];
+                same &= sample == expected[i];
+            }
+            XCTAssertTrue(same, @"%@ at %@", file[0], target);
+        }
+    }
+}
+
+- (void)testAnImageOfAnotherDiscIsRefused {
+    NSMutableData *image = [NSMutableData dataWithLength:600 * 2048];
+    memcpy((char *)image.mutableBytes + 32769, "CD001", 5);
+    XCTAssertNil([self open:image named:@"data.iso"]);
+    XCTAssertNil([self open:[NSData dataWithBytes:"x" length:1] named:@"short.iso"]);
+}
+
+// A cut or changed file may lose sound. It must open or refuse, and read to
+// the length it states, with every sample finite.
+- (void)testDamagedFilesNeitherCrashNorHang {
+    NSData *dsd = VibeInterleavedDSD(2, 1, 9);
+    NSArray<NSArray *> *files = @[@[@"a.dff", VibeDFFFile(dsd, 2, 2822400, NO)], @[@"b.dff", VibeDFFFile(dsd, 2, 2822400, YES)],
+                                  @[@"c.iso", VibeSACDImage(dsd, 2, NO, @[@0, @4], @[@"A", @"B"], 0, NO)],
+                                  @[@"d.iso", VibeSACDImage(dsd, 2, YES, @[@0, @4], @[@"A", @"B"], 0, NO)]];
+    srandom(7);
+    NSUInteger opened = 0;
+    for (NSArray *file in files) {
+        NSData *whole = file[1];
+        BOOL image = [file[0] hasSuffix:@"iso"];
+        for (int round = 0; round < 120; round++) {
+            NSMutableData *data = [whole mutableCopy];
+            if (round % 4 == 0) {
+                data.length = (NSUInteger)random() % whole.length;
+            }
+            uint8_t *bytes = data.mutableBytes;
+            for (int change = 0; data.length && change < 1 + round % 12; change++) {
+                // Half the changes land in the headers.
+                NSUInteger base = image ? 510 * 2048 : 0, span = image ? 40 * 2048 : 400;
+                NSUInteger at = random() & 1 ? base + (NSUInteger)random() % span : (NSUInteger)random() % data.length;
+                if (at < data.length) {
+                    bytes[at] = random() % 3 ? (uint8_t)random() : random() & 1 ? 0xFF : 0;
+                }
+            }
+            AudioFileHandle *handle = [self open:data named:file[0]];
+            if (!handle || handle.length > 10000000) {
+                continue;
+            }
+            opened++;
+            NSMutableData *pcm = [NSMutableData data];
+            VibeReadToEnd(handle, pcm, NULL);
+            const float *samples = pcm.bytes;
+            for (NSUInteger i = 0; i < pcm.length / sizeof(float); i++) {
+                if (!isfinite(samples[i])) {
+                    XCTFail(@"%@ round %d gave a sample that is not finite", file[0], round);
+                    break;
+                }
+            }
+            [handle seekToFrame:handle.length / 2 error:NULL];
+        }
+    }
+    XCTAssertGreaterThan(opened, 100u);
+}
+
+// Any bytes at all, straight into the frame decoder.
+- (void)testRandomDSTFramesStayInBounds {
+    VibeDST *dst = VibeDSTCreate(6, 4704);
+    uint8_t *out = malloc(6 * 4704);
+    srandom(11);
+    for (int round = 0; round < 3000; round++) {
+        size_t size = (size_t)random() % 300;
+        uint8_t *frame = malloc(size + 1);
+        for (size_t i = 0; i < size; i++) frame[i] = (uint8_t)random();
+        if (size) frame[0] = 0xF0 | (frame[0] & 0xF);
+        VibeDSTDecodeFrame(dst, frame, size, out);
+        free(frame);
+    }
+    free(out);
+    VibeDSTFree(dst);
+}
+
+@end

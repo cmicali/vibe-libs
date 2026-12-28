@@ -30,10 +30,12 @@
     XCTAssertLessThan([ordered indexOfObject:@"dsf"], [ordered indexOfObject:@"caf"]);
 }
 
-- (void)testTagLibParsesAllButW64AndCaf {
+- (void)testTheFormatsTagLibDoesNotParse {
     NSMutableSet<NSString *> *expected = [PlayableExtensions.lookup mutableCopy];
     [expected removeObject:@"w64"];
     [expected removeObject:@"caf"];
+    [expected removeObject:@"dff"];
+    [expected removeObject:@"iso"];
     XCTAssertEqualObjects(PlayableExtensions.tagParsed, expected);
 }
 

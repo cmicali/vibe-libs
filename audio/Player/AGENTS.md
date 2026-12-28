@@ -26,7 +26,7 @@ Everything between a decoded file and the speaker: the transport, the voice bus,
 | `VibeManualRenderPump` | the manual render pump, which stands in for the output unit (The manual render pump, below). Debug only, as the seam is |
 | `Mac/VibePlayableFLAC` | a stereo FLAC or WAV of one playable item on a worker, using the decoder, stereo mix, and resampler that play the item |
 | `Mac/AudioPlayer+Devices` | the unit's device binding, rates and device observations, and the mac's private device header (Mac/, below) |
-| `Mac/AudioPlayer+BitPerfect` | bit-perfect and exclusive output: the format prepare and restore, the hog, and the report, with its type and fold (Bit-perfect output, below) |
+| `Mac/AudioPlayer+BitPerfect` | bit-perfect and exclusive output, and DSD sent as DoP (`dopOutput`, `docs/sacd.md`): the format prepare and restore, the hog, and the report, with its type and fold (Bit-perfect output, below) |
 | `iOS/AudioPlayer+Recovery` | the unit's route rate and its lazy creation; session verdicts (iOS/, below) |
 
 **`AudioPlayer.m` is the single writer of the state it publishes. Each category owns one vocabulary and declares its methods in its own header.** All of them share `AudioPlayerInternal.h`, which also declares `(PlatformOutput)` once for the two platform implementations. **That shared header is the cost of every split.** A category that pushes more state into it than it takes out of `AudioPlayer.m` is not worth making.

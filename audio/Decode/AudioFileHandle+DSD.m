@@ -5,13 +5,16 @@
 //  The DSD decode, its DSD converted to PCM: a DSF file's open, and for a
 //  DSF or a DSD WavPack file the facts, the reads, the seeks, and the close.
 //  VibeDSF.h parses a DSF and reads each channel's DSD bytes through the
-//  handle's reads. libwavpack hands out a WavPack file's
+//  handle's reads. VibeDSDIFF.h and VibeSACD.h find a DSDIFF file's and an
+//  SACD image's, and VibeDST.h decodes the frames either may compress. libwavpack hands out a WavPack file's
 //  (AudioFileHandle+WavPack.m). VibeDSDToPCM.h converts them, the same
 //  way for both, so the same DSD decodes to the same samples in either. The
 //  ivars are AudioFileHandleInternal.h's.
 //
 
 #import "AudioFileHandleInternal.h"
+#import "VibeDoP.h"
+#import "VibeDSD.h"
 
 // The frames a read converts at a time. Its bytes are a channel's frames
 // times the bytes a frame, for each channel: 64 KB a channel at DSD512.
@@ -53,6 +56,49 @@ static ssize_t VibeDSFHandleRead(void *user, uint64_t offset, void *buffer, size
     return [self startDSDWithLayout:VibeDSFChannelLayout(_dsf.channelType) interleaved:interleaved];
 }
 
+// A DSDIFF file's channel IDs as labels. Nil for mono, stereo, or an ID the
+// format does not name.
+static AVAudioChannelLayout *VibeDFFChannelLayout(const VibeDFFInfo *info) {
+    AudioChannelLabel labels[kVibeDSFMaxChannels];
+    for (uint32_t c = 0; c < info->channels; c++) {
+        switch (info->channelIDs[c]) {
+            case 'SLFT': case 'MLFT': labels[c] = kAudioChannelLabel_Left; break;
+            case 'SRGT': case 'MRGT': labels[c] = kAudioChannelLabel_Right; break;
+            case 'C   ': labels[c] = kAudioChannelLabel_Center; break;
+            case 'LFE ': labels[c] = kAudioChannelLabel_LFEScreen; break;
+            case 'LS  ': labels[c] = kAudioChannelLabel_LeftSurround; break;
+            case 'RS  ': labels[c] = kAudioChannelLabel_RightSurround; break;
+            default: return nil;
+        }
+    }
+    return info->channels <= 2 ? nil : VibeLabeledLayout(labels, info->channels);
+}
+
+- (BOOL)openDFFInterleaved:(BOOL)interleaved {
+    if (!VibeDFFParse(VibeDSFHandleRead, (__bridge void *)self, (uint64_t)MAX(0, _size), &_dff)) {
+        return NO;
+    }
+    _dsf = (VibeDSFInfo){.channels = _dff.channels, .sampleRate = _dff.sampleRate,
+                         .rateMultiple = _dff.rateMultiple, .sampleCount = _dff.sampleCount};
+    return [self startDSDWithLayout:VibeDFFChannelLayout(&_dff) interleaved:interleaved];
+}
+
+// The image's stereo area, or its multichannel one when it has no stereo, as
+// one long file. Its tracks are windows of it (VibeSACD.h).
+- (BOOL)openSACDInterleaved:(BOOL)interleaved {
+    _sacd = malloc(sizeof *_sacd);
+    if (!_sacd || !VibeSACDOpen(VibeDSFHandleRead, (__bridge void *)self, (uint64_t)MAX(0, _size), _sacd)) {
+        free(_sacd);
+        _sacd = NULL;
+        return NO;
+    }
+    _dsf = (VibeDSFInfo){.channels = _sacd->channels, .sampleRate = 2822400, .rateMultiple = 1,
+                         .sampleCount = (uint64_t)_sacd->frames * kVibeSACDFrameBytes * 8};
+    // Five channels are L R C Ls Rs, and six add the LFE after C: a DSF's types 6 and 7.
+    return [self startDSDWithLayout:VibeDSFChannelLayout(_sacd->channels == 2 ? 2 : _sacd->channels + 1)
+                        interleaved:interleaved];
+}
+
 // The converter, the buffers, and the facts, for the channels, rate, order,
 // and count _dsf holds. The facts are the PCM's: float at the output rate, so
 // the player and a bit-perfect device see the samples they get.
@@ -70,15 +116,18 @@ static ssize_t VibeDSFHandleRead(void *user, uint64_t offset, void *buffer, size
         _dsdSpanBytes = (chunkBytes / kVibeDSFBlockBytes + 2) * kVibeDSFBlockBytes * _dsf.channels;
         _dsdSpan = malloc(_dsdSpanBytes);
     }
-    double rate = (double)_dsf.sampleRate / (16.0 * _dsf.rateMultiple);
-    AudioStreamBasicDescription description = {
-        .mSampleRate = rate, .mFormatID = kAudioFormatLinearPCM,
-        .mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
-        .mBytesPerPacket = 4 * _dsf.channels, .mFramesPerPacket = 1, .mBytesPerFrame = 4 * _dsf.channels,
-        .mChannelsPerFrame = _dsf.channels, .mBitsPerChannel = 32,
-    };
-    if (!_dsdBytes || (!_wavpack && !_dsdSpan)
-            || ![self takeFileFormat:description layout:layout interleaved:interleaved]) {
+    size_t frameBytes = self.dsdFrameBytes;
+    BOOL framed = _sacd || _dff.dst, coded = _dff.dst || (_sacd && _sacd->dst);
+    if (framed) {
+        _dsdFrameHeld = -1;
+        _dsdFrame = malloc(frameBytes * _dsf.channels);
+        _dsdPacked = malloc(MAX((size_t)kVibeSACDMaxFrameBytes, frameBytes * _dsf.channels + 1));
+        _dst = coded ? VibeDSTCreate(_dsf.channels, frameBytes) : NULL;
+        _dffFrames = _dff.dst ? calloc((size_t)_dff.frames + 1, sizeof *_dffFrames) : NULL;
+    }
+    if (!_dsdBytes || (!_wavpack && !_dsdSpan) || (framed && (!_dsdFrame || !_dsdPacked))
+            || (coded && !_dst) || (_dff.dst && !_dffFrames)
+            || ![self takeDSDFormatWithLayout:layout interleaved:interleaved]) {
         [self closeDSD];
         return NO;
     }
@@ -88,6 +137,73 @@ static ssize_t VibeDSFHandleRead(void *user, uint64_t offset, void *buffer, size
     return YES;
 }
 
+// A delivered frame's bytes a channel: the converter's, or DoP's 16 bits.
+- (unsigned)dsdBytesPerFrame {
+    return _dop ? kVibeDoPBitsPerFrame / 8 : VibeDSDToPCMBytesPerFrame(_dsd);
+}
+
+// The facts of what is delivered: float at the converter's rate, or DoP's
+// 24-bit PCM, which reads hand out in float.
+- (BOOL)takeDSDFormatWithLayout:(AVAudioChannelLayout *)layout interleaved:(BOOL)interleaved {
+    UInt32 bits = _dop ? 24 : 32, frameBytes = bits / 8 * _dsf.channels;
+    AudioStreamBasicDescription description = {
+        .mSampleRate = (double)_dsf.sampleRate / (8.0 * self.dsdBytesPerFrame), .mFormatID = kAudioFormatLinearPCM,
+        .mFormatFlags = (_dop ? kAudioFormatFlagIsSignedInteger : kAudioFormatFlagIsFloat) | kAudioFormatFlagIsPacked,
+        .mBytesPerPacket = frameBytes, .mFramesPerPacket = 1, .mBytesPerFrame = frameBytes,
+        .mChannelsPerFrame = _dsf.channels, .mBitsPerChannel = bits,
+    };
+    return [self takeFileFormat:description layout:layout interleaved:interleaved];
+}
+
+- (void)setDSDDeliversDoP:(BOOL)dop {
+    _dop = dop;
+    if (![self takeDSDFormatWithLayout:_processingFormat.channelLayout interleaved:_processingFormat.isInterleaved]) {
+        _dop = !dop;
+        [self takeDSDFormatWithLayout:_processingFormat.channelLayout interleaved:_processingFormat.isInterleaved];
+    }
+    __atomic_store_n(&_length, VibeDSDBytes(&_dsf) / self.dsdBytesPerFrame, __ATOMIC_RELAXED);
+    [self seekDSDToFrame:0 error:NULL];
+}
+
+// The DSD unchanged, 16 samples a frame (VibeDoP.h). The filter's lead and
+// delay are the converter's alone, so there are none here.
+- (BOOL)readDoPIntoBuffer:(AVAudioPCMBuffer *)buffer frameCount:(AVAudioFrameCount)wanted error:(NSError **)error {
+    const uint32_t count = _dsf.channels;
+    BOOL interleaved = _processingFormat.isInterleaved, failed = NO;
+    AVAudioFrameCount done = 0;
+    while (done < wanted) {
+        SInt64 left = MIN((SInt64)(wanted - done), _dsdBytesEnd / 2 - _dsdPosition);
+        if (left <= 0) {
+            break;
+        }
+        UInt32 frames = (UInt32)MIN(left, (SInt64)kVibeDSDChunkFrames);
+        uint8_t *channels[kVibeDSFMaxChannels];
+        for (uint32_t c = 0; c < count; c++) {
+            channels[c] = _dsdBytes + (size_t)c * frames * 2;
+        }
+        failed = ![self readDSDBytes:channels from:_dsdPosition * 2 count:(size_t)frames * 2];
+        if (failed) {
+            break;
+        }
+        for (uint32_t c = 0; c < count; c++) {
+            float *out = interleaved ? buffer.floatChannelData[0] + (size_t)done * count + c : buffer.floatChannelData[c] + done;
+            for (UInt32 i = 0; i < frames; i++) {
+                uint32_t bits = (uint32_t)channels[c][2 * i] << 8 | channels[c][2 * i + 1];
+                if (_dsf.lsbFirst) {
+                    bits = (uint32_t)__builtin_bitreverse8(channels[c][2 * i]) << 8 | __builtin_bitreverse8(channels[c][2 * i + 1]);
+                }
+                out[(size_t)i * (interleaved ? count : 1)] = VibeDoPSample(bits, (_dsdPosition + i) & 1);
+            }
+        }
+        // A WavPack file's decode that ended short in this chunk keeps the frames before it.
+        UInt32 kept = (UInt32)MIN((SInt64)frames, MAX(0, _dsdBytesEnd / 2 - _dsdPosition));
+        done += kept;
+        _dsdPosition += kept;
+    }
+    buffer.frameLength = done;
+    return [self finishReadFailed:failed error:error];
+}
+
 - (void)closeDSD {
     VibeDSDToPCMFree(_dsd);
     _dsd = NULL;
@@ -95,6 +211,114 @@ static ssize_t VibeDSFHandleRead(void *user, uint64_t offset, void *buffer, size
     _dsdBytes = NULL;
     free(_dsdSpan);
     _dsdSpan = NULL;
+    VibeDSTFree(_dst);
+    _dst = NULL;
+    free(_dsdFrame);
+    free(_dsdPacked);
+    _dsdFrame = _dsdPacked = NULL;
+    free(_dffFrames);
+    _dffFrames = NULL;
+    free(_sacd);
+    _sacd = NULL;
+}
+
+// A channel's bytes in 1/75 s.
+- (size_t)dsdFrameBytes {
+    return _dsf.sampleRate / 75 / 8;
+}
+
+// DST frame `frame` of a DSDIFF file into _dsdPacked: its size, 0 for one the
+// file lacks or that is larger than plain DSD, or -1 for a failed read. The
+// chunks are walked in order, since only their headers say where the next is.
+- (ssize_t)readDFFFrame:(uint32_t)frame {
+    uint64_t data = 0, next = 0;
+    uint32_t size = 0;
+    if (_dffFramesKnown == 0) {
+        _dffFrames[0] = _dff.dataOffset;
+    }
+    for (uint32_t at = MIN(frame, _dffFramesKnown);; at++) {
+        if (!VibeDFFNextFrame(&_dff, VibeDSFHandleRead, (__bridge void *)self, _dffFrames[at], &data, &size, &next)) {
+            return _waitError || _streamReadFailed ? -1 : 0;
+        }
+        _dffFrames[at + 1] = next;
+        _dffFramesKnown = MAX(_dffFramesKnown, at + 1);
+        if (at == frame) {
+            break;
+        }
+    }
+    if (size > self.dsdFrameBytes * _dsf.channels + 1) {
+        return 0;
+    }
+    return VibeDSFHandleRead((__bridge void *)self, data, _dsdPacked, size) == (ssize_t)size ? (ssize_t)size : -1;
+}
+
+// Holds frame `frame` in _dsdFrame. One the file lacks or damaged is silence.
+// NO for a failed read.
+- (BOOL)holdDSDFrame:(uint32_t)frame {
+    if (_dsdFrameHeld == frame) {
+        return YES;
+    }
+    size_t whole = self.dsdFrameBytes * _dsf.channels;
+    ssize_t size = _sacd ? VibeSACDReadFrame(_sacd, VibeDSFHandleRead, (__bridge void *)self, frame, _dsdPacked)
+                         : [self readDFFFrame:frame];
+    if (size < 0) {
+        return NO;
+    }
+    _dsdFrameHeld = frame;
+    if (_dst ? VibeDSTDecodeFrame(_dst, _dsdPacked, (size_t)size, _dsdFrame) : (size_t)size == whole) {
+        if (!_dst) {
+            memcpy(_dsdFrame, _dsdPacked, whole);
+        }
+    }
+    else {
+        memset(_dsdFrame, kVibeDSDSilence, whole);
+    }
+    return YES;
+}
+
+// A channel's bytes from `first`, from a source with a byte of each channel in
+// turn: a DSDIFF file's data, or its frames or an SACD's. Silence outside it.
+- (BOOL)readInterleavedDSDBytes:(uint8_t *const *)channels from:(SInt64)first count:(size_t)bytes {
+    const uint32_t count = _dsf.channels;
+    const SInt64 end = VibeDSDBytes(&_dsf), frameBytes = (SInt64)self.dsdFrameBytes;
+    BOOL framed = _dsdFrame != NULL;
+    for (size_t done = 0; done < bytes; ) {
+        SInt64 at = first + (SInt64)done;
+        size_t left = bytes - done;
+        if (at < 0 || at >= end) {
+            size_t silent = at < 0 ? MIN(left, (size_t)-at) : left;
+            for (uint32_t c = 0; c < count; c++) {
+                memset(channels[c] + done, kVibeDSDSilence, silent);
+            }
+            done += silent;
+            continue;
+        }
+        size_t span = MIN(left, (size_t)(end - at));
+        const uint8_t *source = _dsdSpan;
+        if (framed) {
+            size_t inside = (size_t)(at % frameBytes);
+            span = MIN(span, (size_t)frameBytes - inside);
+            if (![self holdDSDFrame:(uint32_t)(at / frameBytes)]) {
+                return NO;
+            }
+            source = _dsdFrame + inside * count;
+        }
+        else {
+            span = MIN(span, _dsdSpanBytes / count);
+            if (VibeDSFHandleRead((__bridge void *)self, _dff.dataOffset + (uint64_t)at * count, _dsdSpan, span * count)
+                    != (ssize_t)(span * count)) {
+                return NO;
+            }
+        }
+        for (uint32_t c = 0; c < count; c++) {
+            uint8_t *out = channels[c] + done;
+            for (size_t i = 0; i < span; i++) {
+                out[i] = source[i * count + c];
+            }
+        }
+        done += span;
+    }
+    return YES;
 }
 
 // The converter starts over, and the next read feeds it from the lead before
@@ -114,8 +338,7 @@ static ssize_t VibeDSFHandleRead(void *user, uint64_t offset, void *buffer, size
 - (BOOL)seekDSDToFrame:(AVAudioFramePosition)frame error:(NSError **)error {
     SInt64 target = MIN(MAX(0, frame), _length);
     [self restartDSDAtFrame:target];
-    unsigned perFrame = VibeDSDToPCMBytesPerFrame(_dsd);
-    BOOL landed = !_wavpack || [self seekWavPackDSDToByte:MAX(0, target - kVibeDSDToPCMLeadFrames) * perFrame];
+    BOOL landed = !_wavpack || [self seekWavPackDSDToByte:MAX(0, target - (_dop ? 0 : kVibeDSDToPCMLeadFrames)) * self.dsdBytesPerFrame];
     if (!landed && !_waitError && error) {
         *error = VibeSeekError(_url, kAudioFilePositionError);
     }
@@ -135,6 +358,7 @@ static void VibeCopyDSDEdge(NSData *edge, SInt64 start, SInt64 first, size_t byt
 
 - (BOOL)readDSDBytes:(uint8_t *const *)channels from:(SInt64)first count:(size_t)bytes {
     BOOL read = _wavpack ? [self readWavPackDSDBytes:channels from:first count:bytes]
+            : _dff.dataOffset || _sacd ? [self readInterleavedDSDBytes:channels from:first count:bytes]
             : VibeDSFReadChannels(&_dsf, VibeDSFHandleRead, (__bridge void *)self, first, bytes, channels,
                                   _dsdSpan, _dsdSpanBytes);
     if (!read) return NO;
@@ -173,6 +397,9 @@ static void VibeCopyDSDEdge(NSData *edge, SInt64 start, SInt64 first, size_t byt
 // (_dsdBytesEnd), which a feed can find. Its last frames before that read the
 // bytes after it as silence.
 - (BOOL)readDSDIntoBuffer:(AVAudioPCMBuffer *)buffer frameCount:(AVAudioFrameCount)wanted error:(NSError **)error {
+    if (_dop) {
+        return [self readDoPIntoBuffer:buffer frameCount:wanted error:error];
+    }
     enum { kDropped = kVibeDSDToPCMLeadFrames + kVibeDSDToPCMDelayFrames };
     BOOL interleaved = _processingFormat.isInterleaved;
     UInt32 channels = _dsf.channels;
@@ -220,7 +447,7 @@ static void VibeCopyDSDEdge(NSData *edge, SInt64 start, SInt64 first, size_t byt
 @implementation AudioFileHandle (DSDSplice)
 
 - (AVAudioFramePosition)dsdSpliceFrameBeforeEnd:(AVAudioFramePosition)end {
-    if (end > 0 && end < _length) return -1;
+    if (_dop || (end > 0 && end < _length)) return -1; // DoP has no filter to carry over
     return _dsd ? MAX(0, _length - kVibeDSDToPCMDelayFrames) : -1;
 }
 
@@ -240,7 +467,7 @@ static void VibeCopyDSDEdge(NSData *edge, SInt64 start, SInt64 first, size_t byt
 }
 
 - (BOOL)prepareDSDSpliceToFile:(AudioFileHandle *)next {
-    if (self == next || !_dsd || !next->_dsd || _dsf.sampleRate != next->_dsf.sampleRate
+    if (self == next || !_dsd || !next->_dsd || _dop || next->_dop || _dsf.sampleRate != next->_dsf.sampleRate
             || _dsf.channels != next->_dsf.channels || _length == 0 || next.length == 0
             || (_dsdPosition > [self dsdSpliceFrameBeforeEnd:0] && !_dsdRestarted)) return NO;
     if (![next seekToFrame:0 error:NULL]) return NO;

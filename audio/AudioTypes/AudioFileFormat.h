@@ -33,7 +33,8 @@ FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatMonkeysAudio;
 // The format ID audio/Decode states for a Monkey's Audio file. The SDK names
 // no constant.
 enum { kVibeAudioFormatMonkeysAudio = 'APE ' };
-// DSD, which the handle plays as PCM. Its container is DSF.
+// DSD, which the handle plays as PCM. Its container is DSF, DSDIFF, or an
+// SACD image.
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatDSD;
 
 // The codec's name, or nil for one without a constant here (PCM among them:

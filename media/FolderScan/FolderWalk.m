@@ -243,6 +243,13 @@ static NSArray<NSURLResourceKey> *VibeListingKeys(VibeFolderOpenSort sort) {
             : @[NSURLIsDirectoryKey, NSURLIsSymbolicLinkKey, NSURLFileSizeKey];
 }
 
+// An .iso that is no SACD, which a listing leaves out. Its tables are read to
+// tell, except a cloud placeholder's, since the read would download it.
+static BOOL VibeIsOtherDiscImage(NSURL *url, NSString *extension) {
+    return [extension isEqualToString:@"iso"] && ![PlaceholderFiles isDatalessFile:url]
+            && ![VibePlaylistFile isSACDImageAtURL:url];
+}
+
 // A listed file's emptiness, so a listed file costs the filter no stat: a
 // link's from its target's stat, with *dangling set when the target is gone;
 // any other file's from the size its listing prefetched, which is the logical
@@ -438,7 +445,7 @@ static BOOL VibeWalkTree(NSURL *dir, VibeFolderOpenSort sort, NSProgress *progre
                 }
             }
             NSString *extension = path.pathExtension.lowercaseString;
-            BOOL isAudio = [supported containsObject:extension];
+            BOOL isAudio = [supported containsObject:extension] && !VibeIsOtherDiscImage(url, extension);
             BOOL empty = NO;
             if (isAudio || isLink.boolValue) {
                 // A dangling link is dropped, or it would stay an unplayable entry.
@@ -858,6 +865,12 @@ static NSMutableArray<NSURL *> *VibeListedAudioURLs(NSURL *dir, VibeFolderOpenSo
         return [self expandFileList:@[url] sortedBy:VibeFolderOpenSortAsReceived folderCount:NULL
                looseFileDirectories:nil expandedCount:NULL];
     }
+    if ([url.pathExtension.lowercaseString isEqualToString:@"iso"] && ![PlaceholderFiles isDatalessFile:url]) {
+        NSArray<VibePlaylistEntry *> *tracks = [VibePlaylistFile entriesOfSACDImageAtURL:url];
+        if (tracks.count > 0) {
+            return tracks;
+        }
+    }
     if ([url.pathExtension.lowercaseString isEqualToString:@"flac"]) {
         NSNumber *size = nil;
         [url getResourceValue:&size forKey:NSURLFileSizeKey error:NULL];
@@ -914,7 +927,7 @@ static NSMutableArray<NSURL *> *VibeListedAudioURLs(NSURL *dir, VibeFolderOpenSo
         NSNumber *isLink = nil;
         [url getResourceValue:&isLink forKey:NSURLIsSymbolicLinkKey error:NULL];
         BOOL dangling = NO;
-        if (!VibeListedFileIsEmpty(url, isLink.boolValue, &dangling) && !dangling) {
+        if (!VibeListedFileIsEmpty(url, isLink.boolValue, &dangling) && !dangling && !VibeIsOtherDiscImage(url, extension)) {
             [m3u ? playlists : results addObject:url];
         }
     }

@@ -72,6 +72,11 @@ struct VibeMasterBus {
     // and passes through at depth 0, which the queue sets off the Mac, with
     // the setting off, and for a float or unsupported output (VibeDither.h).
     VibeDither *dither;
+    // The bus carries DoP (VibeDoP.h), and every stage after the mix is
+    // skipped. The queue sets it with the output stopped. The next marker is
+    // the render's.
+    _Atomic bool dop;
+    bool dopMarkerB;
     // Debug builds only. A test's stuck render: while set, a render blocks
     // inside the pipeline after reading the bus; rendersHeld counts them.
     _Atomic int32_t holdRenderInside;

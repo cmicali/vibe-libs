@@ -5,7 +5,8 @@ How `audio/Decode` plays DSD, in a DSF file or a WavPack file: the filters that 
 ## What plays
 
 - **DSF files (`.dsf`)**, in Sony's DSF container: DSD64, DSD128, DSD256, and DSD512, in the 44.1 kHz family (2.8224 MHz and its multiples) and the 48 kHz family (3.072 MHz and its multiples). Mono, stereo, and the five multichannel types the fmt chunk names, up to 5.1. Both bit orders.
-- **Refused:** DSDIFF (`.dff`), which can hold DST compression, and a DSF whose header fails `VibeDSF.c`'s checks. No decoder takes them, so the open fails.
+- **DSDIFF (`.dff`) and SACD images (`.iso`)**, through the same filters: [sacd.md](sacd.md).
+- **Refused:** a DSF whose header fails `VibeDSF.c`'s checks.
 - **DSD in WavPack (`.wv`)**: the same rates and families, mono to 5.1. libwavpack unpacks the DSD bytes, and these filters convert them, as they do a DSF's. "DSD in WavPack", below, has the details.
 - **Not done:** DSD over PCM (DoP) and native DSD output. The section at the end says what they would need.
 
@@ -100,11 +101,6 @@ dsd2pcm's first stage costs the same, within 2%. Both stages read a linear buffe
 - **A source DSF whose sample count is not a multiple of 8** loses its last byte's few samples in WavPack: the encoder drops them, with a warning. A `.dsf` keeps them and reads its padding as silence. So the two have the same length, and only the last 27 frames, whose filters reach that byte, differ: by up to 0.023, -33 dBFS, for the fixture's 3 samples, in the last 0.15 ms. `testADSFsLastPartByteIsDroppedInWavPack` checks it.
 - **The same DSD decodes the same**, bit for bit: the tables add a byte's taps in time order, whichever bit order they index. `AudioFileHandleWavPackTests` decodes each fixture's `.wv` and the `.dsf` it was packed from, and requires equal samples, in both bit orders, mono, 5.1, the 48 kHz family, and DSD64 to DSD512.
 
-## What DoP would still need
+## DoP
 
-- A second read path in `audio/Player`'s bit-perfect output: `VibeDSFReadChannels`' bytes, two at a time, with the DoP marker in a 24-bit sample at a sixteenth of the DSD rate (176.4 kHz for DSD64), bypassing every DSP stage, its volume included.
-- The device's support, which nothing reads today: a check that it takes 24-bit integer at that rate in exclusive use, and a user setting to choose DoP over PCM.
-- A handle that delivers the raw bytes instead of PCM, so the player can tell the two apart, with the same seek and the same length.
-- Silence that is DoP silence at every pause, fade, and gap. A PCM fade over DoP is noise.
-
-DoP would reuse `VibeDSF.c` unchanged. It takes the bytes as the file stores them, so DoP reverses a file stored least significant bit first, since DoP sends the first sample in the most significant bit.
+A stereo DSD file can go to a DAC as DoP, with none of these filters: [sacd.md](sacd.md).

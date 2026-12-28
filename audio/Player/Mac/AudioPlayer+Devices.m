@@ -797,6 +797,7 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
             [self sendDelegateError:error];
             return NO;
         }
+        [self followDoPOnQueueForCurrentFileAtPosition:intent.position];
         if (_bitPerfectWanted) {
             [self prepareOutputOnQueueForFile:file];
         }

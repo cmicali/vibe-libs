@@ -88,6 +88,7 @@ static const NSTimeInterval kDeviceReadWaitSeconds = 0.5;
     // Bit-perfect output: the settings' queue-side intent.
     BOOL                    _bitPerfectWanted;
     BOOL                    _allowBitPerfectOnAnyDevice;
+    BOOL                    _dopWanted;
     // The device configureOutputDeviceOnQueue: is rebinding to, for the
     // duration of that call, else kAudioObjectUnknown.
     AudioDeviceID           _rebindDeviceID;
@@ -198,6 +199,13 @@ static const NSTimeInterval kDeviceReadWaitSeconds = 0.5;
 // change so it can be put back, and records the prepared device, stream and
 // format the report reads live against.
 - (void)prepareOutputOnQueueForFile:(AudioFileHandle *)file;
+// Before anything counts the file's frames: decides whether it plays as DoP,
+// and sets the file and the bus to match. Nothing may be reading the file.
+- (void)followDoPOnQueueForFile:(AudioFileHandle *)file;
+// The same for the playing file, over a stopped output: its voice starts
+// again at `position` when the answer changed.
+- (void)followDoPOnQueueForCurrentFileAtPosition:(NSTimeInterval)position;
+- (BOOL)wantsDoPOnQueueForFile:(AudioFileHandle *)file;
 
 // Hogs the bit-perfect device (the requested one, or a switch's destination)
 // when the setting, an eligible device and writable HAL hog mode all hold.

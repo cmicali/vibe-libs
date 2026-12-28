@@ -118,6 +118,16 @@ uint32_t VibeID3v2TagBytes(const uint8_t header[10]) {
             : _wavpackSamples ? @"libwavpack" : _ape ? @"MACLib" : _dsd ? @"dsd" : @"apple";
 }
 
+- (BOOL)deliversDoP {
+    return _dop;
+}
+
+- (void)setDeliversDoP:(BOOL)dop {
+    if (_dsd && dop != _dop) {
+        [self setDSDDeliversDoP:dop];
+    }
+}
+
 - (double)dsdSampleRate {
     return _dsd ? _dsf.sampleRate : 0;
 }

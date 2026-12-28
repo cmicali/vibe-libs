@@ -19,7 +19,7 @@
 // behind ID3v2 tags too, goes to dr_flac. Ogg goes to libvorbis, which finds
 // a Vorbis stream among the streams the file starts. Monkey's Audio's
 // descriptor, behind ID3v2 tags too, goes to its SDK (AudioFileHandle+APE.m).
-// A DSF goes to the DSD decode, and a DSF it refuses goes nowhere.
+// A DSF, a DSDIFF file, or an SACD image goes to the DSD decode, and one it refuses goes nowhere.
 // MPEG frames go to dr_mp3, behind ID3v2 tags or in a WAV's data chunk too. NO leaves the file to the
 // parser: BW64, RIFX and every other container, a coding the decoder does not
 // decode, or a stream it cannot open.
@@ -56,6 +56,14 @@
     }
     if (at == 0 && got >= 4 && memcmp(head, "DSD ", 4) == 0) {
         return [self openDSFInterleaved:interleaved];
+    }
+    if (at == 0 && got >= 16 && memcmp(head, "FRM8", 4) == 0 && memcmp(head + 12, "DSD ", 4) == 0) {
+        return [self openDFFInterleaved:interleaved];
+    }
+    // An SACD image starts with zeros, and its signature is a megabyte in.
+    // So the name says to look, and no other decoder takes one.
+    if ([_url.pathExtension caseInsensitiveCompare:@"iso"] == NSOrderedSame) {
+        return [self openSACDInterleaved:interleaved];
     }
     AudioFileTypeID type = VibeFileTypeForExtension(_url.pathExtension);
     BOOL named = type == kAudioFileMP3Type || type == kAudioFileMP2Type || type == kAudioFileMP1Type;
