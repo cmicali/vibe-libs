@@ -6,12 +6,18 @@ The decoding half of the [Monkey's Audio](https://monkeysaudio.com) SDK 13.73 (`
 
 `MACLib/` holds the SDK's `Source/MACLib/` decode files, its `Old/` decoder for files older than 3.99, and the `Source/Shared/` files they need, all in one folder. It leaves out the encoder (`APECompress*.cpp` and `BitArray.cpp`), the WAV reader, the console tool, the DLL, the GUI, and everything Windows-only. It keeps the NEON filter, `NNFilterNeon.cpp`, which Apple silicon runs, and the SSE and AVX filters, which compile to nothing on arm64 and to SSE2 alone on x86_64. AltiVec and RISC-V are left out. `APECompress.h`, `BitArray.h`, `MACProgressHelper.h`, and `WAVInputSource.h` are there only because decode files include them.
 
-Four edits. The files keep upstream's CRLF line ends.
+Ten edits. The files keep upstream's CRLF line ends.
 
 - **The folder is flat.** The SDK's `Source/Shared/` and `Source/MACLib/Old/` files sit beside `Source/MACLib/`'s, so every quoted include finds its header beside the file, and no search path is needed.
 - So three includes of `"Old/X.h"` lost the `Old/`: in `MACLib.cpp`, `APEDecompressCore.cpp`, and `UnBitArrayBase.cpp`.
 - `All.h` comments out `#define APE_SUPPORT_COMPRESS`, the SDK's own switch, so `MACLib.cpp` compiles without the encoder.
 - `APEDecompressCore.h` makes `m_bExit` a `std::atomic<bool>`, and includes `<atomic>`. The worker reads it at the top of its loop, after it posts a decoded frame, and the close sets it from another thread with no lock between the two. That was a data race, which the thread sanitizer reported in every close after a read. The race is upstream's, in 13.73.
+- `APEDecompressCore.cpp`'s `Run` catches every C++ exception that leaves `DecodeFrame`, and posts it as that frame's error. It includes `<new>`, to tell a failed allocation from the rest. The SDK throws a `long` when it makes a predictor for a compression level it does not know, outside its own `try`. Nothing above the worker's thread could catch it, so a damaged header ended the process. The bug is upstream's, in 13.73.
+- `APEDecompressCore.cpp` keeps its predictors valid when an allocation throws, since the worker now goes on after one. The 24-bit retry makes every new predictor before it replaces any, and then sets `m_bInterimMode`. A half-replaced set decoded intact frames wrong. When the retry fails too, the frame is damaged, and the predictors it had go back. The new ones stayed, and every later frame was silence. `InitializeDecompressor` keeps the predictors an earlier try made.
+- `APEDecompress.cpp`'s `GetData` keeps a frame's own error when scheduling the next frame fails too. The next frame's error hid it, as at the end of a file cut short, and the frame's silence passed for audio. It returns a failed allocation at once, with no silence, and does not read the next frame first.
+- `NNFilter.cpp`'s constructor throws `std::bad_alloc` when `AllocateAligned` gives no memory, and includes `<new>`. It kept the null buffer, and `Flush` wrote to it.
+- `Thread.cpp`'s `Start` returns false when `pthread_create` fails, and `APEDecompress.cpp` then throws `std::bad_alloc`, and includes `<new>`. The read waited forever for a worker that never ran.
+- `AntiPredictorExtraHighOld.cpp` throws `std::bad_alloc` when either `calloc` fails, where it wrote to null. `UnMACOld.cpp` reports `std::bad_alloc` as a failed allocation, not as damage. Both include `<new>`.
 
 ## Building
 
@@ -37,6 +43,7 @@ The template adds only `MACLib/*.cpp`, with the dr_ decoders' flags: `-O3` in ev
 - **A file newer than 3.99**, the format every SDK since 2004 writes, but for 4.11, which the SDK takes. `VibeAPEDecoderOpen` checks this before the SDK's own factory, since that factory keeps the file's info when it refuses the version.
 - **A frame larger than Insane's 1,179,648 audio frames, or of more than 64 MB of PCM.** The SDK takes up to ten million frames, and sizes three buffers by a frame. Insane's frame of 32 channels at 32 bits would be 151 MB.
 - **A seek table shorter than the frames, or out of order.** The SDK reads the table at the frame count, whatever size the table states, so a short one read past its end. It takes a 32-bit entry smaller than the one before as a jump of 4 GB, and a frame's byte count into 32 bits, so a table out of order allocated a frame of gigabytes. Every frame must start inside the file, after the one before.
+- **A compression level other than 1000 to 5000, in thousands.** The SDK opens such a file, then fails to decode every frame of it. It has no Insane decoder for files older than 3.95. Such a file still opens, and plays as silence.
 - **A sample width other than 8, 16, 24, or 32 bits.** 32 bits may be integer or float.
 - **Any file whose header the SDK refuses**: no `MAC ` or `MACF` within 1 MB of the start, no frames, over 32 channels, or a final frame longer than a frame.
 
@@ -76,7 +83,7 @@ xcrun clang++ -std=c++11 -O2 -DPLATFORM_APPLE -w -I Source/MACLib -I Source/Shar
 
 ## Updating
 
-Copy the same files from the new SDK, flatten them into `MACLib/` again, and re-apply the four edits, unless the new SDK already makes `m_bExit` atomic. Let the linker report anything new. Diff `MACLib.cpp`'s `CreateIAPEDecompressCore` against `VibeAPEDecoderOpen`'s version check. Then run this repo's `make test`, whose `AudioFileHandleAPETests` decode every level and width bit for bit, and whose `AudioFileHandleFuzzAPETests` and streaming tests read the fixtures through it.
+Copy the same files from the new SDK, flatten them into `MACLib/` again, and re-apply the ten edits, unless the new SDK already makes `m_bExit` atomic or catches what its worker throws. Let the linker report anything new. Diff `MACLib.cpp`'s `CreateIAPEDecompressCore` against `VibeAPEDecoderOpen`'s version check. Then run this repo's `make test`, whose `AudioFileHandleAPETests` decode every level and width bit for bit, and whose `AudioFileHandleFuzzAPETests` and streaming tests read the fixtures through it.
 
 ## License
 

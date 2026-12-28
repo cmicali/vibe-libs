@@ -36,7 +36,13 @@ bool CThread::Start()
 #else
     m_pThread = new pthread_t;
 
-    pthread_create(m_pThread, APE_NULL, Caller, this);
+    if (pthread_create(m_pThread, APE_NULL, Caller, this) != 0)
+    {
+        // there is no thread to join
+        delete m_pThread;
+        m_pThread = APE_NULL;
+        return false;
+    }
 #endif
 
     return true;

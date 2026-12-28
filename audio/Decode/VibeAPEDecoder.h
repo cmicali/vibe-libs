@@ -41,6 +41,7 @@ enum {
     VibeAPEErrorFrameTooLarge = 90001,     // a frame larger than any encoder writes
     VibeAPEErrorUnsupportedDepth = 90002,  // a sample width the SDK does not decode, or float but 32-bit
     VibeAPEErrorBadSeekTable = 90003,      // a seek table shorter than the frames, out of order, or with a gap past the file's size
+    VibeAPEErrorUnsupportedLevel = 90004,  // a compression level no encoder writes
 };
 
 // Opens the file whose `size` bytes `read` reads. Reads only the head: any
@@ -61,15 +62,17 @@ int64_t VibeAPEDecoderPosition(const VibeAPEDecoder *decoder);
 // Decodes up to `frames` audio frames as float32: a channel to each plane,
 // or all interleaved in planes[0]. Returns the frames delivered, short only
 // at the end of the audio or of the file's bytes. `*failed` is set when a
-// read failed. The frames before it are still delivered, and the decoder
-// then delivers nothing until a seek. A frame the decoder finds damaged
+// read or an allocation failed. The frames before it are still delivered,
+// and the decoder then delivers nothing until a seek. A frame the decoder finds damaged
 // plays as silence, and the decode goes on from the next one.
 int64_t VibeAPEDecoderRead(VibeAPEDecoder *decoder, float *const *planes, bool interleaved, int64_t frames, bool *failed);
 
 // Moves to `frame`, clamped to the audio. Restarts the decode at the file's
 // frame that holds it, decoding up to it, so it also recovers from a failed
 // read. A seek to where the decoder is, with no failed read, does nothing.
-// false when a read failed.
+// false when a read or an allocation failed. One the SDK lets escape on the
+// caller's thread, such as one for its worker, is final: every seek after it
+// fails too.
 bool VibeAPEDecoderSeek(VibeAPEDecoder *decoder, int64_t frame);
 
 #ifdef __cplusplus

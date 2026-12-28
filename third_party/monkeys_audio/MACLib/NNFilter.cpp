@@ -2,6 +2,7 @@
 #include "CPUFeatures.h"
 #include "GlobalFunctions.h"
 #include "NNFilter.h"
+#include <new>
 
 
 namespace APE
@@ -86,6 +87,8 @@ template <class INTTYPE, class DATATYPE> CNNFilter<INTTYPE, DATATYPE>::CNNFilter
 
     // allocate array
     m_paryM = static_cast<DATATYPE *>(AllocateAligned(static_cast<intn>(sizeof(DATATYPE)) * m_nOrder, 64)); // align for possible SSE/AVX usage
+    if (m_paryM == APE_NULL)
+        throw std::bad_alloc();
 }
 
 template <class INTTYPE, class DATATYPE> CNNFilter<INTTYPE, DATATYPE>::~CNNFilter()

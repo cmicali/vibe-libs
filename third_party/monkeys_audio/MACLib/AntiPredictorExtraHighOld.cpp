@@ -2,6 +2,7 @@
 #ifdef APE_BACKWARDS_COMPATIBILITY
 
 #include "AntiPredictorOld.h"
+#include <new>
 
 namespace APE
 {
@@ -242,6 +243,12 @@ void CAntiPredictorExtraHigh3800To3929::AntiPredictCustom(int * pInputArray, int
     // pump the primary loop
     short * IPAdaptFactor = static_cast<short *>(calloc(static_cast<size_t>(NumberOfElements), 2));
     short * IPShort = static_cast<short *>(calloc(static_cast<size_t>(NumberOfElements), 2));
+    if ((IPAdaptFactor == APE_NULL) || (IPShort == APE_NULL))
+    {
+        free(IPAdaptFactor);
+        free(IPShort);
+        throw std::bad_alloc();
+    }
     for (q = 0; q < nFirstElement; q++)
     {
         IPAdaptFactor[q] = static_cast<short>(((pInputArray[q] >> 30) & 2) - 1);

@@ -4,6 +4,7 @@
 #include "APEInfo.h"
 #include "FloatTransform.h"
 #include "GlobalFunctions.h"
+#include <new>
 
 namespace APE
 {
@@ -97,7 +98,9 @@ int CAPEDecompress::InitializeDecompressor()
         if (nErrorCode != APE_ERROR_SUCCESS)
             return nErrorCode;
 
-        m_spAPEDecompressCore[i]->Start();
+        // without its thread, a wait for the worker would never end
+        if (!m_spAPEDecompressCore[i]->Start())
+            throw std::bad_alloc();
     }
 
     // seek to the beginning
@@ -135,6 +138,12 @@ int CAPEDecompress::GetData(unsigned char * pBuffer, int64 nBlocks, int64 * pBlo
             pWorker->WaitUntilReady();
 
             nResult = pWorker->GetErrorState();
+            if (nResult == APE_ERROR_INSUFFICIENT_MEMORY)
+            {
+                // not damage, so no silence, and no wait for the next frame's bytes
+                pWorker->SetErrorState(APE_ERROR_SUCCESS);
+                break;
+            }
             if (nResult != APE_ERROR_SUCCESS)
             {
                 // output silence
@@ -158,7 +167,8 @@ int CAPEDecompress::GetData(unsigned char * pBuffer, int64 nBlocks, int64 * pBlo
             if (m_nCurrentFrame < m_spAPEInfo->GetInfo(APE_INFO_TOTAL_FRAMES))
             {
                 int nScheduleResult = ScheduleFrameDecode(pWorker, m_nCurrentFrame++);
-                if (nScheduleResult != APE_ERROR_SUCCESS)
+                // this frame's own error outranks the next frame's
+                if ((nScheduleResult != APE_ERROR_SUCCESS) && (nResult == APE_ERROR_SUCCESS))
                     nResult = nScheduleResult;
             }
             else

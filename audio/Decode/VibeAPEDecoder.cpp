@@ -99,6 +99,8 @@ public:
     int64 GetSize() override { return m_size; }
 
     bool failed() const { return m_failed; }
+    // Fails every read until a seek, as a read that failed does.
+    void latchFailure() { m_failed = true; }
     void clearFailure() { m_failed = false; }
     // Every read fails from here on, without calling the caller's function.
     void detach() { m_read = nullptr; }
@@ -186,7 +188,14 @@ struct VibeAPEDecoder {
     // Up to here, reads deliver silence: the rest of a damaged frame. The SDK
     // already waits at its end, the next frame's start.
     int64_t silenceEnd = 0;
+    // The SDK threw on the caller's thread, so it may hold no worker, or one
+    // that never posts. TRAP: another call into it could crash or wait
+    // forever. Only the close is safe, and every read and seek fails.
+    bool broken = false;
     std::vector<unsigned char> scratch;
+    // Where a seek's skip to its target decodes to. Made at the open, so a
+    // seek's own code allocates nothing that could fail.
+    std::vector<float> skipped;
 };
 
 namespace {
@@ -227,6 +236,7 @@ extern "C" VibeAPEDecoder *VibeAPEDecoderOpen(VibeAPEReadFunction read, void *us
             int64 firstOutside = 0;
             int64 version = info->GetInfo(IAPEInfo::APE_INFO_FILE_VERSION);
             int64 bits = info->GetInfo(IAPEInfo::APE_INFO_BITS_PER_SAMPLE);
+            int64 level = info->GetInfo(IAPEInfo::APE_INFO_COMPRESSION_LEVEL);
             int64 perFrame = info->GetInfo(IAPEInfo::APE_INFO_BLOCKS_PER_FRAME);
             bool isFloat = info->GetInfo(IAPEInfo::APE_INFO_FORMAT_FLAGS) & APE_FORMAT_FLAG_FLOATING_POINT;
             if (version > APE_FILE_VERSION_NUMBER && version != 4110) {
@@ -235,6 +245,9 @@ extern "C" VibeAPEDecoder *VibeAPEDecoderOpen(VibeAPEReadFunction read, void *us
                 code = VibeAPEErrorUnsupportedDepth;
             } else if (isFloat && bits != 32) {
                 code = VibeAPEErrorUnsupportedDepth;
+            } else if (level < APE_COMPRESSION_LEVEL_FAST || level > APE_COMPRESSION_LEVEL_INSANE || level % 1000 != 0) {
+                // The SDK would open it, then fail to decode every frame.
+                code = VibeAPEErrorUnsupportedLevel;
             } else if (perFrame > kVibeAPELargestFrame
                     || perFrame * info->GetInfo(IAPEInfo::APE_INFO_BLOCK_ALIGN) > kVibeAPELargestFrameBytes) {
                 code = VibeAPEErrorFrameTooLarge;
@@ -265,6 +278,7 @@ extern "C" VibeAPEDecoder *VibeAPEDecoderOpen(VibeAPEReadFunction read, void *us
             // buffer: the same, since the width is a whole number of bytes.
             decoder->blockAlign = decompress->GetInfo(IAPEInfo::APE_INFO_BLOCK_ALIGN);
             decoder->scratch.resize(static_cast<size_t>(kVibeAPEChunk * decoder->blockAlign));
+            decoder->skipped.resize(static_cast<size_t>(kVibeAPEChunk) * facts.channels);
             return decoder;
         } catch (...) {
             code = APE_ERROR_INSUFFICIENT_MEMORY;
@@ -368,7 +382,7 @@ static void VibeAPESilence(const VibeAPEDecoder *decoder, float *const *planes, 
 // whose bytes it reads ahead, and a damaged frame's silence runs about 64
 // frames past the frame's end. Within one frame, the code says which it was.
 // A C++ exception, such as an allocation that failed, is
-// APE_ERROR_INSUFFICIENT_MEMORY.
+// APE_ERROR_INSUFFICIENT_MEMORY, as an allocation that failed on the worker is.
 static int VibeAPEGetData(VibeAPEDecoder *decoder, int64_t want, int64_t *retrieved) {
     int64 got = 0;
     int code = APE_ERROR_INSUFFICIENT_MEMORY;
@@ -380,6 +394,7 @@ static int VibeAPEGetData(VibeAPEDecoder *decoder, int64_t want, int64_t *retrie
         code = decoder->decompress->GetData(decoder->scratch.data(), want, &got, &processing);
     } catch (...) {
         got = 0;
+        decoder->broken = true;
     }
     *retrieved = std::max<int64_t>(0, std::min<int64_t>(got, want));
     return code;
@@ -393,7 +408,13 @@ static bool VibeAPESeekSDK(VibeAPEDecoder *decoder, int64_t frame) {
     try {
         code = decoder->decompress->Seek(frame);
     } catch (...) {
+        decoder->broken = true;
+        decoder->io->latchFailure();
         return false;
+    }
+    if (code == APE_ERROR_INSUFFICIENT_MEMORY) {
+        // The old decoder decodes a frame as it seeks.
+        decoder->io->latchFailure();
     }
     if (decoder->io->failed()) {
         return false;
@@ -426,11 +447,19 @@ extern "C" int64_t VibeAPEDecoderRead(VibeAPEDecoder *decoder, float *const *pla
         int code = VibeAPEGetData(decoder, want, &retrieved);
         // The end of the file's frame this read was in.
         const int64_t frameEnd = position - position % perFrame + perFrame;
-        if (decoder->io->failed() || code == APE_ERROR_INSUFFICIENT_MEMORY) {
+        if (code == APE_ERROR_INSUFFICIENT_MEMORY) {
+            // An allocation that failed is a failure, never damage.
+            decoder->io->latchFailure();
+            *failed = true;
+        } else if (decoder->io->failed()) {
             // The read that failed is the next frame's, or this one's, which
-            // then delivered nothing. What came before it is good. An
-            // allocation that failed is a failure too, never damage.
-            VibeAPEConvert(decoder, decoder->scratch.data(), retrieved, planes, interleaved, got);
+            // then delivered nothing. What came before it is good, or a
+            // damaged frame's silence, which the SDK's error then speaks for.
+            if (code == APE_ERROR_SUCCESS || code == APE_ERROR_IO_READ) {
+                VibeAPEConvert(decoder, decoder->scratch.data(), retrieved, planes, interleaved, got);
+            } else {
+                VibeAPESilence(decoder, planes, interleaved, got, retrieved);
+            }
             got += retrieved;
             position += retrieved;
             *failed = true;
@@ -461,6 +490,9 @@ extern "C" int64_t VibeAPEDecoderRead(VibeAPEDecoder *decoder, float *const *pla
 }
 
 extern "C" bool VibeAPEDecoderSeek(VibeAPEDecoder *decoder, int64_t frame) {
+    if (decoder->broken) {
+        return false;
+    }
     int64_t target = std::min(std::max<int64_t>(0, frame), decoder->facts.length);
     // The waveform's detail pass seeks before each block it reads. A seek to
     // where the decoder is would make the SDK drop the frame it decoded ahead
@@ -488,23 +520,14 @@ extern "C" bool VibeAPEDecoderSeek(VibeAPEDecoder *decoder, int64_t frame) {
     if (target == start) {
         return true;
     }
-    try {
-        const uint32_t channels = decoder->facts.channels;
-        std::vector<float> discard(static_cast<size_t>(kVibeAPEChunk) * channels);
-        std::vector<float *> planes(channels);
-        for (uint32_t c = 0; c < channels; c++) {
-            planes[c] = discard.data() + static_cast<size_t>(c) * kVibeAPEChunk;
+    float *skipped = decoder->skipped.data();
+    bool failed = false;
+    while (decoder->position < target && !failed) {
+        if (VibeAPEDecoderRead(decoder, &skipped, true, std::min(kVibeAPEChunk, target - decoder->position), &failed) == 0) {
+            break;
         }
-        bool failed = false;
-        while (decoder->position < target && !failed) {
-            if (VibeAPEDecoderRead(decoder, planes.data(), false, std::min(kVibeAPEChunk, target - decoder->position), &failed) == 0) {
-                break;
-            }
-        }
-        if (failed) {
-            return false;
-        }
-    } catch (...) {
+    }
+    if (failed) {
         return false;
     }
     // A file cut short before the target ends there.

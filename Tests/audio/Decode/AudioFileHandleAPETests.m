@@ -258,12 +258,133 @@ static float APEFixtureFloat(int64_t frame, uint32_t channel, uint32_t bits) {
     XCTAssertLessThanOrEqual(silent, 73728, @"one frame's worth at most");
 }
 
+// A 3.94 file at the Insane level, mono, whose frames start at `starts`. The
+// open takes Insane in any version, but the SDK has no Insane predictor before
+// 3.95, and throws on its worker's thread as it makes one. So every frame is
+// damaged.
+- (NSURL *)writeOldInsane:(NSArray<NSNumber *> *)starts flags:(uint16_t)flags size:(NSUInteger)size {
+    NSMutableData *bytes = [NSMutableData dataWithLength:size];
+    uint8_t *raw = bytes.mutableBytes;
+    memcpy(raw, "MAC ", 4);
+    OSWriteLittleInt16(raw, 4, 3940);
+    OSWriteLittleInt16(raw, 6, 5000);            // the level
+    OSWriteLittleInt16(raw, 8, 1 << 5 | flags);  // no WAV header is stored
+    OSWriteLittleInt16(raw, 10, 1);              // the channels
+    OSWriteLittleInt32(raw, 12, 44100);
+    OSWriteLittleInt32(raw, 24, (uint32_t)starts.count);
+    OSWriteLittleInt32(raw, 28, 1000);           // the last frame's length
+    for (NSUInteger i = 0; i < starts.count; i++) {
+        OSWriteLittleInt32(raw, 32 + 4 * i, starts[i].unsignedIntValue);
+    }
+    return [self write:bytes named:@"old-insane.ape"];
+}
+
+// Reads `expected` frames from the cursor, each of them zero.
+- (void)checkSilence:(AudioFileHandle *)handle frames:(AVAudioFrameCount)expected {
+    AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:handle.processingFormat
+                                                             frameCapacity:(AVAudioFrameCount)handle.length];
+    NSError *error = nil;
+    XCTAssertTrue([handle readIntoBuffer:buffer error:&error], @"%@", error);
+    XCTAssertEqual(buffer.frameLength, expected);
+    for (AVAudioFrameCount f = 0; f < buffer.frameLength; f++) {
+        if (buffer.floatChannelData[0][f] != 0) {
+            XCTFail(@"frame %u is %g, not silence", f, buffer.floatChannelData[0][f]);
+            return;
+        }
+    }
+}
+
+// An SDK throw on its worker's thread is that frame's error. Uncaught, it
+// ended the process.
+- (void)testAThrowOnTheWorkerIsADamagedFrame {
+    AudioFileHandle *handle = [self open:[self writeOldInsane:@[@40, @240] flags:0 size:440]];
+    XCTAssertEqual(handle.length, 73728 + 1000);
+    [self checkSilence:handle frames:73728 + 1000];
+    XCTAssertTrue([handle seekToFrame:100 error:NULL]);
+    [self checkSilence:handle frames:73728 + 1000 - 100];
+}
+
+// The second frame's bytes run out, so scheduling it fails as the first, a
+// damaged one, is read. The first is still silence. Its error was lost, and
+// the SDK's own silence, one step below zero at 8 bits, passed for audio.
+- (void)testADamagedFrameBeforeTheCutIsSilence {
+    AudioFileHandle *handle = [self open:[self writeOldInsane:@[@44, @244, @444] flags:1 size:300]];
+    XCTAssertEqual(handle.length, 2 * 73728 + 1000);
+    [self checkSilence:handle frames:73728];
+}
+
+// A damaged 24-bit frame, then an intact one of three wide samples. The SDK
+// tries the damaged one again with its old 24-bit predictors. It kept those
+// when that failed too, and every later frame was silence, after a seek too.
+- (void)testADamaged24BitFrameLeavesTheNextOneExact {
+    const uint8_t intact[] = {
+        0x88, 0xaa, 0xb5, 0xf9, 0x04, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00,
+        0x00, 0x02, 0x40, 0x00, 0x10, 0x99, 0xf4, 0x7f, 0x28, 0x73, 0xe7, 0x79,
+    };
+    const float samples[] = {-4194816 / 8388608.0f, 67601 / 8388608.0f, 460388 / 8388608.0f};
+    // depth24's descriptor and header, with two seek entries and no WAV header.
+    NSMutableData *bytes = [[[NSData dataWithContentsOfURL:[self fixture:@"depth24"]]
+                                subdataWithRange:NSMakeRange(0, 76)] mutableCopy];
+    [bytes setLength:84 + 64 + sizeof(intact) + 16];
+    uint8_t *raw = bytes.mutableBytes;
+    OSWriteLittleInt32(raw, 16, 8);   // the seek table's bytes
+    OSWriteLittleInt32(raw, 20, 0);   // the WAV header's
+    OSWriteLittleInt32(raw, 24, 64 + sizeof(intact) + 16);  // the frames'
+    raw[54] |= 1 << 5;                // no WAV header is stored
+    OSWriteLittleInt32(raw, 60, 3);   // the last frame's length
+    OSWriteLittleInt32(raw, 64, 2);   // the frames
+    OSWriteLittleInt16(raw, 70, 2);   // the channels
+    OSWriteLittleInt32(raw, 76, 84);
+    OSWriteLittleInt32(raw, 80, 84 + 64);
+    memset(raw + 84, 0x5A, 64);
+    memcpy(raw + 84 + 64, intact, sizeof(intact));
+    AudioFileHandle *handle = [self open:[self write:bytes named:@"damaged24.ape"]];
+    XCTAssertEqual(handle.length, 73728 + 3);
+    AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:handle.processingFormat frameCapacity:73728 + 3];
+    // Played through, then after a seek.
+    for (NSNumber *start in @[@0, @73728]) {
+        AVAudioFrameCount silent = 73728 - start.unsignedIntValue;
+        XCTAssertTrue([handle seekToFrame:start.longLongValue error:NULL]);
+        NSError *error = nil;
+        XCTAssertTrue([handle readIntoBuffer:buffer error:&error], @"%@", error);
+        XCTAssertEqual(buffer.frameLength, silent + 3);
+        for (AVAudioFrameCount f = 0; f < silent; f += 100) {
+            XCTAssertEqual(buffer.floatChannelData[0][f], 0);
+        }
+        for (AVAudioFrameCount f = 0; f < 3; f++) {
+            XCTAssertEqual(buffer.floatChannelData[0][silent + f], samples[f], @"from %@", start);
+        }
+    }
+}
+
 // The SDK's reads over bytes in memory.
 static int64_t APEReadBytes(void *user, int64_t position, void *buffer, int64_t count) {
     NSData *bytes = (__bridge NSData *)user;
     int64_t got = MAX(0, MIN(count, (int64_t)bytes.length - position));
     memcpy(buffer, (const uint8_t *)bytes.bytes + position, (size_t)got);
     return got;
+}
+
+// The same bytes, but every read from 244 on fails.
+static int64_t APEReadBytesTo244(void *user, int64_t position, void *buffer, int64_t count) {
+    return position >= 244 ? -1 : APEReadBytes(user, position, buffer, count);
+}
+
+// The same damaged frame, when the read ahead for the second one fails.
+- (void)testADamagedFrameBeforeAFailedReadIsSilence {
+    NSData *bytes = [NSData dataWithContentsOfURL:[self writeOldInsane:@[@44, @244, @444] flags:1 size:500]];
+    int error = 0;
+    VibeAPEDecoder *decoder = VibeAPEDecoderOpen(APEReadBytesTo244, (__bridge void *)bytes, (int64_t)bytes.length, &error);
+    XCTAssertTrue(decoder != NULL, @"%d", error);
+    float samples[100];
+    float *planes[] = {samples};
+    bool failed = false;
+    XCTAssertEqual(VibeAPEDecoderRead(decoder, planes, true, 100, &failed), 100);
+    XCTAssertTrue(failed);
+    for (int f = 0; f < 100; f++) {
+        XCTAssertEqual(samples[f], 0);
+    }
+    VibeAPEDecoderClose(decoder);
 }
 
 // A close stops the SDK's worker wherever it is: never started, waiting for
@@ -345,6 +466,8 @@ static int64_t APEReadBytes(void *user, int64_t position, void *buffer, int64_t 
                    VibeAPEErrorUnsupportedDepth, @"a 12-bit width");
     XCTAssertEqual([self openEdited:@"long" edit:^(uint8_t *b) { OSWriteLittleInt16(b, 54, 1 << 12); }],
                    VibeAPEErrorUnsupportedDepth, @"a float flag on 16 bits");
+    XCTAssertEqual([self openEdited:@"long" edit:^(uint8_t *b) { OSWriteLittleInt16(b, 52, 2001); }],
+                   VibeAPEErrorUnsupportedLevel, @"a compression level no encoder writes");
     XCTAssertEqual([self openEdited:@"long" edit:^(uint8_t *b) {
         uint32_t second = OSReadLittleInt32(b, 80);
         OSWriteLittleInt32(b, 80, OSReadLittleInt32(b, 84));

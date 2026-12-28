@@ -6,6 +6,7 @@
 #include "NewPredictorOld.h"
 #include "MemoryIO.h"
 #include "Interim.h"
+#include <new>
 
 namespace APE
 {
@@ -74,7 +75,20 @@ void CAPEDecompressCore::Run()
 
         if (m_bExit) break;
 
-        int nResult = DecodeFrame();
+        int nResult = APE_ERROR_UNDEFINED;
+        try
+        {
+            nResult = DecodeFrame();
+        }
+        catch (const std::bad_alloc &)
+        {
+            nResult = APE_ERROR_INSUFFICIENT_MEMORY;
+        }
+        catch (...)
+        {
+            // an exception that left this thread would end the process
+        }
+
         if (nResult != APE_ERROR_SUCCESS)
             SetErrorState(nResult);
         else
@@ -164,6 +178,13 @@ int CAPEDecompressCore::InitializeDecompressor()
     int nResult = APE_ERROR_UNDEFINED;
     for (int nChannel = 0; nChannel < nChannels; nChannel++)
     {
+        // a try that threw part way keeps the ones it made
+        if (m_aryPredictor[nChannel] != APE_NULL)
+        {
+            nResult = APE_ERROR_SUCCESS;
+            continue;
+        }
+
         if (m_Version.m_nFileVersion >= 3950)
         {
             if (nBitsPerSample < 32)
@@ -210,6 +231,20 @@ int CAPEDecompressCore::DecodeFrame()
     if (nBlocksLeft <= 0)
         nResult = APE_ERROR_DECOMPRESSING_FRAME;
 
+    // the predictors not in use, while a 24-bit frame is tried again
+    CSmartPtr<IPredictorDecompress> aryOtherPredictor[APE_MAXIMUM_CHANNELS];
+    bool bRetrying = false;
+    auto SwapPredictors = [&]()
+    {
+        for (int z = 0; z < APE_MAXIMUM_CHANNELS; z++)
+        {
+            IPredictorDecompress * pPredictor = m_aryPredictor[z];
+            m_aryPredictor[z] = aryOtherPredictor[z];
+            aryOtherPredictor[z].SetDelete(false);
+            aryOtherPredictor[z].Assign(pPredictor);
+        }
+    };
+
     // loop and decode data (if there's a failure above we won't even enter the loop)
     while ((nBlocksLeft > 0) && (nResult == APE_ERROR_SUCCESS))
     {
@@ -235,21 +270,29 @@ int CAPEDecompressCore::DecodeFrame()
             // this is because for a while (from the addition of 32-bit to version 8.50) we would encode the file using int64 values instead of int32 values for a couple things
             if ((m_bInterimMode == false) && (m_pDecompress->GetInfo(IAPEDecompress::APE_INFO_BITS_PER_SAMPLE) == 24))
             {
-                m_bInterimMode = true;
+                // make every new one first, since an allocation that throws must leave all the old ones
+                APE_VERSION Version = m_Version;
+                Version.m_nFlags |= APE_VERSION_FLAG_INTERIM;
                 for (int z = 0; z < APE_MAXIMUM_CHANNELS; z++)
                 {
                     if (m_aryPredictor[z] != APE_NULL)
-                    {
-                        delete m_aryPredictor[z];
-                        m_Version.m_nFlags |= APE_VERSION_FLAG_INTERIM;
-                        m_aryPredictor[z] = new APE::CPredictorDecompressInterim(static_cast<int>(m_pAPEInfo->GetInfo(IAPEInfo::APE_INFO_COMPRESSION_LEVEL)), m_Version, static_cast<int>(m_pAPEInfo->GetInfo(IAPEInfo::APE_INFO_BITS_PER_SAMPLE)));
-                    }
+                        aryOtherPredictor[z].Assign(new APE::CPredictorDecompressInterim(static_cast<int>(m_pAPEInfo->GetInfo(IAPEInfo::APE_INFO_COMPRESSION_LEVEL)), Version, static_cast<int>(m_pAPEInfo->GetInfo(IAPEInfo::APE_INFO_BITS_PER_SAMPLE))));
                 }
+                SwapPredictors();
+                m_bInterimMode = true;
+                bRetrying = true;
                 m_spUnBitArray->FillAndResetBitArray(0, static_cast<int64>(m_nSkipBytes) * 8);
                 continue;
             }
             else
             {
+                // the frame is damaged, not an interim one, so the next one needs the predictors it had
+                if (bRetrying)
+                {
+                    SwapPredictors();
+                    m_bInterimMode = false;
+                }
+
                 // save the return value
                 nResult = APE_ERROR_INVALID_CHECKSUM;
             }
