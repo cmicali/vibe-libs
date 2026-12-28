@@ -201,6 +201,8 @@ static NSArray<NSArray<NSNumber *> *> *CycleLevelsDB(VibeListeningStage *stage, 
     }
 }
 
+// Frees the stage it made before, so a test that needs two at once creates the
+// second itself.
 - (VibeListeningStage *)stageWithChannels:(uint32_t)channels rate:(double)rate settings:(VibeListeningSettings *)settings {
     VibeListeningStageFree(_stage);
     _stage = VibeListeningStageCreate(channels, rate);
@@ -718,8 +720,11 @@ static void LevelRange(NSArray<NSNumber *> *levels, NSUInteger from, double *low
     }
     malloc_zone_statistics(NULL, &end);
     // One program for a band in stereo is about 1 KB, so a leak of the 300
-    // would show as about 300 KB.
+    // would show as about 300 KB. Address Sanitizer counts freed blocks as in
+    // use, so there the test looks only for a use after free.
+#if !__has_feature(address_sanitizer)
     XCTAssertLessThan((double)end.size_in_use - (double)start.size_in_use, 64 * 1024.0);
+#endif
 }
 
 // Random edits to six random bands, every 20 ms, over noise and a bass tone.
@@ -999,7 +1004,8 @@ static void ReferenceBS2B(double cutHz, double feedDB, double rate, float *left,
     NSArray *planes = Planes(2, 4831);
     FillNoise(planes, 71, 1.2f);
     VibeListeningStage *single = [self stageWithChannels:2 rate:96000 settings:EQ(@[])];
-    VibeListeningStage *batched = [self stageWithChannels:2 rate:96000 settings:EQ(@[])];
+    VibeListeningStage *batched = VibeListeningStageCreate(2, 96000);
+    XCTAssertTrue(VibeListeningStageSetSettings(batched, EQ(@[])));
     RenderPlanes(single, planes, 1);
     RenderPlanes(batched, planes, 1025);
     VibeOutputLevels expected = VibeListeningStageLevels(single);
@@ -1010,6 +1016,7 @@ static void ReferenceBS2B(double cutHz, double feedDB, double rate, float *left,
         XCTAssertEqual(actual.truePeak[c], expected.truePeak[c]);
     }
     XCTAssertEqual(VibeListeningStageClips(batched), VibeListeningStageClips(single));
+    VibeListeningStageFree(batched);
 }
 
 - (void)testMeterSkipsHiddenAudioAndStartsWithAnEmptyHistory {
