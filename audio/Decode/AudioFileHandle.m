@@ -713,10 +713,10 @@ static BOOL VibeID3TagsOpenable(AudioFileHandle *handle, uint64_t fileSize) {
     }
     // TRAP: CoreAudio's Ogg reader opens FLAC in Ogg but reports no length
     // and decodes only its first page (macOS 27), so the file would play for
-    // a second and end as if whole. Refused here, where playback and the
-    // metadata fallback both open, it fails as any undecodable file does.
-    // Opus reads in full on both platforms. Vorbis comes here only when
-    // libvorbis refused it.
+    // a second and end as if whole. dr_flac plays it, so what comes here is
+    // one dr_flac refused, or a metadata fallback. Refused here, where both
+    // open, it fails as any undecodable file does. Opus reads in full on both
+    // platforms. Vorbis comes here only when libvorbis refused it.
     UInt32 size = sizeof(_container);
     AudioFileGetProperty(_parser, kAudioFilePropertyFileFormat, &size, &_container);
     AudioStreamBasicDescription format = {0};

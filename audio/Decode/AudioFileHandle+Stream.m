@@ -46,7 +46,11 @@
         return [self openFLACInterleaved:interleaved];
     }
     if (got >= 4 && memcmp(head, "OggS", 4) == 0) {
-        return [self openVorbisInterleaved:interleaved];
+        if ([self openVorbisInterleaved:interleaved]) {
+            return YES;
+        }
+        _streamCursor = 0;
+        return [self openFLACInterleaved:interleaved];
     }
     if (got >= 4 && memcmp(head, "wvpk", 4) == 0) {
         return [self openWavPackInterleaved:interleaved];

@@ -19,6 +19,7 @@
 #import "AudioTrackMetadataInternal.h"
 #import "AudioTrackMetadataTagFixtures.h"
 #import "DSFFixtures.h"
+#import "OggFixtures.h"
 #import "PlatformImage.h"
 #import "VibeTagWriter.h"
 #import "VibeFLACEncoder.h"
@@ -1374,22 +1375,21 @@ static NSURL *EncodeLossless(NSURL *url, AudioFormatID codec, NSInteger depth) {
     }
 }
 
-// FLAC in Ogg carries "fLaC" in its first page. Playback refuses it, so the
-// parse must too, by extension and by content.
-- (void)testFLACInOggIsAFailedParse {
-    NSMutableData *bytes = [NSMutableData dataWithBytes:"OggS" length:4];
-    [bytes increaseLengthBy:24];
-    [bytes appendBytes:"\x7F" "FLAC\x01\x00\x00\x01" "fLaC\x80\x00\x00\x22" length:17];
-    [bytes increaseLengthBy:34];
-    for (NSString *name in @[@"ogg.flac", @"ogg.oga", @"ogg"]) {
-        NSURL *url = [_dir URLByAppendingPathComponent:name];
-        XCTAssertTrue([bytes writeToURL:url atomically:YES]);
+// FLAC in Ogg is lossless FLAC. One that states no length, as an encoder to
+// a pipe leaves it, takes it from the handle.
+- (void)testFLACInOggIsFLACWithOrWithoutALength {
+    NSURL *native = VibeWriteFixture([_dir URLByAppendingPathComponent:@"native.flac"], VibeToneBuffer(66150, 44100, 2, AVAudioPCMFormatInt16), NULL);
+    for (NSNumber *stated in @[@YES, @NO]) {
+        NSURL *url = [_dir URLByAppendingPathComponent:[NSString stringWithFormat:@"stated-%@.oga", stated]];
+        XCTAssertTrue([VibeOggFLAC([NSData dataWithContentsOfURL:native], 255, stated.boolValue, @[]) writeToURL:url atomically:YES]);
         AudioTrackMetadata *metadata = Parse(url, NULL);
-        XCTAssertFalse(metadata.parsedOK, @"%@", name);
-        XCTAssertEqualObjects(metadata.title, name.stringByDeletingPathExtension, @"%@", name);
+        XCTAssertTrue(metadata.parsedOK, @"%@", stated);
+        XCTAssertEqualObjects(metadata.fileType, VibeAudioFileFormatFLAC, @"%@", stated);
+        XCTAssertTrue(metadata.isLossless, @"%@", stated);
+        XCTAssertEqualWithAccuracy(metadata.duration, 1.5, 0.001, @"%@", stated);
+        XCTAssertEqualObjects(metadata.sampleRate, @44100, @"%@", stated);
     }
 }
-
 
 // The parse files every rating the file holds, as stored, and the cache's
 // round trip keeps them.

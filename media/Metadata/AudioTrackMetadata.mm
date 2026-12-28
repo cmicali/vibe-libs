@@ -24,7 +24,7 @@
 #include <sys/stat.h>
 #include <audioproperties.h>
 #include <tpropertymap.h>
-#include <flacfile.h>
+#include <flacproperties.h>
 #include <dsffile.h>
 
 NSNotificationName const AudioTrackMetadataThumbnailDidLoadNotification =
@@ -667,7 +667,7 @@ static NSDictionary<VibeTagField, NSString *> *_Nullable DecodedTexts(NSCoder *c
         }
         // TagLib takes a FLAC's length from STREAMINFO alone, which may leave it
         // unknown (0); the handle's dr_flac finds it from the stream's last frames.
-        if (self.duration == 0 && dynamic_cast<TagLib::FLAC::File *>(file)) {
+        if (self.duration == 0 && dynamic_cast<TagLib::FLAC::Properties *>(file->audioProperties())) {
             AudioFileHandle *handle = [[AudioFileHandle alloc] initForReading:url interleaved:NO
                                                                    interrupted:VibeNeverWaitsForAStream error:NULL];
             if (handle.length > 0) {

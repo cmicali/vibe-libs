@@ -105,7 +105,7 @@ A loader snapshots `AudioLoadingConfiguration`, so a settings change reaches onl
 
 **The fallback opens never wait for a download or read ahead.** Both pass `VibeNeverWaitsForAStream`: CoreAudio's facts open and dr_flac's FLAC-length open (`AudioFileHandle.h`, compared by identity). Against a file a transfer is still writing, the open fails at once, and the facts come once the file is on disk. On a network share the open reads the file directly, as TagLib's parse does.
 
-**TRAP: the TagLib parse must refuse what that open refuses.** TagLib's FLAC sniff takes FLAC in Ogg, which playback refuses. So the wrapper parses no Ogg stream as FLAC (`media/Tags/TagLibAudioFile.mm`). Such a file is a failed parse, not a row that looks playable.
+**TRAP: the TagLib parse must refuse what that open refuses.** TagLib's Ogg FLAC sniff takes the mapping before 1.0, which playback refuses. So the wrapper takes FLAC in Ogg only by its 1.x mapping header (`media/Tags/TagLibAudioFile.mm`). Such a file is a failed parse, not a row that looks playable.
 
 **TRAP: TagLib takes no MPEG frame whose second byte is 0xFF**, which is every Layer I frame with no checksum. It would state a `.mp1` file's facts as none, or as a stray frame's. So a `.mp1` takes its tags from TagLib and its facts from the handle that plays it.
 

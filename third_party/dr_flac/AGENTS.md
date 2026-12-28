@@ -4,7 +4,7 @@ dr_flac from [dr_libs](https://github.com/mackron/dr_libs), upstream commit `dfe
 
 ## Building
 
-`dr_flac.c` is ours, the one implementation unit, with neither stdio nor Ogg. It keeps NEON enabled. The template builds it as dr_mp3's: `-O3` in every configuration, `-w`, and the static analyzer off. Apps include `"dr_flac/dr_flac.h"`, so the template searches `third_party/` itself.
+`dr_flac.c` is ours, the one implementation unit, with no stdio. It includes dr_flac's Ogg reader, which takes FLAC in Ogg of mapping 1.x. It keeps NEON enabled. The template builds it as dr_mp3's: `-O3` in every configuration, `-w`, and the static analyzer off. Apps include `"dr_flac/dr_flac.h"`, so the template searches `third_party/` itself.
 
 ## Fixes of our own
 
@@ -21,6 +21,8 @@ The metadata reader takes the length and seek checks from [upstream](https://git
 Unknown-length streams use `drflac__find_unknown_total_pcm_frame_count` at open. It finds the end of the last valid frame by searching backward from the tail. The search window doubles after a miss. This supplies the nonzero length Vibe's `AudioPlayer` requires and permits bisection seeks. A STREAMINFO allowing no block is not searched.
 
 Rice partition orders above 8 are accepted in decoding, skipping, and the 33-bit side channel. Only the streamable subset limits them (RFC 9639 sections 7 and 9.2.7). The seek fast path keeps its distance at 64 bits. A jump of 2^32 PCM frames or more must not wrap into the current frame.
+
+**An Ogg stream seeks by bisecting its pages** for the last granule position at or before the target. Upstream reads every page from the start. A page that ends no packet has no granule position, and is passed over. A stream whose STREAMINFO states no length takes it from its last page, looked for at the file's tail first. Its first frame's block size places its frames, as a native stream's does. A seek to a damaged or lost frame decodes from the first frame. That frame's page is kept from the open, so a damaged header page does not stop a seek.
 
 Performance changes include CRC-16 eight bytes at a time, NEON and SSE2 f32 conversions that agree with scalar results outside the bit depth, and Vibe's NEON residual decoder. `drflac_read_pcm_frames_f32_planar` writes each channel straight to its own buffer. Separate stereo conversions keep planar reads from slowing interleaved reads. Measurements are in Vibe's `docs/audio-quality.md`.
 

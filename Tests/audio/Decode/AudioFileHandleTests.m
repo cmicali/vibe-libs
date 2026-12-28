@@ -13,6 +13,7 @@
 #import "AudioFileHandle+Debug.h"
 #import "AudioFileFixtures.h"
 #import "NSURL+Emptiness.h"
+#import "OggFixtures.h"
 
 @interface AudioFileHandleTests : XCTestCase
 @property (strong) NSURL *fixtureDirectory;
@@ -109,6 +110,75 @@ static int VibeDescriptorsOpenOn(NSURL *url) {
 }
 
 #pragma mark - Verdicts
+
+// FLAC in Ogg decodes to the native file's samples, and a seek lands where
+// the decode from the start does: with a page a frame, with a frame spread
+// over pages that have no granule position, and with no stated length.
+- (void)testFLACInOggIsTheFLACItHolds {
+    NSError *error = nil;
+    NSURL *folder = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:NULL];
+    [self addTeardownBlock:^{ [NSFileManager.defaultManager removeItemAtURL:folder error:NULL]; }];
+    NSURL *native = VibeWriteFixture([folder URLByAppendingPathComponent:@"native.flac"], VibeToneBuffer(200000, 44100, 2, AVAudioPCMFormatInt16), &error);
+    XCTAssertNotNil(native, @"%@", error);
+    AudioFileHandle *source = [[AudioFileHandle alloc] initForReading:native error:&error];
+    AVAudioPCMBuffer *whole = [[AVAudioPCMBuffer alloc] initWithPCMFormat:source.processingFormat frameCapacity:200000];
+    XCTAssertTrue([source readIntoBuffer:whole error:&error], @"%@", error);
+    for (NSNumber *segments in @[@255, @3]) {
+        for (NSNumber *stated in @[@YES, @NO]) {
+            for (NSString *extension in @[@"oga", @"ogg", @"flac"]) {
+                NSURL *url = [folder URLByAppendingPathComponent:[NSString stringWithFormat:@"%@-%@.%@", segments, stated, extension]];
+                NSData *bytes = VibeOggFLAC([NSData dataWithContentsOfURL:native], segments.unsignedIntegerValue, stated.boolValue, @[]);
+                XCTAssertTrue([bytes writeToURL:url atomically:YES]);
+                NSString *name = url.lastPathComponent;
+                AudioFileHandle *file = [[AudioFileHandle alloc] initForReading:url error:&error];
+                XCTAssertEqualObjects(file.decoderName, @"dr_flac", @"%@: %@", name, error);
+                XCTAssertEqual(file.length, 200000, @"%@", name);
+                if (!file) continue;
+                XCTAssertEqual(file.fileFormat.streamDescription->mFormatID, (UInt32)kAudioFormatFLAC, @"%@", name);
+                AVAudioPCMBuffer *read = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat frameCapacity:200000];
+                for (NSNumber *at in @[@0, @199999, @1, @100000, @4095, @4096, @4097, @150001, @50000]) {
+                    AVAudioFramePosition frame = at.longLongValue;
+                    XCTAssertTrue([file seekToFrame:frame error:&error] && [file readIntoBuffer:read error:&error], @"%@ at %@: %@", name, at, error);
+                    XCTAssertEqual(read.frameLength, (AVAudioFrameCount)(200000 - frame), @"%@ at %@", name, at);
+                    for (int channel = 0; channel < 2; channel++) {
+                        XCTAssertEqual(memcmp(read.floatChannelData[channel], whole.floatChannelData[channel] + frame, read.frameLength * sizeof(float)), 0, @"%@ at %@", name, at);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A page whose checksum fails is lost, and silence takes its frames' place. A
+// seek lands where the decode from the start does, whether the lost page is the
+// first, which only the open reads, or one with audio.
+- (void)testADamagedFLACInOggSeeksAsItPlays {
+    NSError *error = nil;
+    NSURL *native = VibeWriteFixture([self.fixtureDirectory URLByAppendingPathComponent:@"native.flac"], VibeToneBuffer(200000, 44100, 2, AVAudioPCMFormatInt16), &error);
+    XCTAssertNotNil(native, @"%@", error);
+    NSData *intact = VibeOggFLAC([NSData dataWithContentsOfURL:native], 255, YES, @[]);
+    // STREAMINFO's MD5 ends the first page, at 78.
+    for (NSNumber *damaged in @[@78, @(intact.length / 2)]) {
+        NSMutableData *bytes = [intact mutableCopy];
+        ((uint8_t *)bytes.mutableBytes)[damaged.unsignedIntegerValue] ^= 1;
+        NSURL *url = [self.fixtureDirectory URLByAppendingPathComponent:@"damaged.oga"];
+        XCTAssertTrue([bytes writeToURL:url atomically:YES]);
+        AudioFileHandle *file = [[AudioFileHandle alloc] initForReading:url error:&error];
+        XCTAssertNotNil(file, @"%@: %@", damaged, error);
+        if (!file) continue;
+        AVAudioPCMBuffer *whole = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat frameCapacity:200000];
+        XCTAssertTrue([file readIntoBuffer:whole error:&error], @"%@: %@", damaged, error);
+        XCTAssertEqual(whole.frameLength, 200000u, @"%@", damaged);
+        AVAudioPCMBuffer *read = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat frameCapacity:6000];
+        for (AVAudioFramePosition i = 0; i < 200; i++) {
+            const AVAudioFramePosition frame = i * 77777 % 194000;
+            XCTAssertTrue([file seekToFrame:frame error:&error] && [file readIntoBuffer:read error:&error], @"%@ at %lld: %@", damaged, frame, error);
+            XCTAssertEqual(read.frameLength, 6000u, @"%@ at %lld", damaged, frame);
+            XCTAssertEqual(memcmp(read.floatChannelData[0], whole.floatChannelData[0] + frame, read.frameLength * sizeof(float)), 0, @"%@ at %lld", damaged, frame);
+        }
+    }
+}
 
 - (void)testLegacyWavPackInRIFFIsRefused {
     for (uint8_t version = 1; version <= 3; version++) {

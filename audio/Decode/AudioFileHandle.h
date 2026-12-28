@@ -90,7 +90,7 @@ FOUNDATION_EXPORT BOOL (^const VibeNeverWaitsForAStream)(void);
 // Opens CoreAudio's parser alone, with no decoder: the one open every reader
 // of CoreAudio's verdict on a file shares. The reading inits open it for
 // every file the handle's own decoders do not take. So it refuses what
-// playback refuses (FLAC in Ogg). The files they take never open it.
+// playback refuses (a FLAC in Ogg dr_flac refused). The files they take never open it.
 // Only `url` and `parser` answer.
 // `interrupted`, held only while the open runs, is asked whenever one of its
 // waits for a streaming file's bytes would block, and YES fails the open with
