@@ -99,6 +99,8 @@ public:
     int64 GetSize() override { return m_size; }
 
     bool failed() const { return m_failed; }
+    // Fails every read until a seek, as a read that failed does.
+    void latchFailure() { m_failed = true; }
     void clearFailure() { m_failed = false; }
     // Every read fails from here on, without calling the caller's function.
     void detach() { m_read = nullptr; }
@@ -186,6 +188,10 @@ struct VibeAPEDecoder {
     // Up to here, reads deliver silence: the rest of a damaged frame. The SDK
     // already waits at its end, the next frame's start.
     int64_t silenceEnd = 0;
+    // The SDK threw on the caller's thread, so it may hold no worker, or one
+    // that never posts. TRAP: another call into it could crash or wait
+    // forever. Only the close is safe, and every read and seek fails.
+    bool broken = false;
     std::vector<unsigned char> scratch;
 };
 
@@ -372,7 +378,7 @@ static void VibeAPESilence(const VibeAPEDecoder *decoder, float *const *planes, 
 // whose bytes it reads ahead, and a damaged frame's silence runs about 64
 // frames past the frame's end. Within one frame, the code says which it was.
 // A C++ exception, such as an allocation that failed, is
-// APE_ERROR_INSUFFICIENT_MEMORY.
+// APE_ERROR_INSUFFICIENT_MEMORY, as an allocation that failed on the worker is.
 static int VibeAPEGetData(VibeAPEDecoder *decoder, int64_t want, int64_t *retrieved) {
     int64 got = 0;
     int code = APE_ERROR_INSUFFICIENT_MEMORY;
@@ -384,6 +390,7 @@ static int VibeAPEGetData(VibeAPEDecoder *decoder, int64_t want, int64_t *retrie
         code = decoder->decompress->GetData(decoder->scratch.data(), want, &got, &processing);
     } catch (...) {
         got = 0;
+        decoder->broken = true;
     }
     *retrieved = std::max<int64_t>(0, std::min<int64_t>(got, want));
     return code;
@@ -394,9 +401,15 @@ static int VibeAPEGetData(VibeAPEDecoder *decoder, int64_t want, int64_t *retrie
 // bytes do.
 static bool VibeAPESeekSDK(VibeAPEDecoder *decoder, int64_t frame) {
     int code = APE_ERROR_UNDEFINED;
-    try {
-        code = decoder->decompress->Seek(frame);
-    } catch (...) {
+    if (!decoder->broken) {
+        try {
+            code = decoder->decompress->Seek(frame);
+        } catch (...) {
+            decoder->broken = true;
+        }
+    }
+    if (decoder->broken) {
+        decoder->io->latchFailure();
         return false;
     }
     if (decoder->io->failed()) {
@@ -430,10 +443,14 @@ extern "C" int64_t VibeAPEDecoderRead(VibeAPEDecoder *decoder, float *const *pla
         int code = VibeAPEGetData(decoder, want, &retrieved);
         // The end of the file's frame this read was in.
         const int64_t frameEnd = position - position % perFrame + perFrame;
-        if (decoder->io->failed() || code == APE_ERROR_INSUFFICIENT_MEMORY) {
+        if (code == APE_ERROR_INSUFFICIENT_MEMORY) {
+            // An allocation that failed is a failure, never damage. What the
+            // SDK retrieved is its own silence, not the file's audio.
+            decoder->io->latchFailure();
+            *failed = true;
+        } else if (decoder->io->failed()) {
             // The read that failed is the next frame's, or this one's, which
-            // then delivered nothing. What came before it is good. An
-            // allocation that failed is a failure too, never damage.
+            // then delivered nothing. What came before it is good.
             VibeAPEConvert(decoder, decoder->scratch.data(), retrieved, planes, interleaved, got);
             got += retrieved;
             position += retrieved;

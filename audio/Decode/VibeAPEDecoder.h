@@ -62,15 +62,16 @@ int64_t VibeAPEDecoderPosition(const VibeAPEDecoder *decoder);
 // Decodes up to `frames` audio frames as float32: a channel to each plane,
 // or all interleaved in planes[0]. Returns the frames delivered, short only
 // at the end of the audio or of the file's bytes. `*failed` is set when a
-// read failed. The frames before it are still delivered, and the decoder
-// then delivers nothing until a seek. A frame the decoder finds damaged
+// read or an allocation failed. The frames before it are still delivered,
+// and the decoder then delivers nothing until a seek. A frame the decoder finds damaged
 // plays as silence, and the decode goes on from the next one.
 int64_t VibeAPEDecoderRead(VibeAPEDecoder *decoder, float *const *planes, bool interleaved, int64_t frames, bool *failed);
 
 // Moves to `frame`, clamped to the audio. Restarts the decode at the file's
 // frame that holds it, decoding up to it, so it also recovers from a failed
 // read. A seek to where the decoder is, with no failed read, does nothing.
-// false when a read failed.
+// false when a read or an allocation failed. An allocation that failed on
+// the caller's thread is final: every seek after it fails too.
 bool VibeAPEDecoderSeek(VibeAPEDecoder *decoder, int64_t frame);
 
 #ifdef __cplusplus

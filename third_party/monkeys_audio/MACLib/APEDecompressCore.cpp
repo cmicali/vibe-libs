@@ -178,6 +178,13 @@ int CAPEDecompressCore::InitializeDecompressor()
     int nResult = APE_ERROR_UNDEFINED;
     for (int nChannel = 0; nChannel < nChannels; nChannel++)
     {
+        // a try that threw part way keeps the ones it made
+        if (m_aryPredictor[nChannel] != APE_NULL)
+        {
+            nResult = APE_ERROR_SUCCESS;
+            continue;
+        }
+
         if (m_Version.m_nFileVersion >= 3950)
         {
             if (nBitsPerSample < 32)
@@ -249,16 +256,18 @@ int CAPEDecompressCore::DecodeFrame()
             // this is because for a while (from the addition of 32-bit to version 8.50) we would encode the file using int64 values instead of int32 values for a couple things
             if ((m_bInterimMode == false) && (m_pDecompress->GetInfo(IAPEDecompress::APE_INFO_BITS_PER_SAMPLE) == 24))
             {
-                m_bInterimMode = true;
                 for (int z = 0; z < APE_MAXIMUM_CHANNELS; z++)
                 {
                     if (m_aryPredictor[z] != APE_NULL)
                     {
-                        delete m_aryPredictor[z];
+                        // make the new one first, since an allocation that throws must leave the old one
                         m_Version.m_nFlags |= APE_VERSION_FLAG_INTERIM;
-                        m_aryPredictor[z] = new APE::CPredictorDecompressInterim(static_cast<int>(m_pAPEInfo->GetInfo(IAPEInfo::APE_INFO_COMPRESSION_LEVEL)), m_Version, static_cast<int>(m_pAPEInfo->GetInfo(IAPEInfo::APE_INFO_BITS_PER_SAMPLE)));
+                        IPredictorDecompress * pPredictor = new APE::CPredictorDecompressInterim(static_cast<int>(m_pAPEInfo->GetInfo(IAPEInfo::APE_INFO_COMPRESSION_LEVEL)), m_Version, static_cast<int>(m_pAPEInfo->GetInfo(IAPEInfo::APE_INFO_BITS_PER_SAMPLE)));
+                        delete m_aryPredictor[z];
+                        m_aryPredictor[z] = pPredictor;
                     }
                 }
+                m_bInterimMode = true;
                 m_spUnBitArray->FillAndResetBitArray(0, static_cast<int64>(m_nSkipBytes) * 8);
                 continue;
             }
