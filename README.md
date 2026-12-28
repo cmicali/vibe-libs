@@ -30,7 +30,7 @@ The first pieces come from [Vibe](https://github.com/cmicali/vibe). Anything in 
 | `audio/Meter` | Live band levels. |
 | `audio/LoudnessEqualizer` | Loudness equalization: a slow gain that evens out quiet and loud passages, and its limiter. |
 | `audio/Listening` | An EQ, a preamp, headphone crossfeed, and the channel tools, with their settings and response math. |
-| `audio/LoudnessCompensation` | Bass and treble added back at low volume, by the ISO 226:2003 equal-loudness contours. |
+| `audio/LoudnessCompensation` | Bass and treble added back at low volume, by the ISO 226:2023 equal-loudness contours. |
 | `audio/Dither` | TPDF dither to an output's 16- or 24-bit depth. |
 | `audio/EQPresets` | EQ presets: the built-ins, Equalizer APO's parametric text, and a headphone search. |
 | `audio/Decode` | The audio file handle and the decoders it hosts. |

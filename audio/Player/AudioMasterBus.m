@@ -56,9 +56,11 @@ typedef enum {
 // change ramps linearly across one slice, so a drag cannot zipper. Settled at
 // 0 it writes zeros rather than a product, which a NaN would survive.
 static VibeMasterBusVolumeEffect VibeMasterBusApplyVolume(VibeMasterBus *master, AudioBufferList *list,
-                                                          uint32_t channels, UInt32 frames) CA_REALTIME_API {
-    float target = atomic_load_explicit(&master->silent, memory_order_relaxed)
-            ? 0.0f : atomic_load_explicit(&master->volume, memory_order_relaxed);
+                                                          uint32_t channels, UInt32 frames,
+                                                          VibeLoudnessCompensation *compensation) CA_REALTIME_API {
+    float target = atomic_load_explicit(&master->volume, memory_order_relaxed);
+    if (compensation) target = VibeLoudnessCompensationFaderGain(compensation, target);
+    if (atomic_load_explicit(&master->silent, memory_order_relaxed)) target = 0;
     if (atomic_exchange_explicit(&master->volumeSnap, 0, memory_order_acquire)) {
         master->volumeApplied = target;
     }
@@ -169,7 +171,8 @@ static OSStatus VibeMasterBusRenderSlice(VibeMasterBus *master, const AudioTimeS
     if (meter) {
         VibeLevelMeterRender(meter, buffers, channels, frames, &stamp);
     }
-    VibeMasterBusVolumeEffect volume = VibeMasterBusApplyVolume(master, list, channels, frames);
+    VibeMasterBusVolumeEffect volume = VibeMasterBusApplyVolume(master, list, channels, frames,
+                                                                hasCompensation ? compensation : NULL);
     if (hasCompensation) processed |= VibeLoudnessCompensationProtectOutput(compensation, buffers, frames);
     if (hasListening) processed |= VibeListeningStageOutput(listening, buffers, frames);
     atomic_store_explicit(&master->soundEffectsProcessing, status == noErr && (pitched || processed), memory_order_relaxed);

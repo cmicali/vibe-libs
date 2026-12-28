@@ -620,21 +620,6 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     VibeLoudnessEqualizerSetEnabled(loudness, enabled);
 }
 
-// How far below the reference level the music plays: the fader's cube law in
-// dB, and the device's own volume. 0 with the setting off.
-- (double)loudnessCompensationAttenuationOnQueue {
-    os_unfair_lock_lock(&_stateLock);
-    BOOL enabled = _loudnessCompensation;
-    os_unfair_lock_unlock(&_stateLock);
-    if (!enabled) {
-        return 0;
-    }
-    float volume = self.volume;
-    double attenuation = (volume > 0 ? -60.0 * log10(volume) : kVibeLoudnessCompensationMaxAttenuationDB)
-            - _deviceVolumeDecibels;
-    return MIN(MAX(attenuation, 0), kVibeLoudnessCompensationMaxAttenuationDB);
-}
-
 - (void)applyLoudnessCompensationOnQueue {
     AVAudioFormat *format = _masterFormat;
 #if TARGET_OS_OSX
@@ -654,11 +639,16 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
     if (!allowed) {
         return;
     }
-    double attenuation = [self loudnessCompensationAttenuationOnQueue];
+    os_unfair_lock_lock(&_stateLock);
+    double strength = _loudnessCompensationStrength;
+    os_unfair_lock_unlock(&_stateLock);
+    // The bus's own gain, so the paired ramp matches the fader exactly.
+    float gain = atomic_load_explicit(&_masterBus->volume, memory_order_relaxed);
+    double deviceCut = MAX(0, -_deviceVolumeDecibels);
     // Built at the first attenuation, and kept at full volume or off, so the
     // change fades out.
     if (!compensation) {
-        if (attenuation == 0) {
+        if (strength == 0 || (gain == 1 && deviceCut == 0)) {
             return;
         }
         compensation = VibeLoudnessCompensationCreate(channels, format.sampleRate);
@@ -668,8 +658,7 @@ static const NSTimeInterval kSlowOutputStartLogThresholdSeconds = 0.25;
         }
         atomic_store_explicit(&_masterBus->compensation, compensation, memory_order_release);
     }
-    if (attenuation != VibeLoudnessCompensationAttenuationDB(compensation)
-            && !VibeLoudnessCompensationSetAttenuation(compensation, attenuation)) {
+    if (!VibeLoudnessCompensationSetPlayerVolume(compensation, gain, deviceCut, strength)) {
         LogError(@"AudioPlayer: no loudness compensation filters; the last ones play on");
     }
 }
@@ -959,9 +948,10 @@ static NSArray<NSNumber *> *VibePathResponse(double rate, double (^gainDB)(doubl
     }
     NSDictionary *compensationStage = @{
         @"stage": @"loudnessCompensation", @"present": @(compensation != NULL),
-        @"enabled": @(self.loudnessCompensation),
+        @"enabled": @(self.loudnessCompensationStrength > 0),
         @"engaged": @(compensation && VibeLoudnessCompensationEngaged(compensation)),
         @"attenuationDB": @(compensation ? VibeLoudnessCompensationAttenuationDB(compensation) : 0),
+        @"headroomDB": @(compensation ? VibeLoudnessCompensationHeadroomDB(compensation) : 0),
         @"bassBoostDB": @(bass),
         @"deviceVolumeDB": @(_deviceVolumeDecibels),
         @"sampleRate": @(compensation ? VibeLoudnessCompensationSampleRate(compensation) : 0),

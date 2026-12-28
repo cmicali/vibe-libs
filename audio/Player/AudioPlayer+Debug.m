@@ -160,6 +160,7 @@ static BOOL VibeDebugSilentOutput;
                    @"loudnessCompensationEngaged": compensation[@"engaged"],
                    @"loudnessCompensationRenders": compensation[@"renders"],
                    @"loudnessCompensationAttenuation": compensation[@"attenuationDB"],
+                   @"loudnessCompensationHeadroom": compensation[@"headroomDB"],
                    @"loudnessCompensationBassBoost": compensation[@"bassBoostDB"],
                    @"dither": dither[@"enabled"],
                    @"ditherBits": dither[@"bits"],

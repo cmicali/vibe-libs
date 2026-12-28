@@ -50,12 +50,12 @@ extern NSString *const kVibeSpeakerLayoutSurround51;
 @property (nonatomic) BOOL loudnessEqualization;
 
 // Loudness compensation (audio/LoudnessCompensation): bass and treble added
-// back as the volume falls, by ISO 226:2003. NO by default. The level is the
+// back as the volume falls, by ISO 226:2023. The level is the
 // volume's fader in dB plus the device's volume when it has a control. At
-// full volume it touches no sample, and a volume change crossfades over
-// 10 ms. Under bit-perfect output it is out of the path, as pitch is, and the
-// setting is kept for later.
-@property (nonatomic) BOOL loudnessCompensation;
+// full volume it touches no sample. Bit-perfect output holds the setting.
+// The strength is the fraction of the correction and its 12 dB ceiling, from
+// 0 (off, the default) to 1.
+@property (nonatomic) double loudnessCompensationStrength;
 
 // TPDF dither (audio/Dither) to the bound output's 16- or 24-bit depth, as
 // the last stage. NO by default. macOS only: iOS passes through. A float or
