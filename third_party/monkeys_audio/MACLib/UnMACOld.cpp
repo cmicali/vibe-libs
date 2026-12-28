@@ -3,6 +3,7 @@
 
 #include "APEInfo.h"
 #include "UnMACOld.h"
+#include <new>
 #include "Prepare.h"
 #include "APEDecompressCoreOld.h"
 #include "CRC.h"
@@ -201,6 +202,12 @@ intn CUnMACOld::DecompressFrame(unsigned char * pOutputData, int32 nFrameIndex, 
     {
         if (pErrorCode)
             *pErrorCode = static_cast<int>(nErrorCode);
+        return -1; // error state
+    }
+    catch (const std::bad_alloc &)
+    {
+        if (pErrorCode)
+            *pErrorCode = APE_ERROR_INSUFFICIENT_MEMORY;
         return -1; // error state
     }
     catch (...)

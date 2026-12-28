@@ -4,6 +4,7 @@
 #include "APEInfo.h"
 #include "FloatTransform.h"
 #include "GlobalFunctions.h"
+#include <new>
 
 namespace APE
 {
@@ -97,7 +98,9 @@ int CAPEDecompress::InitializeDecompressor()
         if (nErrorCode != APE_ERROR_SUCCESS)
             return nErrorCode;
 
-        m_spAPEDecompressCore[i]->Start();
+        // without its thread, a wait for the worker would never end
+        if (!m_spAPEDecompressCore[i]->Start())
+            throw std::bad_alloc();
     }
 
     // seek to the beginning

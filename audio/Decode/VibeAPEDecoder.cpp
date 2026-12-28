@@ -412,6 +412,10 @@ static bool VibeAPESeekSDK(VibeAPEDecoder *decoder, int64_t frame) {
         decoder->io->latchFailure();
         return false;
     }
+    if (code == APE_ERROR_INSUFFICIENT_MEMORY) {
+        // The old decoder decodes a frame as it seeks.
+        decoder->io->latchFailure();
+    }
     if (decoder->io->failed()) {
         return false;
     }

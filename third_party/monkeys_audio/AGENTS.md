@@ -6,7 +6,7 @@ The decoding half of the [Monkey's Audio](https://monkeysaudio.com) SDK 13.73 (`
 
 `MACLib/` holds the SDK's `Source/MACLib/` decode files, its `Old/` decoder for files older than 3.99, and the `Source/Shared/` files they need, all in one folder. It leaves out the encoder (`APECompress*.cpp` and `BitArray.cpp`), the WAV reader, the console tool, the DLL, the GUI, and everything Windows-only. It keeps the NEON filter, `NNFilterNeon.cpp`, which Apple silicon runs, and the SSE and AVX filters, which compile to nothing on arm64 and to SSE2 alone on x86_64. AltiVec and RISC-V are left out. `APECompress.h`, `BitArray.h`, `MACProgressHelper.h`, and `WAVInputSource.h` are there only because decode files include them.
 
-Eight edits. The files keep upstream's CRLF line ends.
+Ten edits. The files keep upstream's CRLF line ends.
 
 - **The folder is flat.** The SDK's `Source/Shared/` and `Source/MACLib/Old/` files sit beside `Source/MACLib/`'s, so every quoted include finds its header beside the file, and no search path is needed.
 - So three includes of `"Old/X.h"` lost the `Old/`: in `MACLib.cpp`, `APEDecompressCore.cpp`, and `UnBitArrayBase.cpp`.
@@ -16,6 +16,8 @@ Eight edits. The files keep upstream's CRLF line ends.
 - `APEDecompressCore.cpp` keeps its predictors valid when an allocation throws, since the worker now goes on after one. The 24-bit retry makes each new predictor before it deletes the old one, and sets `m_bInterimMode` once all are made. `InitializeDecompressor` keeps the predictors an earlier try made.
 - `APEDecompress.cpp`'s `GetData` keeps a frame's own error when scheduling the next frame fails too. The next frame's error hid it, as at the end of a file cut short, and the frame's silence passed for audio.
 - `NNFilter.cpp`'s constructor throws `std::bad_alloc` when `AllocateAligned` gives no memory, and includes `<new>`. It kept the null buffer, and `Flush` wrote to it.
+- `Thread.cpp`'s `Start` returns false when `pthread_create` fails, and `APEDecompress.cpp` then throws `std::bad_alloc`, and includes `<new>`. The read waited forever for a worker that never ran.
+- `AntiPredictorExtraHighOld.cpp` throws `std::bad_alloc` when either `calloc` fails, where it wrote to null. `UnMACOld.cpp` reports `std::bad_alloc` as a failed allocation, not as damage. Both include `<new>`.
 
 ## Building
 
@@ -81,7 +83,7 @@ xcrun clang++ -std=c++11 -O2 -DPLATFORM_APPLE -w -I Source/MACLib -I Source/Shar
 
 ## Updating
 
-Copy the same files from the new SDK, flatten them into `MACLib/` again, and re-apply the eight edits, unless the new SDK already makes `m_bExit` atomic or catches what its worker throws. Let the linker report anything new. Diff `MACLib.cpp`'s `CreateIAPEDecompressCore` against `VibeAPEDecoderOpen`'s version check. Then run this repo's `make test`, whose `AudioFileHandleAPETests` decode every level and width bit for bit, and whose `AudioFileHandleFuzzAPETests` and streaming tests read the fixtures through it.
+Copy the same files from the new SDK, flatten them into `MACLib/` again, and re-apply the ten edits, unless the new SDK already makes `m_bExit` atomic or catches what its worker throws. Let the linker report anything new. Diff `MACLib.cpp`'s `CreateIAPEDecompressCore` against `VibeAPEDecoderOpen`'s version check. Then run this repo's `make test`, whose `AudioFileHandleAPETests` decode every level and width bit for bit, and whose `AudioFileHandleFuzzAPETests` and streaming tests read the fixtures through it.
 
 ## License
 

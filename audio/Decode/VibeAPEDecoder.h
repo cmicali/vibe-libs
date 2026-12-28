@@ -70,8 +70,9 @@ int64_t VibeAPEDecoderRead(VibeAPEDecoder *decoder, float *const *planes, bool i
 // Moves to `frame`, clamped to the audio. Restarts the decode at the file's
 // frame that holds it, decoding up to it, so it also recovers from a failed
 // read. A seek to where the decoder is, with no failed read, does nothing.
-// false when a read or an allocation failed. An allocation that failed on
-// the caller's thread is final: every seek after it fails too.
+// false when a read or an allocation failed. One the SDK lets escape on the
+// caller's thread, such as one for its worker, is final: every seek after it
+// fails too.
 bool VibeAPEDecoderSeek(VibeAPEDecoder *decoder, int64_t frame);
 
 #ifdef __cplusplus
