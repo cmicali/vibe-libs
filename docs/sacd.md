@@ -31,6 +31,8 @@ Every parser reads its file as hostile.
 `AudioPlayer.dopOutput` sends a stereo DSD file to a bit-perfect device as DoP: 16 DSD bits and a marker byte in each 24-bit sample, at a sixteenth of the DSD rate. It is off by default. A device does not say whether it takes DoP, and one that does not plays faint noise.
 
 - `AudioFileHandle.deliversDoP` makes the reads deliver DoP. The player sets it before it counts a frame of the file.
+- **TRAP: a handle a decoder may have read never changes to or from DoP.** A read in flight cannot be stopped, and the change moves the handle's cursor and formats under it. So a switch opens the playing track again at its position, and a parked handle that was queued is opened again.
+- **The device's own format decides.** A device can offer a format and then not take it. After each prepare the player reads the physical format back. The file plays as PCM unless that format has the DoP rate and carries 24 bits (`VibePhysicalFormatCarriesDoP`). A change of device checks it again.
 - The master bus then skips every stage after the mix. `VibeDoPRestamp` keeps the markers in turn and replaces any frame that a gain or a gap touched with DSD silence.
 - Every fade is a cut. The player's volume, the file gain, and the meter do nothing.
 - DoP and PCM never splice, and the output stops between them.

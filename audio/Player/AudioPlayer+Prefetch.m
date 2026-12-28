@@ -52,7 +52,8 @@
 #if TARGET_OS_OSX
     // DoP and PCM never share a splice. A successor that wants what the
     // current file has takes it here, before anything reads it.
-    if ([self wantsDoPOnQueueForFile:_prefetchedFile] != _file.deliversDoP) {
+    if ([self wantsDoPOnQueueForFile:_prefetchedFile] != _file.deliversDoP
+            || (_prefetchedFileWasQueued && _prefetchedFile.deliversDoP != _file.deliversDoP)) {
         return;
     }
     _prefetchedFile.deliversDoP = _file.deliversDoP;
@@ -80,6 +81,7 @@
     _successorTrack = _prefetchedTrack;
     _successorRequestIdentifier = _prefetchedRequestIdentifier;
     _successorFile = _prefetchedFile;
+    _prefetchedFileWasQueued = YES;
     [self setSuccessorArmedForUI:YES];
 }
 
@@ -224,6 +226,7 @@
     _prefetchOpenToken = nil;
     _prefetchedKey = nil;
     _prefetchedFile = nil;
+    _prefetchedFileWasQueued = NO;
     _prefetchedTrack = nil;
     _prefetchedRequestIdentifier = 0;
 }

@@ -11,8 +11,14 @@
 #import "DSFFixtures.h"
 #import "VibeDoP.h"
 
+#import <objc/runtime.h>
+
 static const double kDoPRate = 176400;
 static const NSUInteger kDoPFrames = 44100; // a quarter second
+
+@interface AudioPlayer (DoPTests)
+- (BOOL)rebindOutputOnQueueToDevice:(AudioDeviceID)deviceID;
+@end
 
 @interface AudioPlayerDoPTests : AudioPlayerCodedTestCase
 @end
@@ -170,16 +176,66 @@ static const NSUInteger kDoPFrames = 44100; // a quarter second
     [self playTrack:[VibeTestTrack withURL:_dsf[1]]];
     [self render:8192];
     XCTAssertFalse(self.busCarriesDoP);
+    AudioFileHandle *before = [self onQueue:@"file"];
     _player.dopOutput = YES;
-    [_player runSyncOnQueue:^{}];
+    [self settleUntil:^BOOL { return [self count:@"start"] == 2; }];
     XCTAssertTrue(self.busCarriesDoP);
+    // A decoder may still be reading the old handle, so that one is left as it was.
+    XCTAssertNotEqual([self onQueue:@"file"], before);
+    XCTAssertFalse(before.deliversDoP);
     XCTAssertEqualWithAccuracy(_player.position, 8192 / kDoPRate, 0.002);
     [_capture setLength:0];
     [self render:4096];
     [self assertCaptureContains:[self bitsOf:1 from:8600 count:3000] in:@"after the switch"];
+    before = [self onQueue:@"file"];
+    [_player pause];
+    [self settleUntil:^BOOL { return [self count:@"pause"] == 1; }];
     [_player setBitPerfectOutput:NO exclusiveOutput:NO enableFX:NO allowAnyDevice:NO];
-    [_player runSyncOnQueue:^{}];
+    [self settleUntil:^BOOL { return [self count:@"start"] == 3; }];
     XCTAssertFalse(self.busCarriesDoP);
+    XCTAssertTrue(before.deliversDoP);
+    XCTAssertEqual([[self onQueue:@"state"] integerValue], VibePlayerStatePaused);
+}
+
+// A device can offer 24 bits at the rate and then not take them. The file
+// plays as PCM, at a play and when the device changes under it.
+- (void)testAnOutputThatDoesNotCarryDoPGetsPCM {
+    __block _Atomic bool carries = false;
+    Method method = class_getInstanceMethod(AudioPlayer.class, @selector(outputCarriesDoPOnQueueForFile:));
+    IMP original = method_getImplementation(method);
+    IMP refusing = imp_implementationWithBlock(^BOOL(AudioPlayer *player, AudioFileHandle *file) { return carries; });
+    method_setImplementation(method, refusing);
+    [self makePlayerAt:kDoPRate dop:YES];
+    [self playTrack:[VibeTestTrack withURL:_dsf[1]]];
+    XCTAssertFalse(self.busCarriesDoP);
+    XCTAssertFalse([(AudioFileHandle *)[self onQueue:@"file"] deliversDoP]);
+    carries = true;
+    [self playTrack:[VibeTestTrack withURL:_dsf[2]]];
+    XCTAssertTrue(self.busCarriesDoP);
+    carries = false;
+    NSUInteger started = [self count:@"start"];
+    [_player runSyncOnQueue:^{ [self->_player rebindOutputOnQueueToDevice:kAudioObjectUnknown]; }];
+    [self settleUntil:^BOOL { return [self count:@"start"] == started + 1; }];
+    XCTAssertFalse(self.busCarriesDoP);
+    XCTAssertFalse([(AudioFileHandle *)[self onQueue:@"file"] deliversDoP]);
+    [_player debugShutdown];
+    method_setImplementation(method, original);
+    imp_removeBlock(refusing);
+}
+
+// A repeated DSD track parked and queued as PCM is not turned to DoP when it
+// plays: its decoder may be inside it. It opens again.
+- (void)testAQueuedParkOpensAgainToChange {
+    [self makePlayerAt:kDoPRate dop:NO];
+    [self playTrack:[VibeTestTrack withURL:_dsf[1]]];
+    [self queueTrack:[VibeTestTrack withURL:_dsf[1]]];
+    AudioFileHandle *parked = [self onQueue:@"prefetchedFile"];
+    XCTAssertNotNil(parked);
+    _player.dopOutput = YES;
+    [self settleUntil:^BOOL { return [self count:@"start"] == 2; }];
+    XCTAssertTrue(self.busCarriesDoP);
+    XCTAssertNotEqual([self onQueue:@"file"], parked);
+    XCTAssertFalse(parked.deliversDoP);
 }
 
 @end

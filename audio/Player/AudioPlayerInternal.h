@@ -182,6 +182,7 @@ static inline int64_t VibeTrackEndFrameInFile(id<VibePlayableItem> track, AudioF
     // track's sourceKey, so another window of the same file is another park.
     NSString                *_prefetchedKey;
     AudioFileHandle             *_prefetchedFile;
+    BOOL                    _prefetchedFileWasQueued; // a decoder may have read it, so it no longer changes to or from DoP
     id<VibePlayableItem>    _prefetchedTrack;
     uint64_t                _prefetchedRequestIdentifier; // the request identifier of _prefetchedTrack
     uint64_t                _prefetchGeneration;
@@ -318,6 +319,10 @@ static inline int64_t VibeTrackEndFrameInFile(id<VibePlayableItem> track, AudioF
 // A new voice for the current file at `position`, the old one retiring beside
 // it; requires a current voice and file.
 - (void)revoiceOnQueueAtPosition:(NSTimeInterval)position;
+// Paused with no voice or file, the position held, and the open that takes
+// the track up again from there.
+- (void)publishPausedWithoutVoiceOnQueueAtSeconds:(NSTimeInterval)seconds;
+- (void)replayCurrentTrackOnQueuePaused:(BOOL)paused;
 - (void)applyOverlayOnQueueForTrack:(id<VibePlayableItem>)track voice:(VibeVoiceID)voice
                              start:(double)start baseFrames:(uint64_t)base;
 

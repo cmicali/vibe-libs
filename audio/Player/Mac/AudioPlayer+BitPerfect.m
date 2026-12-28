@@ -195,32 +195,33 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
     BOOL dop = [self wantsDoPOnQueueForFile:file];
     file.deliversDoP = dop;
     [self setBusCarriesDoPOnQueue:dop];
-    if (!dop || [self masterBusFormatOnQueue].sampleRate == file.processingFormat.sampleRate) {
+    if (!dop) {
         return;
     }
-    // The device may refuse the rate it offers. DoP converted to another is
-    // noise, so the file then plays as PCM.
+    // The device may refuse a format it offers. DoP at another rate or in
+    // fewer bits is noise, so the file then plays as PCM.
     [self followSongChannelsOnQueueForFile:file];
     [self prepareOutputOnQueueForFile:file];
-    if ([self masterBusFormatOnQueue].sampleRate != file.processingFormat.sampleRate) {
-        LogWarn(@"bit-perfect: the device did not take %.0f Hz for DoP", file.processingFormat.sampleRate);
+    if (![self outputCarriesDoPOnQueueForFile:file]) {
+        LogWarn(@"bit-perfect: the device did not take %.0f Hz at 24 bits for DoP", file.processingFormat.sampleRate);
         file.deliversDoP = NO;
         [self setBusCarriesDoPOnQueue:NO];
     }
 }
 
-- (void)followDoPOnQueueForCurrentFileAtPosition:(NSTimeInterval)position {
-    AudioFileHandle *file = _file;
-    if (file.deliversDoP == [self wantsDoPOnQueueForFile:file]) {
-        return;
+- (BOOL)outputCarriesDoPOnQueueForFile:(AudioFileHandle *)file {
+    double rate = file.processingFormat.sampleRate;
+    if ([self masterBusFormatOnQueue].sampleRate != rate) {
+        return NO;
     }
-    [self retireVoiceOnQueue:[self unpublishVoiceOnQueue] milliseconds:0];
-    [self followDoPOnQueueForFile:file];
-    _currentFileGain = [self fileGainOfItem:self.currentTrack inFile:file];
-    os_unfair_lock_lock(&_stateLock);
-    _window = VibeTrackWindowInFile(self.currentTrack, file, NULL);
-    os_unfair_lock_unlock(&_stateLock);
-    [self revoiceOnQueueAtPosition:position];
+#if DEBUG
+    if (_manualPump) {
+        return YES;
+    }
+#endif
+    // What the device has now, not what it was asked for.
+    AudioStreamBasicDescription physical = {0};
+    return [CoreAudioUtil readPhysicalFormat:&physical forStream:_preparedStreamID] && VibePhysicalFormatCarriesDoP(physical, rate);
 }
 
 - (void)prepareOutputOnQueueForFile:(AudioFileHandle *)file {

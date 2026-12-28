@@ -797,9 +797,18 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
             [self sendDelegateError:error];
             return NO;
         }
-        [self followDoPOnQueueForCurrentFileAtPosition:intent.position];
-        if (_bitPerfectWanted) {
+        BOOL dop = [self wantsDoPOnQueueForFile:file];
+        if (_bitPerfectWanted && dop == file.deliversDoP) {
             [self prepareOutputOnQueueForFile:file];
+        }
+        if (dop != file.deliversDoP || (dop && ![self outputCarriesDoPOnQueueForFile:file])) {
+            // TRAP: a decoder may still be inside a read of this handle, and
+            // changing what it delivers moves its cursor and formats. So the
+            // track opens again, and the settlement sets the new handle.
+            [self retireVoiceOnQueue:[self unpublishVoiceOnQueue] milliseconds:0];
+            [self publishPausedWithoutVoiceOnQueueAtSeconds:intent.position];
+            [self replayCurrentTrackOnQueuePaused:intent.paused];
+            return YES;
         }
         // The source segment follows the mode and the file's format; a
         // rebuild kills the current voice and the reconcile starts it again

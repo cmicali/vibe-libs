@@ -383,8 +383,13 @@ submittedPlayIdentifier:(uint64_t)submittedPlayIdentifier {
     // one the voice retiring over a crossfade may still read: a contiguous cue
     // row is queued whatever the crossfade, the retire keeps a crossfade's
     // reads going, and two voices on one handle move each other's cursor. It
-    // opens its own, and the settlement drops the park.
-    if (_prefetchedFile && [key isEqualToString:_prefetchedKey]
+    // opens its own, and the settlement drops the park. Nor one a decoder may
+    // have read that the settlement could change to or from DoP.
+    BOOL parkMayChangeDoP = NO;
+#if TARGET_OS_OSX
+    parkMayChangeDoP = _prefetchedFileWasQueued && (_prefetchedFile.deliversDoP || [self wantsDoPOnQueueForFile:_prefetchedFile]);
+#endif
+    if (_prefetchedFile && !parkMayChangeDoP && [key isEqualToString:_prefetchedKey]
             && !(parkIsQueued && _incomingFadeMilliseconds > kFadeDurationMilliseconds)) {
         AudioFileHandle *prefetchedFile = _prefetchedFile;
         [self clearPrefetchOnQueue];
@@ -754,7 +759,7 @@ submittedPlayIdentifier:(uint64_t)submittedPlayIdentifier {
         return;
     }
     if (_stalled && self.currentTrack) {
-        [self replayStalledTrackOnQueue];
+        [self replayCurrentTrackOnQueuePaused:NO];
         return;
     }
     if (_state != VibePlayerStatePaused || !_voice) {
@@ -787,19 +792,19 @@ submittedPlayIdentifier:(uint64_t)submittedPlayIdentifier {
     });
 }
 
-// A stall's park: the stream's claim went with its last reader, so the
-// ordinary play path opens, and fetches, the track afresh from here. TRAP:
-// in this queue turn, under an identity minted only while the stalled play
+// From a park with no voice or file, a stall's or a change to or from DoP:
+// the ordinary play path opens, and fetches, the track afresh from here. TRAP:
+// in this queue turn, under an identity minted only while the parked play
 // is still the newest submitted. playTrack: would queue the replay behind a
 // stop or play submitted after the resume, and the replay would then undo
 // it; a play already submitted is queued behind this turn and replaces it.
-- (void)replayStalledTrackOnQueue {
+- (void)replayCurrentTrackOnQueuePaused:(BOOL)paused {
     id<VibePlayableItem> track = self.currentTrack;
     NSTimeInterval position = self.position;
     os_unfair_lock_lock(&_stateLock);
     BOOL newest = _activeSubmittedPlayIdentifier != 0 && _activeSubmittedPlayIdentifier == _nextSubmittedPlayIdentifier;
     uint64_t submittedAt = 0;
-    uint64_t submittedPlayIdentifier = newest ? [self mintSubmittedPlayLockedForTrack:track position:position paused:NO
+    uint64_t submittedPlayIdentifier = newest ? [self mintSubmittedPlayLockedForTrack:track position:position paused:paused
                                                                           submittedAt:&submittedAt] : 0;
     os_unfair_lock_unlock(&_stateLock);
     if (!newest) {
@@ -808,7 +813,7 @@ submittedPlayIdentifier:(uint64_t)submittedPlayIdentifier {
     _replaySubmittedPlayIdentifier = submittedPlayIdentifier;
     _replayRequestIdentifier = _currentRequestIdentifier;
     [self noteAdmittedPlay:submittedPlayIdentifier submittedAt:submittedAt];
-    [self playOnQueue:track intent:VibePendingPlaybackIntentMake(position, NO) declick:YES
+    [self playOnQueue:track intent:VibePendingPlaybackIntentMake(position, paused) declick:YES
             submittedPlayIdentifier:submittedPlayIdentifier];
 }
 

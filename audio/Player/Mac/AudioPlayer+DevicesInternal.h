@@ -202,9 +202,9 @@ static const NSTimeInterval kDeviceReadWaitSeconds = 0.5;
 // Before anything counts the file's frames: decides whether it plays as DoP,
 // and sets the file and the bus to match. Nothing may be reading the file.
 - (void)followDoPOnQueueForFile:(AudioFileHandle *)file;
-// The same for the playing file, over a stopped output: its voice starts
-// again at `position` when the answer changed.
-- (void)followDoPOnQueueForCurrentFileAtPosition:(NSTimeInterval)position;
+// Whether the prepared output takes the file's DoP unchanged: its rate, and
+// the device's physical format as it reads now.
+- (BOOL)outputCarriesDoPOnQueueForFile:(AudioFileHandle *)file;
 - (BOOL)wantsDoPOnQueueForFile:(AudioFileHandle *)file;
 
 // Hogs the bit-perfect device (the requested one, or a switch's destination)
