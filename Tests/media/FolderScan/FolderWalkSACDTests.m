@@ -10,6 +10,11 @@
 #import "DSTFixtures.h"
 #import "FolderWalkInternal.h"
 #import "VibePlaylistEntry.h"
+#import "VibePlaylistFile.h"
+
+#import <objc/runtime.h>
+
+#include <sys/stat.h>
 
 @interface FolderWalkSACDTests : XCTestCase
 @end
@@ -34,6 +39,46 @@
         XCTAssertEqualObjects([entries valueForKey:@"cueEnd"], (@[@10, @25, @30]));
         XCTAssertEqualObjects([entries valueForKey:@"cueTrackNumber"], (@[@1, @2, @3]));
     }
+    [NSFileManager.defaultManager removeItemAtURL:folder error:NULL];
+}
+
+- (NSArray<VibePlaylistEntry *> *)scan:(NSURL *)folder policy:(VibeFolderScanReadPolicy)policy {
+    NSMutableArray<VibePlaylistEntry *> *entries = [NSMutableArray array];
+    XCTestExpectation *done = [self expectationWithDescription:@"scanned"];
+    [FolderWalk scanRoots:@[folder] readPolicy:policy progress:[NSProgress progressWithTotalUnitCount:-1]
+                    batch:^(NSArray<VibePlaylistEntry *> *batch) { [entries addObjectsFromArray:batch]; }
+               completion:^(NSArray<NSNumber *> *verdicts, NSArray<NSArray<NSError *> *> *failures) { [done fulfill]; }];
+    [self waitForExpectations:@[done] timeout:VIBE_TEST_HANG_TIMEOUT];
+    return entries;
+}
+
+// Under None no image is opened, so an .iso is an entry whatever it holds. A
+// pipe is never waited on, and is no entry, under either policy.
+- (void)testAScanThatReadsNothingOpensNoImageAndNoScanWaitsOnAPipe {
+    NSURL *folder = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString] isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:NULL];
+    [[NSMutableData dataWithLength:2000000] writeToURL:[folder URLByAppendingPathComponent:@"installer.iso"] atomically:NO];
+    XCTAssertEqual(mkfifo([folder URLByAppendingPathComponent:@"pipe.iso"].fileSystemRepresentation, 0600), 0);
+    XCTAssertFalse([VibePlaylistFile isSACDImageAtURL:[folder URLByAppendingPathComponent:@"pipe.iso"]]);
+
+    __block _Atomic int opened = 0;
+    Method probe = class_getClassMethod(VibePlaylistFile.class, @selector(isSACDImageAtURL:));
+    IMP original = method_getImplementation(probe);
+    IMP counting = imp_implementationWithBlock(^BOOL(Class self_, NSURL *url) {
+        opened++;
+        return ((BOOL (*)(Class, SEL, NSURL *))original)(self_, @selector(isSACDImageAtURL:), url);
+    });
+    method_setImplementation(probe, counting);
+    NSArray<VibePlaylistEntry *> *unread = [self scan:folder policy:VibeFolderScanReadPolicyNone];
+    const int openedByNone = opened;
+    NSArray<VibePlaylistEntry *> *read = [self scan:folder policy:VibeFolderScanReadPolicyLocal];
+    method_setImplementation(probe, original);
+    imp_removeBlock(counting);
+
+    XCTAssertEqual(openedByNone, 0);
+    XCTAssertEqualObjects([unread valueForKeyPath:@"url.lastPathComponent"], @[@"installer.iso"]);
+    XCTAssertGreaterThan((int)opened, 0);
+    XCTAssertEqual(read.count, 0u);
     [NSFileManager.defaultManager removeItemAtURL:folder error:NULL];
 }
 

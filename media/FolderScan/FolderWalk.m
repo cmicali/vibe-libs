@@ -325,7 +325,7 @@ static void VibeCloseListedDirectories(NSMutableArray<NSMutableArray<NSURL *> *>
 // so the walked-directories handler gets each folder's best file for free.
 // Only directories with playable audio are reported.
 static BOOL VibeWalkTree(NSURL *dir, VibeFolderOpenSort sort, NSProgress *progress, BOOL byDirectory,
-                         BOOL skipsUnfetched, NSMutableArray<NSError *> *failures,
+                         BOOL skipsUnfetched, BOOL readsFiles, NSMutableArray<NSError *> *failures,
                          void (^listed)(NSMutableArray<NSURL *> *files)) {
 
     NSMutableArray<NSURL*> *results = byDirectory ? nil : [[NSMutableArray alloc] init];
@@ -445,7 +445,7 @@ static BOOL VibeWalkTree(NSURL *dir, VibeFolderOpenSort sort, NSProgress *progre
                 }
             }
             NSString *extension = path.pathExtension.lowercaseString;
-            BOOL isAudio = [supported containsObject:extension] && !VibeIsOtherDiscImage(url, extension);
+            BOOL isAudio = [supported containsObject:extension] && !(readsFiles && VibeIsOtherDiscImage(url, extension));
             BOOL empty = NO;
             if (isAudio || isLink.boolValue) {
                 // A dangling link is dropped, or it would stay an unplayable entry.
@@ -783,7 +783,7 @@ static NSUInteger VibeEarlyFirstWalkEntry(NSArray<NSURL *> *urls, VibeURLOrder o
 static BOOL VibeEmitExpandedDirectory(NSURL *dir, VibeFolderOpenSort sort, NSProgress *_Nullable progress,
                                       VibeEntriesSink emit) {
     __block NSMutableArray<NSURL *> *listed = nil;
-    BOOL walked = VibeWalkTree(dir, sort, progress, NO, NO, nil, ^(NSMutableArray<NSURL *> *files) {
+    BOOL walked = VibeWalkTree(dir, sort, progress, NO, NO, YES, nil, ^(NSMutableArray<NSURL *> *files) {
         listed = files;
     });
     if (!walked) {
@@ -813,7 +813,7 @@ static BOOL VibeEmitExpandedDirectory(NSURL *dir, VibeFolderOpenSort sort, NSPro
 
 + (NSArray<NSURL *> *)listingOfDirectory:(NSURL *)dir sortedBy:(VibeFolderOpenSort)sort {
     __block NSMutableArray<NSURL *> *listed = nil;
-    VibeWalkTree(dir, sort, nil, NO, NO, nil, ^(NSMutableArray<NSURL *> *files) {
+    VibeWalkTree(dir, sort, nil, NO, NO, YES, nil, ^(NSMutableArray<NSURL *> *files) {
         listed = files;
     });
     return listed ?: [NSMutableArray array];
@@ -1047,7 +1047,7 @@ const NSUInteger VibeFolderScanBatchLimit = 256;
         VibeWithoutMaterializing(@"a scan", ^{ for (NSURL *root in roots) {
             NSMutableArray<NSError *> *failures = [NSMutableArray array];
             if (!progress.isCancelled) {
-                VibeWalkTree(root, VibeFolderOpenSortAsReceived, progress, YES, YES, failures,
+                VibeWalkTree(root, VibeFolderOpenSortAsReceived, progress, YES, YES, policy != VibeFolderScanReadPolicyNone, failures,
                              ^(NSMutableArray<NSURL *> *files) {
                     NSMutableArray<VibePlaylistEntry *> *entries = [NSMutableArray arrayWithCapacity:files.count];
                     if (policy == VibeFolderScanReadPolicyLocal) {

@@ -11,6 +11,7 @@
 #import "VibeSACD.h"
 
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static ssize_t VibeSACDReadDescriptor(void *user, uint64_t offset, void *buffer, size_t count) {
@@ -35,12 +36,14 @@ static NSString *VibeSACDString(const char *text, uint8_t characterSet) {
 @implementation VibePlaylistFile (SACD)
 
 + (BOOL)readSACDImageAtURL:(NSURL *)url into:(VibeSACDArea *)area {
-    int descriptor = open(url.fileSystemRepresentation, O_RDONLY | O_CLOEXEC);
+    // TRAP: without O_NONBLOCK, opening a FIFO waits for a writer that never comes.
+    int descriptor = open(url.fileSystemRepresentation, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (descriptor < 0) {
         return NO;
     }
-    off_t length = lseek(descriptor, 0, SEEK_END);
-    BOOL opened = length > 0 && VibeSACDOpen(VibeSACDReadDescriptor, &descriptor, (uint64_t)length, area);
+    struct stat info;
+    BOOL opened = fstat(descriptor, &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0
+            && VibeSACDOpen(VibeSACDReadDescriptor, &descriptor, (uint64_t)info.st_size, area);
     close(descriptor);
     return opened;
 }
