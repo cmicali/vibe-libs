@@ -158,8 +158,8 @@ int CAPEDecompress::GetData(unsigned char * pBuffer, int64 nBlocks, int64 * pBlo
             if (m_nCurrentFrame < m_spAPEInfo->GetInfo(APE_INFO_TOTAL_FRAMES))
             {
                 int nScheduleResult = ScheduleFrameDecode(pWorker, m_nCurrentFrame++);
-                // an allocation that failed in this frame outranks the next frame's error
-                if ((nScheduleResult != APE_ERROR_SUCCESS) && (nResult != APE_ERROR_INSUFFICIENT_MEMORY))
+                // this frame's own error outranks the next frame's
+                if ((nScheduleResult != APE_ERROR_SUCCESS) && (nResult == APE_ERROR_SUCCESS))
                     nResult = nScheduleResult;
             }
             else

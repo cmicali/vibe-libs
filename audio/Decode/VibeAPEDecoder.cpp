@@ -193,6 +193,9 @@ struct VibeAPEDecoder {
     // forever. Only the close is safe, and every read and seek fails.
     bool broken = false;
     std::vector<unsigned char> scratch;
+    // Where a seek's skip to its target decodes to. Made at the open, so a
+    // seek's own code allocates nothing that could fail.
+    std::vector<float> skipped;
 };
 
 namespace {
@@ -275,6 +278,7 @@ extern "C" VibeAPEDecoder *VibeAPEDecoderOpen(VibeAPEReadFunction read, void *us
             // buffer: the same, since the width is a whole number of bytes.
             decoder->blockAlign = decompress->GetInfo(IAPEInfo::APE_INFO_BLOCK_ALIGN);
             decoder->scratch.resize(static_cast<size_t>(kVibeAPEChunk * decoder->blockAlign));
+            decoder->skipped.resize(static_cast<size_t>(kVibeAPEChunk) * facts.channels);
             return decoder;
         } catch (...) {
             code = APE_ERROR_INSUFFICIENT_MEMORY;
@@ -446,8 +450,13 @@ extern "C" int64_t VibeAPEDecoderRead(VibeAPEDecoder *decoder, float *const *pla
             *failed = true;
         } else if (decoder->io->failed()) {
             // The read that failed is the next frame's, or this one's, which
-            // then delivered nothing. What came before it is good.
-            VibeAPEConvert(decoder, decoder->scratch.data(), retrieved, planes, interleaved, got);
+            // then delivered nothing. What came before it is good, or a
+            // damaged frame's silence, which the SDK's error then speaks for.
+            if (code == APE_ERROR_SUCCESS || code == APE_ERROR_IO_READ) {
+                VibeAPEConvert(decoder, decoder->scratch.data(), retrieved, planes, interleaved, got);
+            } else {
+                VibeAPESilence(decoder, planes, interleaved, got, retrieved);
+            }
             got += retrieved;
             position += retrieved;
             *failed = true;
@@ -508,23 +517,14 @@ extern "C" bool VibeAPEDecoderSeek(VibeAPEDecoder *decoder, int64_t frame) {
     if (target == start) {
         return true;
     }
-    try {
-        const uint32_t channels = decoder->facts.channels;
-        std::vector<float> discard(static_cast<size_t>(kVibeAPEChunk) * channels);
-        std::vector<float *> planes(channels);
-        for (uint32_t c = 0; c < channels; c++) {
-            planes[c] = discard.data() + static_cast<size_t>(c) * kVibeAPEChunk;
+    float *skipped = decoder->skipped.data();
+    bool failed = false;
+    while (decoder->position < target && !failed) {
+        if (VibeAPEDecoderRead(decoder, &skipped, true, std::min(kVibeAPEChunk, target - decoder->position), &failed) == 0) {
+            break;
         }
-        bool failed = false;
-        while (decoder->position < target && !failed) {
-            if (VibeAPEDecoderRead(decoder, planes.data(), false, std::min(kVibeAPEChunk, target - decoder->position), &failed) == 0) {
-                break;
-            }
-        }
-        if (failed) {
-            return false;
-        }
-    } catch (...) {
+    }
+    if (failed) {
         return false;
     }
     // A file cut short before the target ends there.
