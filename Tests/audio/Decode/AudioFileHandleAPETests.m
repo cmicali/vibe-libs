@@ -313,6 +313,50 @@ static float APEFixtureFloat(int64_t frame, uint32_t channel, uint32_t bits) {
     [self checkSilence:handle frames:73728];
 }
 
+// A damaged 24-bit frame, then an intact one of three wide samples. The SDK
+// tries the damaged one again with its old 24-bit predictors. It kept those
+// when that failed too, and every later frame was silence, after a seek too.
+- (void)testADamaged24BitFrameLeavesTheNextOneExact {
+    const uint8_t intact[] = {
+        0x88, 0xaa, 0xb5, 0xf9, 0x04, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00,
+        0x00, 0x02, 0x40, 0x00, 0x10, 0x99, 0xf4, 0x7f, 0x28, 0x73, 0xe7, 0x79,
+    };
+    const float samples[] = {-4194816 / 8388608.0f, 67601 / 8388608.0f, 460388 / 8388608.0f};
+    // depth24's descriptor and header, with two seek entries and no WAV header.
+    NSMutableData *bytes = [[[NSData dataWithContentsOfURL:[self fixture:@"depth24"]]
+                                subdataWithRange:NSMakeRange(0, 76)] mutableCopy];
+    [bytes setLength:84 + 64 + sizeof(intact) + 16];
+    uint8_t *raw = bytes.mutableBytes;
+    OSWriteLittleInt32(raw, 16, 8);   // the seek table's bytes
+    OSWriteLittleInt32(raw, 20, 0);   // the WAV header's
+    OSWriteLittleInt32(raw, 24, 64 + sizeof(intact) + 16);  // the frames'
+    raw[54] |= 1 << 5;                // no WAV header is stored
+    OSWriteLittleInt32(raw, 60, 3);   // the last frame's length
+    OSWriteLittleInt32(raw, 64, 2);   // the frames
+    OSWriteLittleInt16(raw, 70, 2);   // the channels
+    OSWriteLittleInt32(raw, 76, 84);
+    OSWriteLittleInt32(raw, 80, 84 + 64);
+    memset(raw + 84, 0x5A, 64);
+    memcpy(raw + 84 + 64, intact, sizeof(intact));
+    AudioFileHandle *handle = [self open:[self write:bytes named:@"damaged24.ape"]];
+    XCTAssertEqual(handle.length, 73728 + 3);
+    AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:handle.processingFormat frameCapacity:73728 + 3];
+    // Played through, then after a seek.
+    for (NSNumber *start in @[@0, @73728]) {
+        AVAudioFrameCount silent = 73728 - start.unsignedIntValue;
+        XCTAssertTrue([handle seekToFrame:start.longLongValue error:NULL]);
+        NSError *error = nil;
+        XCTAssertTrue([handle readIntoBuffer:buffer error:&error], @"%@", error);
+        XCTAssertEqual(buffer.frameLength, silent + 3);
+        for (AVAudioFrameCount f = 0; f < silent; f += 100) {
+            XCTAssertEqual(buffer.floatChannelData[0][f], 0);
+        }
+        for (AVAudioFrameCount f = 0; f < 3; f++) {
+            XCTAssertEqual(buffer.floatChannelData[0][silent + f], samples[f], @"from %@", start);
+        }
+    }
+}
+
 // The SDK's reads over bytes in memory.
 static int64_t APEReadBytes(void *user, int64_t position, void *buffer, int64_t count) {
     NSData *bytes = (__bridge NSData *)user;

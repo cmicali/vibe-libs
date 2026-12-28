@@ -231,6 +231,20 @@ int CAPEDecompressCore::DecodeFrame()
     if (nBlocksLeft <= 0)
         nResult = APE_ERROR_DECOMPRESSING_FRAME;
 
+    // the predictors not in use, while a 24-bit frame is tried again
+    CSmartPtr<IPredictorDecompress> aryOtherPredictor[APE_MAXIMUM_CHANNELS];
+    bool bRetrying = false;
+    auto SwapPredictors = [&]()
+    {
+        for (int z = 0; z < APE_MAXIMUM_CHANNELS; z++)
+        {
+            IPredictorDecompress * pPredictor = m_aryPredictor[z];
+            m_aryPredictor[z] = aryOtherPredictor[z];
+            aryOtherPredictor[z].SetDelete(false);
+            aryOtherPredictor[z].Assign(pPredictor);
+        }
+    };
+
     // loop and decode data (if there's a failure above we won't even enter the loop)
     while ((nBlocksLeft > 0) && (nResult == APE_ERROR_SUCCESS))
     {
@@ -259,27 +273,26 @@ int CAPEDecompressCore::DecodeFrame()
                 // make every new one first, since an allocation that throws must leave all the old ones
                 APE_VERSION Version = m_Version;
                 Version.m_nFlags |= APE_VERSION_FLAG_INTERIM;
-                CSmartPtr<IPredictorDecompress> aryPredictor[APE_MAXIMUM_CHANNELS];
                 for (int z = 0; z < APE_MAXIMUM_CHANNELS; z++)
                 {
                     if (m_aryPredictor[z] != APE_NULL)
-                        aryPredictor[z].Assign(new APE::CPredictorDecompressInterim(static_cast<int>(m_pAPEInfo->GetInfo(IAPEInfo::APE_INFO_COMPRESSION_LEVEL)), Version, static_cast<int>(m_pAPEInfo->GetInfo(IAPEInfo::APE_INFO_BITS_PER_SAMPLE))));
+                        aryOtherPredictor[z].Assign(new APE::CPredictorDecompressInterim(static_cast<int>(m_pAPEInfo->GetInfo(IAPEInfo::APE_INFO_COMPRESSION_LEVEL)), Version, static_cast<int>(m_pAPEInfo->GetInfo(IAPEInfo::APE_INFO_BITS_PER_SAMPLE))));
                 }
-                for (int z = 0; z < APE_MAXIMUM_CHANNELS; z++)
-                {
-                    if (m_aryPredictor[z] != APE_NULL)
-                    {
-                        delete m_aryPredictor[z];
-                        m_aryPredictor[z] = aryPredictor[z];
-                        aryPredictor[z].SetDelete(false);
-                    }
-                }
+                SwapPredictors();
                 m_bInterimMode = true;
+                bRetrying = true;
                 m_spUnBitArray->FillAndResetBitArray(0, static_cast<int64>(m_nSkipBytes) * 8);
                 continue;
             }
             else
             {
+                // the frame is damaged, not an interim one, so the next one needs the predictors it had
+                if (bRetrying)
+                {
+                    SwapPredictors();
+                    m_bInterimMode = false;
+                }
+
                 // save the return value
                 nResult = APE_ERROR_INVALID_CHECKSUM;
             }
