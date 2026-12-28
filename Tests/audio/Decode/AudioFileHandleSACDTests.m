@@ -13,7 +13,9 @@
 #import "AudioFileFixtures.h"
 #import "DSFFixtures.h"
 #import "DSTFixtures.h"
+#import "VibeDSDIFF.h"
 #import "VibeDST.h"
+#import "VibeSACD.h"
 
 @interface AudioFileHandleSACDTests : XCTestCase
 @property (strong) NSURL *directory;
@@ -221,6 +223,88 @@ static float VibePeak(NSData *pcm) {
     XCTAssertEqual(memcmp(out, silence.bytes, silence.length), 0);
     free(out);
     VibeDSTFree(dst);
+}
+
+// Sound that stops partway through a frame ends in a run of hits, whose zeros
+// the frame leaves out. However long the run, the frame is whole.
+- (void)testADSTFrameThatFallsSilentIsWhole {
+    NSData *dsd = VibeInterleavedDSD(2, 1, 2);
+    VibeDST *dst = VibeDSTCreate(2, 4704);
+    uint8_t *out = malloc(2 * 4704);
+    for (NSUInteger stop = 400; stop < 4704; stop += 200) {
+        NSMutableData *sound = [[dsd subdataWithRange:NSMakeRange(2 * 4704, 2 * 4704)] mutableCopy];
+        memset((uint8_t *)sound.mutableBytes + 2 * stop, 0x69, 2 * (4704 - stop));
+        for (unsigned variant = 0; variant < 6; variant++) {
+            NSData *frame = VibeDSTEncodeFrame(sound.bytes, 2, 4704, variant);
+            NSUInteger kept = frame.length;
+            while (kept && ((const uint8_t *)frame.bytes)[kept - 1] == 0) kept--;
+            XCTAssertTrue(VibeDSTDecodeFrame(dst, frame.bytes, kept, out), @"silent from %lu, variant %u", (unsigned long)stop, variant);
+            XCTAssertEqual(memcmp(out, sound.bytes, sound.length), 0, @"silent from %lu, variant %u", (unsigned long)stop, variant);
+        }
+    }
+    free(out);
+    VibeDSTFree(dst);
+}
+
+typedef struct {
+    const uint8_t *bytes;
+    uint64_t length;
+    int reads, failing; // the read that fails, counted from 1
+} VibeFailingImage;
+
+static ssize_t VibeFailingImageRead(void *user, uint64_t offset, void *buffer, size_t count) {
+    VibeFailingImage *image = user;
+    if (++image->reads == image->failing) return -1;
+    count = offset < image->length ? (size_t)MIN(count, image->length - offset) : 0;
+    memcpy(buffer, image->bytes + offset, count);
+    return (ssize_t)count;
+}
+
+// A seek in an image whose read fails leaves nothing behind, whichever read it
+// was. The frame that was next still reads as itself.
+- (void)testAnImageReadsOnAfterAFailedSeek {
+    NSData *data = VibeSACDImage(VibeInterleavedDSD(2, 1, 900), 2, NO, @[@0], @[@"A"], 0, 0);
+    VibeFailingImage image = {.bytes = data.bytes, .length = data.length};
+    VibeSACDArea *area = malloc(sizeof *area);
+    XCTAssertTrue(VibeSACDOpen(VibeFailingImageRead, &image, image.length, area));
+    uint8_t *expected = malloc(kVibeSACDMaxFrameBytes), *frame = malloc(kVibeSACDMaxFrameBytes);
+    const ssize_t size = VibeSACDReadFrame(area, VibeFailingImageRead, &image, 101, expected);
+    XCTAssertGreaterThan(size, 0);
+    int failures = 0;
+    for (uint32_t far = 300; far < 900; far += 7) {
+        for (int failing = 1; ; failing++) {
+            XCTAssertGreaterThan(VibeSACDReadFrame(area, VibeFailingImageRead, &image, 100, frame), 0);
+            image.reads = 0;
+            image.failing = failing;
+            const ssize_t read = VibeSACDReadFrame(area, VibeFailingImageRead, &image, far, frame);
+            image.failing = 0;
+            if (read >= 0) break;
+            failures++;
+            XCTAssertEqual(VibeSACDReadFrame(area, VibeFailingImageRead, &image, 101, frame), size, @"to %u, read %d", far, failing);
+            XCTAssertEqual(memcmp(frame, expected, (size_t)size), 0, @"to %u, read %d", far, failing);
+        }
+    }
+    XCTAssertGreaterThan(failures, 100);
+    free(frame);
+    free(expected);
+    free(area);
+}
+
+static int VibeZerosReads;
+static ssize_t VibeZerosRead(void *user, uint64_t offset, void *buffer, size_t count) {
+    VibeZerosReads++;
+    memset(buffer, 0, count);
+    return (ssize_t)count;
+}
+
+// A hole's zeros end the DST frames. They are not walked as empty chunks.
+- (void)testAHoleInADSDIFFFileIsNotWalked {
+    const VibeDFFInfo info = {.dataEnd = 64 << 20};
+    uint64_t data = 0, next = 0;
+    uint32_t size = 0;
+    VibeZerosReads = 0;
+    XCTAssertEqual(VibeDFFNextFrame(&info, VibeZerosRead, NULL, 0, &data, &size, &next), 0);
+    XCTAssertLessThan(VibeZerosReads, 4);
 }
 
 // A read that fails, here in a file cut after its open, is an error and not

@@ -23,8 +23,8 @@ Every parser reads its file as hostile.
 ## Choices
 
 - **An image is one long file, and its tracks are windows of it**, as a CUE sheet's are. SACD time counts 75 frames a second, as a CUE sheet does, so a track's window is exact and tracks play without a gap.
-- **A damaged DST frame plays as silence.** ISO's decoder writes a tone above hearing in its place, and fills a short plain frame with zeros. A frame cut short counts as damaged: decoded on past its end, it is noise that can reach full scale. A silent frame's code can end hundreds of bits early, and that one is whole (`VibeDST.c`).
-- **DST decodes on one core**, at about 15 times real time for stereo and 5.5 for 5.1. Frames do not depend on each other, so a scan could decode several at once.
+- **A damaged DST frame plays as silence.** ISO's decoder writes a tone above hearing in its place, and fills a short plain frame with zeros. A frame cut short counts as damaged: decoded on past its end, it is noise that can reach full scale. A frame that falls silent can end hundreds of bits early, and that one is whole (`VibeDST.c`).
+- **DST decodes on one core**, at about 14 times real time for stereo and 4.5 for 5.1 on an M1 Max. Its efficiency cores decode 5.1 at 1.8 times real time. Frames do not depend on each other, so a scan could decode several at once.
 
 ## DoP
 
@@ -44,8 +44,10 @@ TRAP: ffmpeg 8.0 decodes a DST frame that is stored plain wrongly: it reads ever
 
 Three sources from other authors check the parsers and the DST decoder:
 
-- **The [sacd-spec](https://github.com/dsd-toolbox/sacd-spec) corpus**, 136 synthetic images with the hash of each track's DSD. 30 of its 33 valid images match on every track. Between them they cover segments, shared tables. The other three lack their last frame, and there a track ends 1/75 s early. None of the malformed ones crashes or hangs.
+- **The [sacd-spec](https://github.com/dsd-toolbox/sacd-spec) corpus**, 136 synthetic images with the hash of each track's DSD. 30 of its 33 valid images match on every track. Between them they cover segments and shared tables. The other three lack their last frame, and there a track ends 1/75 s early. None of the malformed ones crashes or hangs.
 - **FFmpeg's `sacd/2ch-dsd_5ch-dst.iso`.** Its last sector stamps its padding 255:255:255, which must not count as a frame.
 - **FFmpeg's `dst/dst-64fs44-2ch.dff`**, from another encoder. Its DSD, converted by ffmpeg, matches FFmpeg's reference to one 16-bit step.
 
-**No commercial disc image has been tested, nor a DAC.**
+Three images of commercial discs also open and decode. The stereo area of one is DST, and all 239,758 of its frames are taken as whole.
+
+**No DAC has been tested.**

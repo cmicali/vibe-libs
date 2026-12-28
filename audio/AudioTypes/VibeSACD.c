@@ -255,6 +255,8 @@ ssize_t VibeSACDReadFrame(VibeSACDArea *area, VibeSACDRead read, void *user, uin
             if (found && time <= wanted) low = middle;
             else high = middle;
         }
+        // Together, or a read that fails below leaves another frame's sector.
+        area->nextFrame = frame;
         area->nextSector = low;
     }
     size_t size = 0;

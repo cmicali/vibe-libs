@@ -304,9 +304,8 @@ bool VibeDSTDecodeFrame(VibeDST *dst, const uint8_t *frame, size_t size, uint8_t
     memset(out, 0, bytes);
     unsigned filterAt[kVibeDSTMaxChannels] = {0}, tableAt[kVibeDSTMaxChannels] = {0};
     const size_t samples = dst->frameBytes * 8;
-    size_t coded = 0; // the samples decoded before the bits ran out
+    size_t missed = 0; // how far past the data the last miss was read
     for (size_t i = 0; i < samples; i++) {
-        if (in.at < in.bits) coded = i;
         for (unsigned c = 0; c < channels; c++) {
             // Segments end on whole bytes, and the last ends with the frame.
             filterAt[c] += i >> 3 == filterSegments.end[c][filterAt[c]];
@@ -326,6 +325,7 @@ bool VibeDSTDecodeFrame(VibeDST *dst, const uint8_t *frame, size_t size, uint8_t
             }
             // The table holds the odds of a miss, which the code spells 0.
             unsigned hit = VibeDSTDecodeBit(&coder, &in, probability);
+            if (!hit && in.at > in.bits) missed = in.at - in.bits;
             unsigned bit = (predicted < 0) ^ hit;
             out[(i >> 3) * channels + c] |= (uint8_t)(bit << (7 - (i & 7)));
             uint64_t low, high;
@@ -339,8 +339,8 @@ bool VibeDSTDecodeFrame(VibeDST *dst, const uint8_t *frame, size_t size, uint8_t
     }
     // A code with whole bytes left over was not this frame's. One cut short
     // decodes to noise that can reach full scale. A whole one leaves out only
-    // zeros at its end, each a run of hits, and a hit costs 1/177 bit at least
-    // odds. So silence, all hits, can end hundreds of bits early. Real discs'
-    // other frames end up to 28 early.
-    return in.at + 7 >= in.bits && in.at <= in.bits + 64 + (samples - coded) * channels / 128;
+    // zeros at its end. Most end under 28 bits early. One that falls silent can
+    // end hundreds early, since zeros go on spelling hits. Its code is then 0 at
+    // the end, with no miss read further past the data than the last few bits.
+    return in.at + 7 >= in.bits && (in.at <= in.bits + 64 || (coder.code == 0 && missed <= 8));
 }

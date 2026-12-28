@@ -120,6 +120,10 @@ int VibeDFFNextFrame(const VibeDFFInfo *info, VibeDSFRead read, void *user, uint
             *next = chunk.next;
             return 1;
         }
+        // An ID is printable. A hole's zeros are chunks of no size, a walk of 12 bytes at a time.
+        if (chunk.id < 0x20202020) {
+            return 0;
+        }
         offset = chunk.next;
     }
     return 0;
