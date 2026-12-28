@@ -965,12 +965,12 @@ static BOOL VibeWAVContainsLegacyWavPack(AudioFileHandle *handle) {
     if (AudioFileGetProperty(_parser, kAudioFilePropertyPacketTableInfo, &size, &table) == noErr) {
         _leadingFrames = MAX(0, (SInt64)table.mPrimingFrames);
     }
-    if (_leadingFrames == 0 && (formatID == kAudioFormatAC3 || formatID == kAudioFormatEnhancedAC3)) {
-        // TRAP: a bare stream has no table, and an MP4's can state no priming.
-        // CoreAudio then states its packets' frames, but Apple's decoder drops
-        // its delay of 256 frames at the start and 32 at the end (macOS 27),
-        // so the end would never be reached.
-        _leadingFrames = 256;
+    if (formatID == kAudioFormatAC3 || formatID == kAudioFormatEnhancedAC3) {
+        // TRAP: Apple's decoder drops its delay of 256 frames at the start and
+        // 32 at the end (macOS 27), whatever priming an MP4's edit list
+        // states. CoreAudio's length counts them, so the end is never reached
+        // unless the edit leaves that many over. A bare stream has no table.
+        _leadingFrames = _leadingFrames ?: 256;
         _length = MAX(0, MIN(_length, _length + table.mRemainderFrames - 288));
     }
     return [self openedWithError:error];

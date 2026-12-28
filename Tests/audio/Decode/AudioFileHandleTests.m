@@ -121,6 +121,33 @@ static double VibeAmplitude(const float *samples, NSUInteger stride, NSUInteger 
     return 2 * hypot(re, im) / frames;
 }
 
+// An MP4 whose edit list was trimmed keeps its priming and leaves fewer frames
+// over at the end than Apple's decoder loses. Its length is still what decodes.
+- (void)testATrimmedEAC3MP4StatesTheLengthItDecodes {
+    NSMutableData *bytes = [[NSData dataWithContentsOfURL:VibeAC3Fixture(@"tones-eac3.mp4")] mutableCopy];
+    uint8_t *at = bytes.mutableBytes;
+    NSUInteger movie = [bytes rangeOfData:[NSData dataWithBytes:"mvhd" length:4] options:0 range:NSMakeRange(0, bytes.length)].location;
+    NSUInteger edits = [bytes rangeOfData:[NSData dataWithBytes:"elst" length:4] options:0 range:NSMakeRange(0, bytes.length)].location;
+    XCTAssertTrue(movie != NSNotFound && edits != NSNotFound);
+    // The movie counts in the track's frames, for an edit exact to the frame.
+    OSWriteBigInt32(at, movie + 16, 48000);
+    OSWriteBigInt32(at, edits + 16, 256);
+    for (NSNumber *over in @[@0, @32, @287, @288, @800]) {
+        const uint32_t stated = 24576 - 256 - over.unsignedIntValue;
+        OSWriteBigInt32(at, movie + 20, stated);
+        OSWriteBigInt32(at, edits + 12, stated);
+        NSURL *url = [self.fixtureDirectory URLByAppendingPathComponent:@"trimmed.mp4"];
+        XCTAssertTrue([bytes writeToURL:url atomically:YES]);
+        AudioFileHandle *file = [self open:url];
+        XCTAssertEqual(file.leadingFrames, 256, @"%@ over", over);
+        XCTAssertEqual(file.length, stated - MAX(0, 288 - over.intValue), @"%@ over", over);
+        NSError *error = nil;
+        AVAudioPCMBuffer *whole = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat frameCapacity:48000];
+        XCTAssertTrue([file readIntoBuffer:whole error:&error], @"%@ over: %@", over, error);
+        XCTAssertEqual((AVAudioFramePosition)whole.frameLength, file.length, @"%@ over", over);
+    }
+}
+
 // AC-3 and E-AC-3 are Apple's decode. Each channel is where the layout says,
 // at the level it was encoded at, the length is what decodes, and a seek
 // lands on its frame.
