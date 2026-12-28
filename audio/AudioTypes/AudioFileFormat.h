@@ -19,6 +19,8 @@ FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatMP3;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatMP2;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatMP1;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatAAC;
+FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatAC3;
+FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatEAC3;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatFLAC;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatMP4;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatALAC;

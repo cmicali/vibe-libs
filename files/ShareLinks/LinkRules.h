@@ -203,8 +203,8 @@ static inline NSString *_Nullable VibeLinkExtensionOfMagic(NSData *head,
         extension = @"aiff";
         members = @[@"aiff", @"aif", @"aifc", @"afc"];
     } else if (n >= 4 && memcmp(b, "OggS", 4) == 0) {
-        // Opus and Vorbis share the container. The head is too short to tell
-        // them apart. The link's own extension decides.
+        // Opus, Vorbis, and FLAC share the container. The head is too short to
+        // tell them apart. The link's own extension decides.
         extension = @"ogg";
         members = @[@"ogg", @"oga", @"opus"];
     } else if (n >= 8 && memcmp(b + 4, "ftyp", 4) == 0) {
@@ -216,6 +216,10 @@ static inline NSString *_Nullable VibeLinkExtensionOfMagic(NSData *head,
     } else if (n >= 4 && memcmp(b, ".snd", 4) == 0) {
         extension = @"au";
         members = @[@"au", @"snd"];
+    } else if (n >= 6 && b[0] == 0x0B && b[1] == 0x77 && (b[5] >> 3) <= 16) {
+        // AC-3's and E-AC-3's sync word, told apart by the bit stream's version.
+        extension = (b[5] >> 3) > 10 ? @"eac3" : @"ac3";
+        members = @[@"ac3", @"eac3", @"ec3"];
     } else if (n >= 4 && memcmp(b, "wvpk", 4) == 0) {
         extension = @"wv";
         members = @[@"wv"];
@@ -242,6 +246,7 @@ static inline NSString *_Nullable VibeLinkExtensionOfContentType(NSString *_Null
             @"audio/aiff": @"aiff", @"audio/x-aiff": @"aiff",
             @"audio/ogg": @"ogg", @"audio/opus": @"opus",
             @"audio/basic": @"au",
+            @"audio/ac3": @"ac3", @"audio/eac3": @"eac3",
             @"audio/wavpack": @"wv", @"audio/x-wavpack": @"wv",
         };
     });

@@ -111,6 +111,71 @@ static int VibeDescriptorsOpenOn(NSURL *url) {
 
 #pragma mark - Verdicts
 
+// How much of `samples`, `stride` apart, is a sine of `hertz`: its amplitude.
+static double VibeAmplitude(const float *samples, NSUInteger stride, NSUInteger frames, double hertz, double rate) {
+    double re = 0, im = 0;
+    for (NSUInteger i = 0; i < frames; i++) {
+        re += samples[i * stride] * cos(2 * M_PI * hertz * i / rate);
+        im += samples[i * stride] * sin(2 * M_PI * hertz * i / rate);
+    }
+    return 2 * hypot(re, im) / frames;
+}
+
+// AC-3 and E-AC-3 are Apple's decode. Each channel is where the layout says,
+// at the level it was encoded at, the length is what decodes, and a seek
+// lands on its frame.
+- (void)testAC3DecodesEachChannelInItsPlace {
+    NSDictionary<NSNumber *, NSNumber *> *tones = @{
+        @(kAudioChannelLabel_Left): @400, @(kAudioChannelLabel_Right): @500, @(kAudioChannelLabel_Center): @600,
+        @(kAudioChannelLabel_LFEScreen): @70, @(kAudioChannelLabel_LeftSurround): @700, @(kAudioChannelLabel_RightSurround): @800,
+    };
+    for (NSString *name in @[@"tones.ac3", @"tones.eac3", @"tones-eac3.mp4"]) {
+        NSError *error = nil;
+        AudioFileHandle *file = [[AudioFileHandle alloc] initForReading:VibeAC3Fixture(name) error:&error];
+        XCTAssertNotNil(file, @"%@: %@", name, error);
+        if (!file) continue;
+        XCTAssertEqualObjects(file.decoderName, @"apple", @"%@", name);
+        XCTAssertEqual(file.fileFormat.streamDescription->mFormatID,
+                       (UInt32)([name hasSuffix:@".ac3"] ? kAudioFormatAC3 : kAudioFormatEnhancedAC3), @"%@", name);
+        XCTAssertEqual(file.leadingFrames, 256, @"%@", name);
+        AVAudioPCMBuffer *whole = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat frameCapacity:48000];
+        XCTAssertTrue([file readIntoBuffer:whole error:&error], @"%@: %@", name, error);
+        XCTAssertEqual((AVAudioFramePosition)whole.frameLength, file.length, @"%@", name);
+        XCTAssertGreaterThan(file.length, 24000, @"%@", name);
+
+        AudioFormatPropertyID property = kAudioFormatProperty_ChannelLayoutForTag;
+        AudioChannelLayoutTag tag = file.processingFormat.channelLayout.layoutTag;
+        UInt32 size = 0;
+        XCTAssertEqual(AudioFormatGetPropertyInfo(property, sizeof tag, &tag, &size), noErr, @"%@", name);
+        NSMutableData *bytes = [NSMutableData dataWithLength:size];
+        AudioChannelLayout *layout = bytes.mutableBytes;
+        XCTAssertEqual(AudioFormatGetProperty(property, sizeof tag, &tag, &size, layout), noErr, @"%@", name);
+        XCTAssertEqual(layout->mNumberChannelDescriptions, 6u, @"%@", name);
+        XCTAssertEqual(file.processingFormat.channelCount, 6u, @"%@", name);
+        for (UInt32 channel = 0; channel < MIN(layout->mNumberChannelDescriptions, 6u); channel++) {
+            AudioChannelLabel label = layout->mChannelDescriptions[channel].mChannelLabel;
+            for (NSNumber *other in tones) {
+                double amplitude = VibeAmplitude(whole.floatChannelData[channel] + 2400, 1, 19200, tones[other].doubleValue, 48000);
+                XCTAssertEqualWithAccuracy(amplitude, other.unsignedIntValue == label ? 0.25 : 0, 0.01, @"%@ channel %u, %@ Hz", name, channel, tones[other]);
+            }
+        }
+
+        AVAudioPCMBuffer *part = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat frameCapacity:4096];
+        for (NSNumber *at in @[@20000, @0, @1535, @1536, @1537, @7777]) {
+            XCTAssertTrue([file seekToFrame:at.longLongValue error:&error] && [file readIntoBuffer:part error:&error], @"%@ at %@: %@", name, at, error);
+            XCTAssertEqual(part.frameLength, 4096u, @"%@ at %@", name, at);
+            float worst = 0;
+            for (UInt32 channel = 0; channel < 6; channel++) {
+                for (AVAudioFrameCount i = 0; i < part.frameLength; i++) {
+                    worst = MAX(worst, fabsf(part.floatChannelData[channel][i] - whole.floatChannelData[channel][at.integerValue + i]));
+                }
+            }
+            // The decoder dithers what the encoder left out, so two decodes differ a little.
+            XCTAssertLessThan(worst, 0.001, @"%@ at %@", name, at);
+        }
+    }
+}
+
 // FLAC in Ogg decodes to the native file's samples, and a seek lands where
 // the decode from the start does: with a page a frame, with a frame spread
 // over pages that have no granule position, and with no stated length.

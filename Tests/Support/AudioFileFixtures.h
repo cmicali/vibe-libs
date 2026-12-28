@@ -118,6 +118,13 @@ static inline NSURL *VibeDecodeFixture(NSString *folder, NSString *name) {
     return [NSURL fileURLWithPath:[path stringByAppendingPathComponent:name]];
 }
 
+// A file of Tests/audio/Decode/AC3: ffmpeg's encodes of half a second of 5.1
+// at 48 kHz, a sine at -12 dBFS in each channel. In ffmpeg's order, L, R, C,
+// LFE, Ls, and Rs hold 400, 500, 600, 70, 700, and 800 Hz.
+static inline NSURL *VibeAC3Fixture(NSString *name) {
+    return VibeDecodeFixture(@"AC3", name);
+}
+
 // A WavPack fixture, or with an empty name their folder: Tests/audio/Decode/
 // WavPack/, which its make-fixtures.sh made.
 static inline NSURL *VibeWavPackFixture(NSString *name) {

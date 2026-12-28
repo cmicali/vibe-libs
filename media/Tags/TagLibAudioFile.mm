@@ -423,6 +423,8 @@ VibeAudioFileFormat _Nullable fileTypeForTagLibFile(TagLib::File *file) {
             case TagLib::MP4::Properties::AAC:  return VibeAudioFileFormatAAC;
             case TagLib::MP4::Properties::ALAC: return VibeAudioFileFormatALAC;
             case TagLib::MP4::Properties::FLAC: return VibeAudioFileFormatFLAC;
+            case TagLib::MP4::Properties::AC3:  return VibeAudioFileFormatAC3;
+            case TagLib::MP4::Properties::EAC3: return VibeAudioFileFormatEAC3;
             default:                            break;
         }
         return VibeAudioFileFormatMP4;

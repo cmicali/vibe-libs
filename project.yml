@@ -619,7 +619,7 @@ targets:
       excludedPlatform: iOS
     sources:
       - path: Tests/audio/Decode
-        excludes: ["**/*.md", "WavPack/**", "APE/**"]
+        excludes: ["**/*.md", "WavPack/**", "APE/**", "AC3/**"]
       - path: Tests/Support/VibeReadAheadScript.m
     settings:
       base:

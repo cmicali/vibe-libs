@@ -38,6 +38,9 @@
     [expected removeObject:@"snd"];
     [expected removeObject:@"dff"];
     [expected removeObject:@"iso"];
+    [expected removeObject:@"ac3"];
+    [expected removeObject:@"eac3"];
+    [expected removeObject:@"ec3"];
     XCTAssertEqualObjects(PlayableExtensions.tagParsed, expected);
 }
 

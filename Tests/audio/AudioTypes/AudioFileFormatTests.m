@@ -16,6 +16,8 @@
     XCTAssertEqualObjects(VibeAudioFileFormatForCodec(kAudioFormatMPEGLayer2), VibeAudioFileFormatMP2);
     XCTAssertEqualObjects(VibeAudioFileFormatForCodec(kAudioFormatMPEGLayer1), VibeAudioFileFormatMP1);
     XCTAssertEqualObjects(VibeAudioFileFormatForCodec(kAudioFormatMPEG4AAC), VibeAudioFileFormatAAC);
+    XCTAssertEqualObjects(VibeAudioFileFormatForCodec(kAudioFormatAC3), VibeAudioFileFormatAC3);
+    XCTAssertEqualObjects(VibeAudioFileFormatForCodec(kAudioFormatEnhancedAC3), VibeAudioFileFormatEAC3);
     XCTAssertEqualObjects(VibeAudioFileFormatForCodec(kAudioFormatFLAC), VibeAudioFileFormatFLAC);
     XCTAssertEqualObjects(VibeAudioFileFormatForCodec(kAudioFormatAppleLossless), VibeAudioFileFormatALAC);
     XCTAssertEqualObjects(VibeAudioFileFormatForCodec(kAudioFormatOpus), VibeAudioFileFormatOpus);

@@ -517,6 +517,21 @@ static const NSTimeInterval kMP3Duration = 38 * 1152 / 44100.0;
     [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
 }
 
+- (void)testAC3TakesItsKindFromItsCodec {
+    NSDictionary<NSString *, VibeAudioFileFormat> *kinds = @{
+        @"tones.ac3": VibeAudioFileFormatAC3, @"tones.eac3": VibeAudioFileFormatEAC3, @"tones-eac3.mp4": VibeAudioFileFormatEAC3,
+    };
+    for (NSString *name in kinds) {
+        AudioTrackMetadata *metadata = Parse(VibeAC3Fixture(name), NULL);
+        XCTAssertTrue(metadata.parsedOK, @"%@", name);
+        XCTAssertEqualObjects(metadata.fileType, kinds[name], @"%@", name);
+        XCTAssertEqualObjects(metadata.sampleRate, @48000, @"%@", name);
+        XCTAssertEqualWithAccuracy(metadata.duration, 0.51, 0.04, @"%@", name);
+        XCTAssertEqualWithAccuracy(metadata.bitrate.doubleValue, [name hasSuffix:@".ac3"] ? 384 : 256, 8, @"%@", name);
+        XCTAssertFalse(metadata.isLossless, @"%@", name);
+    }
+}
+
 // TagLib takes no frame of Layer I with no checksum. Its ID3 tag reads.
 - (void)testAnMP1TakesItsFactsFromTheHandleAndItsTagsFromTagLib {
     NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:

@@ -297,6 +297,8 @@ static const uint8_t kFLAC[] = {'f', 'L', 'a', 'C', 0, 0, 0, 34};
     const uint8_t caf[] = {'c', 'a', 'f', 'f', 0, 1, 0, 0};
     const uint8_t au[] = {'.', 's', 'n', 'd', 0, 0, 0, 24};
     const uint8_t qt[] = {0, 0, 0, 0x14, 'f', 't', 'y', 'p', 'q', 't', ' ', ' '};
+    const uint8_t ac3[] = {0x0B, 0x77, 0xBE, 0x03, 0x1C, 0x40};
+    const uint8_t eac3[] = {0x0B, 0x77, 0x01, 0xFF, 0x3F, 0x87};
     const uint8_t wavpack[] = {'w', 'v', 'p', 'k', 0x2C, 0x10, 0, 0};
 
     NSDictionary<NSData *, NSString *> *cases = @{
@@ -320,6 +322,8 @@ static const uint8_t kFLAC[] = {'f', 'L', 'a', 'C', 0, 0, 0, 34};
         Bytes(qt, sizeof qt): @"m4a",
         Bytes(caf, sizeof caf): @"caf",
         Bytes(au, sizeof au): @"au",
+        Bytes(ac3, sizeof ac3): @"ac3",
+        Bytes(eac3, sizeof eac3): @"eac3",
         Bytes(wavpack, sizeof wavpack): @"wv",
     };
     [cases enumerateKeysAndObjectsUsingBlock:^(NSData *head, NSString *expected, BOOL *stop) {
