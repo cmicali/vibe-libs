@@ -851,9 +851,10 @@ static NSMutableArray<NSURL *> *VibeListedAudioURLs(NSURL *dir, VibeFolderOpenSo
                                                   NSMutableArray<NSURL *> *playlists);
 
 + (NSArray<VibePlaylistEntry *> *)entriesForFile:(NSURL *)url {
+    NSString *extension = url.pathExtension.lowercaseString;
     // A sheet alone resolves against its folder's listing, as a walk does,
     // and claims nothing from its siblings: picked, it is the user's choice.
-    if ([VibePlaylistFile isCueExtension:url.pathExtension.lowercaseString]) {
+    if ([VibePlaylistFile isCueExtension:extension]) {
         NSArray<NSURL *> *listed = VibeListedAudioURLs(url.URLByDeletingLastPathComponent,
                                                        VibeFolderOpenSortAsReceived, nil, nil) ?: @[];
         return VibeHandledSheetEntries(url, ^NSArray<VibePlaylistEntry *> *{
@@ -861,17 +862,17 @@ static NSMutableArray<NSURL *> *VibeListedAudioURLs(NSURL *dir, VibeFolderOpenSo
                                             [NSMutableDictionary dictionary], nil);
         });
     }
-    if ([VibePlaylistFile isM3UExtension:url.pathExtension.lowercaseString]) {
+    if ([VibePlaylistFile isM3UExtension:extension]) {
         return [self expandFileList:@[url] sortedBy:VibeFolderOpenSortAsReceived folderCount:NULL
                looseFileDirectories:nil expandedCount:NULL];
     }
-    if ([url.pathExtension.lowercaseString isEqualToString:@"iso"] && ![PlaceholderFiles isDatalessFile:url]) {
+    if ([extension isEqualToString:@"iso"] && ![PlaceholderFiles isDatalessFile:url]) {
         NSArray<VibePlaylistEntry *> *tracks = [VibePlaylistFile entriesOfSACDImageAtURL:url];
         if (tracks.count > 0) {
             return tracks;
         }
     }
-    if ([url.pathExtension.lowercaseString isEqualToString:@"flac"]) {
+    if ([extension isEqualToString:@"flac"]) {
         NSNumber *size = nil;
         [url getResourceValue:&size forKey:NSURLFileSizeKey error:NULL];
         if (size.longLongValue >= kVibeEmbeddedCueMinimumBytes && ![PlaceholderFiles isDatalessFile:url]) {
