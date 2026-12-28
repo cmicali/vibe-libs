@@ -303,7 +303,10 @@ bool VibeDSTDecodeFrame(VibeDST *dst, const uint8_t *frame, size_t size, uint8_t
     memset(history, 0xAA, sizeof history);
     memset(out, 0, bytes);
     unsigned filterAt[kVibeDSTMaxChannels] = {0}, tableAt[kVibeDSTMaxChannels] = {0};
-    for (size_t i = 0; i < dst->frameBytes * 8; i++) {
+    const size_t samples = dst->frameBytes * 8;
+    size_t coded = 0; // the samples decoded before the bits ran out
+    for (size_t i = 0; i < samples; i++) {
+        if (in.at < in.bits) coded = i;
         for (unsigned c = 0; c < channels; c++) {
             // Segments end on whole bytes, and the last ends with the frame.
             filterAt[c] += i >> 3 == filterSegments.end[c][filterAt[c]];
@@ -334,6 +337,10 @@ bool VibeDSTDecodeFrame(VibeDST *dst, const uint8_t *frame, size_t size, uint8_t
             memcpy(past + 8, &high, 8);
         }
     }
-    // A code with whole bytes left over was not this frame's.
-    return in.at + 7 >= in.bits;
+    // A code with whole bytes left over was not this frame's. One cut short
+    // decodes to noise that can reach full scale. A whole one leaves out only
+    // zeros at its end, each a run of hits, and a hit costs 1/177 bit at least
+    // odds. So silence, all hits, can end hundreds of bits early. Real discs'
+    // other frames end up to 28 early.
+    return in.at + 7 >= in.bits && in.at <= in.bits + 64 + (samples - coded) * channels / 128;
 }

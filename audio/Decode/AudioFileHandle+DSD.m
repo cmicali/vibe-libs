@@ -237,8 +237,9 @@ static AVAudioChannelLayout *VibeDFFChannelLayout(const VibeDFFInfo *info) {
         _dffFrames[0] = _dff.dataOffset;
     }
     for (uint32_t at = MIN(frame, _dffFramesKnown);; at++) {
-        if (!VibeDFFNextFrame(&_dff, VibeDSFHandleRead, (__bridge void *)self, _dffFrames[at], &data, &size, &next)) {
-            return _waitError || _streamReadFailed ? -1 : 0;
+        int found = VibeDFFNextFrame(&_dff, VibeDSFHandleRead, (__bridge void *)self, _dffFrames[at], &data, &size, &next);
+        if (found != 1) {
+            return found;
         }
         _dffFrames[at + 1] = next;
         _dffFramesKnown = MAX(_dffFramesKnown, at + 1);

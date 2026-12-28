@@ -23,7 +23,7 @@ Every parser reads its file as hostile.
 ## Choices
 
 - **An image is one long file, and its tracks are windows of it**, as a CUE sheet's are. SACD time counts 75 frames a second, as a CUE sheet does, so a track's window is exact and tracks play without a gap.
-- **A damaged DST frame plays as silence.** ISO's decoder writes a tone above hearing in its place, and fills a short plain frame with zeros.
+- **A damaged DST frame plays as silence.** ISO's decoder writes a tone above hearing in its place, and fills a short plain frame with zeros. A frame cut short counts as damaged: decoded on past its end, it is noise that can reach full scale. A silent frame's code can end hundreds of bits early, and that one is whole (`VibeDST.c`).
 - **DST decodes on one core**, at about 15 times real time for stereo and 5.5 for 5.1. Frames do not depend on each other, so a scan could decode several at once.
 
 ## DoP

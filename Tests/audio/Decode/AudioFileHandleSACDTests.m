@@ -187,6 +187,78 @@ static NSData *VibeInterleavedDSD(uint32_t channels, uint32_t multiple, size_t f
     XCTAssertGreaterThan(opened, 100u);
 }
 
+static float VibePeak(NSData *pcm) {
+    float peak = 0;
+    for (NSUInteger i = 0; i < pcm.length / sizeof(float); i++) peak = MAX(peak, fabsf(((const float *)pcm.bytes)[i]));
+    return peak;
+}
+
+// A frame cut short is refused, not decoded on past its end to noise at full
+// scale. A silent frame's code can end well before its samples do.
+- (void)testACutDSTFrameIsSilence {
+    NSData *dsd = VibeInterleavedDSD(2, 1, 9);
+    NSData *whole = VibeDFFFile(dsd, 2, 2822400, YES);
+    const float peak = VibePeak([self decode:[self open:whole named:@"whole.dff"]]);
+    for (NSUInteger length = 1000; length < whole.length; length += 397) {
+        AudioFileHandle *handle = [self open:[whole subdataWithRange:NSMakeRange(0, length)] named:@"cut.dff"];
+        if (handle) XCTAssertLessThan(VibePeak([self decode:handle]), 1.5f * peak, @"cut to %lu", (unsigned long)length);
+    }
+    VibeDST *dst = VibeDSTCreate(2, 4704);
+    uint8_t *out = malloc(2 * 4704);
+    for (unsigned variant = 0; variant < 9; variant++) {
+        NSData *frame = VibeDSTEncodeFrame((const uint8_t *)dsd.bytes + variant * 2 * 4704, 2, 4704, variant);
+        XCTAssertTrue(VibeDSTDecodeFrame(dst, frame.bytes, frame.length, out));
+        for (int part = 5; part < 10; part++) {
+            XCTAssertFalse(VibeDSTDecodeFrame(dst, frame.bytes, frame.length * part / 10, out), @"variant %u, %d tenths", variant, part);
+        }
+    }
+    NSMutableData *silence = [NSMutableData dataWithLength:2 * 4704];
+    memset(silence.mutableBytes, 0x69, silence.length);
+    NSData *frame = VibeDSTEncodeFrame(silence.bytes, 2, 4704, 0);
+    NSUInteger kept = frame.length;
+    while (kept && ((const uint8_t *)frame.bytes)[kept - 1] == 0) kept--;
+    XCTAssertTrue(VibeDSTDecodeFrame(dst, frame.bytes, kept, out));
+    XCTAssertEqual(memcmp(out, silence.bytes, silence.length), 0);
+    free(out);
+    VibeDSTFree(dst);
+}
+
+// A read that fails, here in a file cut after its open, is an error and not
+// silence. Nothing of it is kept, so the same seek plays once it reads again.
+- (void)testAFailedReadIsReportedAndNotKept {
+    NSData *dsd = VibeInterleavedDSD(2, 1, 40);
+    NSArray<NSArray *> *files = @[@[@"plain.dff", VibeDFFFile(dsd, 2, 2822400, NO)], @[@"dst.dff", VibeDFFFile(dsd, 2, 2822400, YES)]];
+    for (NSArray *file in files) {
+        for (int dop = 0; dop < 2; dop++) {
+            NSData *bytes = file[1];
+            AudioFileHandle *handle = [self open:bytes named:file[0]];
+            handle.deliversDoP = dop;
+            NSData *all = [self decode:handle];
+            const AVAudioFramePosition frame = handle.length * 3 / 4;
+            AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:handle.processingFormat frameCapacity:2000];
+            NSError *error = nil;
+            // The DST frame offsets are known only as far as reads have walked, so a new handle walks into the cut.
+            handle = [self open:bytes named:file[0]];
+            handle.deliversDoP = dop;
+            NSURL *url = [self.directory URLByAppendingPathComponent:file[0]];
+            XCTAssertEqual(truncate(url.fileSystemRepresentation, (off_t)bytes.length / 3), 0);
+            XCTAssertFalse([handle seekToFrame:frame error:&error] && [handle readIntoBuffer:buffer error:&error], @"%@ DoP %d", file[0], dop);
+            XCTAssertEqual(buffer.frameLength, 0u, @"%@ DoP %d", file[0], dop);
+            NSFileHandle *writer = [NSFileHandle fileHandleForWritingAtPath:url.path];
+            [writer writeData:bytes];
+            [writer closeFile];
+            XCTAssertTrue([handle seekToFrame:frame error:&error] && [handle readIntoBuffer:buffer error:&error], @"%@ DoP %d: %@", file[0], dop, error);
+            XCTAssertEqual(buffer.frameLength, 2000u);
+            BOOL same = YES;
+            for (AVAudioFrameCount i = 0; i < buffer.frameLength * 2; i++) {
+                float sample = buffer.format.isInterleaved ? buffer.floatChannelData[0][i] : buffer.floatChannelData[i % 2][i / 2];
+                same &= sample == ((const float *)all.bytes)[frame * 2 + i];
+            }
+            XCTAssertTrue(same, @"%@ DoP %d", file[0], dop);
+        }
+    }
+}
+
 // Any bytes at all, straight into the frame decoder.
 - (void)testRandomDSTFramesStayInBounds {
     VibeDST *dst = VibeDSTCreate(6, 4704);

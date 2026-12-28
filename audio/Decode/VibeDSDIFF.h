@@ -34,9 +34,9 @@ typedef struct {
 bool VibeDFFParse(VibeDSFRead read, void *user, uint64_t fileLength, VibeDFFInfo *info);
 
 // The DSTF chunk at or after `offset`: its data's offset and size, and where
-// the next chunk starts. NO at the end, or for a failed read.
-bool VibeDFFNextFrame(const VibeDFFInfo *info, VibeDSFRead read, void *user, uint64_t offset,
-                      uint64_t *data, uint32_t *size, uint64_t *next);
+// the next chunk starts: 1 found, 0 none, -1 a failed read.
+int VibeDFFNextFrame(const VibeDFFInfo *info, VibeDSFRead read, void *user, uint64_t offset,
+                     uint64_t *data, uint32_t *size, uint64_t *next);
 
 #ifdef __cplusplus
 }

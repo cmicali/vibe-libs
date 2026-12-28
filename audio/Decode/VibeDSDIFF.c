@@ -9,13 +9,15 @@
 #include <libkern/OSByteOrder.h>
 #include <string.h>
 
+enum { kChunkHeaderBytes = 12 };
+
 typedef struct {
     uint32_t id;
     uint64_t data, end, next; // end is clamped to the parent's
 } VibeDFFChunk;
 
 static bool VibeDFFReadChunk(VibeDSFRead read, void *user, uint64_t at, uint64_t limit, VibeDFFChunk *chunk) {
-    uint8_t header[12];
+    uint8_t header[kChunkHeaderBytes];
     if (at > limit || limit - at < sizeof header || read(user, at, header, sizeof header) != sizeof header) {
         return false;
     }
@@ -104,18 +106,21 @@ bool VibeDFFParse(VibeDSFRead read, void *user, uint64_t fileLength, VibeDFFInfo
     return false;
 }
 
-bool VibeDFFNextFrame(const VibeDFFInfo *info, VibeDSFRead read, void *user, uint64_t offset,
-                      uint64_t *data, uint32_t *size, uint64_t *next) {
+int VibeDFFNextFrame(const VibeDFFInfo *info, VibeDSFRead read, void *user, uint64_t offset,
+                     uint64_t *data, uint32_t *size, uint64_t *next) {
     VibeDFFChunk chunk;
-    while (VibeDFFReadChunk(read, user, offset, info->dataEnd, &chunk)) {
+    while (offset <= info->dataEnd && info->dataEnd - offset >= kChunkHeaderBytes) {
+        if (!VibeDFFReadChunk(read, user, offset, info->dataEnd, &chunk)) {
+            return -1;
+        }
         if (chunk.id == 'DSTF') {
             uint64_t bytes = chunk.end - chunk.data;
             *data = chunk.data;
             *size = bytes > UINT32_MAX ? UINT32_MAX : (uint32_t)bytes;
             *next = chunk.next;
-            return true;
+            return 1;
         }
         offset = chunk.next;
     }
-    return false;
+    return 0;
 }
