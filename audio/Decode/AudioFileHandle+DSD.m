@@ -95,7 +95,7 @@ static AVAudioChannelLayout *VibeDFFChannelLayout(const VibeDFFInfo *info) {
     _dsf = (VibeDSFInfo){.channels = _sacd->channels, .sampleRate = 2822400, .rateMultiple = 1,
                          .sampleCount = (uint64_t)_sacd->frames * kVibeSACDFrameBytes * 8};
     // Five channels are L R C Ls Rs, and six add the LFE after C: a DSF's types 6 and 7.
-    return [self startDSDWithLayout:VibeDSFChannelLayout(_sacd->channels == 2 ? 2 : _sacd->channels + 1)
+    return [self startDSDWithLayout:VibeDSFChannelLayout(_sacd->channels < 5 ? _sacd->channels : _sacd->channels + 1)
                         interleaved:interleaved];
 }
 

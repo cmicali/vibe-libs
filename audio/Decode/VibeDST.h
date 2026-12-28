@@ -24,15 +24,15 @@ enum { kVibeDSTMaxChannels = 6 };
 typedef struct VibeDST VibeDST;
 
 // For frames of `frameBytes` bytes a channel: 4704 at DSD64. NULL for no
-// channels, more than kVibeDSTMaxChannels, no bytes, or a failed allocation.
+// channels, more than kVibeDSTMaxChannels, a frame of 128 bytes or fewer, or a failed
+// allocation.
 VibeDST *VibeDSTCreate(unsigned channels, size_t frameBytes);
 void VibeDSTFree(VibeDST *dst);
 
 // Decodes one frame of `size` bytes into channels * frameBytes bytes at
 // `out`, a byte of each channel in turn, the first sample in each byte's most
-// significant bit. NO for a frame that breaks the format, or that divides a
-// channel into segments, which this decoder does not read. `out` is then
-// partly written.
+// significant bit. NO for a frame that breaks the format. `out` is then partly
+// written.
 bool VibeDSTDecodeFrame(VibeDST *dst, const uint8_t *frame, size_t size, uint8_t *out);
 
 #ifdef __cplusplus

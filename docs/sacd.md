@@ -5,7 +5,7 @@ How the toolbox plays a Super Audio CD image (`.iso`) and a DSDIFF file (`.dff`)
 ## What plays
 
 - **DSDIFF**: plain DSD and DST, mono to 5.1, at the rates a DSF takes. Its markers, comments, and ID3 chunk are not read.
-- **An SACD image**: sectors of 2048 bytes, or of 2064 with their headers. Its stereo area plays, or its multichannel area when it has no stereo. Every other `.iso` is refused by the handle and left out of a folder scan.
+- **An SACD image**: sectors of 2048 bytes, or of 2054 or 2064 with their headers. Its stereo area plays, or its multichannel area when it has no stereo. Every other `.iso` is refused by the handle and left out of a folder scan.
 - **Not a disc in a drive.** A computer's drive does not read the SACD layer.
 
 ## The parts
@@ -23,7 +23,7 @@ Every parser reads its file as hostile.
 ## Choices
 
 - **An image is one long file, and its tracks are windows of it**, as a CUE sheet's are. SACD time counts 75 frames a second, as a CUE sheet does, so a track's window is exact and tracks play without a gap.
-- **A damaged DST frame plays as silence.** So does a frame cut into segments with tables of their own, which the decoder does not take. No file with one has been seen.
+- **A damaged DST frame plays as silence.** ISO's decoder writes a tone above hearing in its place, and fills a short plain frame with zeros.
 - **DST decodes on one core**, at about 15 times real time for stereo and 5.5 for 5.1. Frames do not depend on each other, so a scan could decode several at once.
 
 ## DoP
@@ -42,4 +42,10 @@ The tests write their own files, with a DST encoder in `Tests/Support/DSTFixture
 
 TRAP: ffmpeg 8.0 decodes a DST frame that is stored plain wrongly: it reads every fourth byte. So its output differs on those frames, and the difference is not a bug here.
 
-**No commercial disc image has been tested, nor DST from a commercial encoder, nor a DAC.**
+Three sources from other authors check the parsers and the DST decoder:
+
+- **The [sacd-spec](https://github.com/dsd-toolbox/sacd-spec) corpus**, 136 synthetic images with the hash of each track's DSD. 30 of its 33 valid images match on every track. Between them they cover segments, shared tables. The other three lack their last frame, and there a track ends 1/75 s early. None of the malformed ones crashes or hangs.
+- **FFmpeg's `sacd/2ch-dsd_5ch-dst.iso`.** Its last sector stamps its padding 255:255:255, which must not count as a frame.
+- **FFmpeg's `dst/dst-64fs44-2ch.dff`**, from another encoder. Its DSD, converted by ffmpeg, matches FFmpeg's reference to one 16-bit step.
+
+**No commercial disc image has been tested, nor a DAC.**

@@ -23,7 +23,7 @@ static NSString *VibeSACDString(const char *text, uint8_t characterSet) {
     switch (characterSet) {
         case 3: encoding = kCFStringEncodingShiftJIS; break;
         case 4: encoding = kCFStringEncodingEUC_KR; break;
-        case 5: encoding = kCFStringEncodingGB_2312_80; break;
+        case 5: encoding = kCFStringEncodingEUC_CN; break;
         case 6: encoding = kCFStringEncodingBig5; break;
     }
     NSString *string = [NSString stringWithCString:text encoding:CFStringConvertEncodingToNSStringEncoding(encoding)]

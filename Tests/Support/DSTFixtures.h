@@ -5,7 +5,7 @@
 //  A DST encoder for the tests, since none is at hand, and the DSDIFF files
 //  and SACD images that carry its frames. `variant` picks each frame's
 //  options, so a run of frames covers them: shared and separate sets, plain
-//  and coded values, half probability, and frames stored plain. ffmpeg's
+//  and coded values, half probability, segments, and frames stored plain. ffmpeg's
 //  decoder reads what it writes (docs/sacd.md).
 //
 
@@ -30,19 +30,46 @@ static inline void VibeDSTPut(VibeDSTWriter *w, unsigned value, unsigned count) 
     }
 }
 
-static inline void VibeDSTPutMap(VibeDSTWriter *w, const unsigned *map, unsigned channels) {
+static inline unsigned VibeDSTBitLength(size_t value) {
+    return value ? 32 - (unsigned)__builtin_clz((unsigned)value) : 0;
+}
+
+// Each channel's set, for every one of its `segments`.
+static inline void VibeDSTPutMap(VibeDSTWriter *w, const unsigned *map, unsigned channels, const unsigned *segments) {
     unsigned any = 0, count = 1;
-    for (unsigned c = 0; c < channels; c++) any |= map[c];
+    for (unsigned c = 0; c < channels; c++) any |= map[c] || segments[c] != segments[0];
     VibeDSTPut(w, any == 0, 1);
-    for (unsigned c = 1; any && c < channels; c++) {
-        VibeDSTPut(w, map[c], 32 - (unsigned)__builtin_clz(count));
-        count += map[c] == count;
+    for (unsigned c = 0; c < (any ? channels : 1); c++) {
+        for (unsigned s = c == 0; s < segments[c]; s++) {
+            VibeDSTPut(w, map[c], VibeDSTBitLength(count));
+            count += map[c] == count;
+        }
+    }
+}
+
+// `segments` for each channel, all but the last of them `length` bytes long.
+static inline void VibeDSTPutSegments(VibeDSTWriter *w, const unsigned *segments, unsigned channels, size_t frameBytes,
+                                      size_t least, size_t length) {
+    bool same = true, stated = false;
+    for (unsigned c = 1; c < channels; c++) same &= segments[c] == segments[0];
+    VibeDSTPut(w, same, 1);
+    for (unsigned c = 0; c < (same ? 1 : channels); c++) {
+        size_t left = frameBytes - least;
+        for (unsigned s = 1; s < segments[c]; s++) {
+            VibeDSTPut(w, 0, 1);
+            if (!stated) VibeDSTPut(w, (unsigned)length / 2, VibeDSTBitLength(left)); // two units a segment
+            stated = true;
+            VibeDSTPut(w, 2, VibeDSTBitLength(left / (length / 2)));
+            left -= length;
+        }
+        VibeDSTPut(w, 1, 1);
     }
 }
 
 static inline void VibeDSTPutValues(VibeDSTWriter *w, const int *value, unsigned length, unsigned lengthBits,
                                     unsigned valueBits, int offset, const int predictors[3][3], unsigned order) {
     VibeDSTPut(w, length - 1, lengthBits);
+    if (offset == 1 && length == 1) return; // a table of one entry states nothing more
     if (order >= length) order = 0;
     VibeDSTPut(w, order > 0, 1);
     if (order) VibeDSTPut(w, order - 1, 2);
@@ -130,12 +157,13 @@ static inline NSData *VibeDSTEncodeFrame(const uint8_t *dsd, unsigned channels, 
     }
     static const unsigned lengths[4] = {32, 1, 17, 128};
     const size_t bits = frameBytes * 8;
-    const unsigned length = lengths[variant % 4], entries = variant % 3 == 1 ? 1 : 64;
-    unsigned filterOf[6], tableOf[6], half[6];
+    const unsigned length = lengths[variant % 4];
+    unsigned filterOf[6], tableOf[6], half[6], entries[6];
     for (unsigned c = 0; c < channels; c++) {
         filterOf[c] = variant & 1 ? c : 0;
         tableOf[c] = variant & 2 ? c : 0;
         half[c] = (variant >> 2 ^ c) & 1;
+        entries[c] = variant % 3 == 1 && c && c + 1 == channels ? 1 : 64; // more would save nothing
     }
     bool same = memcmp(filterOf, tableOf, channels * sizeof *filterOf) == 0;
     int filters[6][128] = {{0}}, tables[6][64];
@@ -149,28 +177,43 @@ static inline NSData *VibeDSTEncodeFrame(const uint8_t *dsd, unsigned channels, 
             int sum = 0;
             for (unsigned t = 0; t < length; t++) sum += filters[filterOf[c]][t] * VibeDSTSign(dsd, channels, c, (long)i - 1 - t);
             sums[i * channels + c] = (int16_t)sum;
-            unsigned index = MIN((unsigned)abs(sums[i * channels + c]) >> 3, entries - 1);
+            unsigned index = MIN((unsigned)abs(sums[i * channels + c]) >> 3, entries[tableOf[c]] - 1);
             seen[tableOf[c]][index]++;
             misses[tableOf[c]][index] += (sums[i * channels + c] >= 0) != (VibeDSTSign(dsd, channels, c, (long)i) > 0);
         }
     }
     unsigned filterCount = variant & 1 ? channels : 1, tableCount = variant & 2 ? channels : 1;
     for (unsigned s = 0; s < tableCount; s++) {
-        for (unsigned i = 0; i < entries; i++) {
+        if (entries[s] == 1) {
+            tables[s][0] = 128;
+            continue;
+        }
+        for (unsigned i = 0; i < entries[s]; i++) {
             tables[s][i] = seen[s][i] ? (int)MAX(1, MIN(128, 256 * misses[s][i] / seen[s][i])) : 1;
         }
     }
     VibeDSTWriter w = {0};
-    VibeDSTPut(&w, 0xF, 4);
+    // Segments repeat their channel's set, so only the syntax changes.
+    unsigned filterSegments[6], tableSegments[6];
+    for (unsigned c = 0; c < channels; c++) {
+        filterSegments[c] = 1 + (variant / 4 % 3 == 1 ? 2 : variant / 4 % 3 == 2 ? c % 2 : 0);
+        tableSegments[c] = variant / 8 % 2 ? 8 - c % 2 : filterSegments[c];
+    }
+    bool sameSegments = memcmp(filterSegments, tableSegments, channels * sizeof(unsigned)) == 0;
+    same &= sameSegments;
+    VibeDSTPut(&w, 1, 1);
+    VibeDSTPut(&w, sameSegments, 1);
+    VibeDSTPutSegments(&w, filterSegments, channels, frameBytes, 128, 600);
+    if (!sameSegments) VibeDSTPutSegments(&w, tableSegments, channels, frameBytes, 4, 38);
     VibeDSTPut(&w, same, 1);
-    VibeDSTPutMap(&w, filterOf, channels);
-    if (!same) VibeDSTPutMap(&w, tableOf, channels);
+    VibeDSTPutMap(&w, filterOf, channels, filterSegments);
+    if (!same) VibeDSTPutMap(&w, tableOf, channels, tableSegments);
     for (unsigned c = 0; c < channels; c++) VibeDSTPut(&w, half[c], 1);
     for (unsigned s = 0; s < filterCount; s++) {
         VibeDSTPutValues(&w, filters[s], length, 7, 9, 0, filterPredictors, (variant + s) % 4);
     }
     for (unsigned s = 0; s < tableCount; s++) {
-        VibeDSTPutValues(&w, tables[s], entries, 6, 7, 1, tablePredictors, (variant / 2 + s) % 4);
+        VibeDSTPutValues(&w, tables[s], entries[s], 6, 7, 1, tablePredictors, (variant / 2 + s) % 4);
     }
     VibeDSTPut(&w, 0, 1);
     VibeDSTCoder coder = {4095, 0};
@@ -178,7 +221,7 @@ static inline NSData *VibeDSTEncodeFrame(const uint8_t *dsd, unsigned channels, 
     for (size_t i = 0; i < bits; i++) {
         for (unsigned c = 0; c < channels; c++) {
             int sum = sums[i * channels + c];
-            unsigned index = MIN((unsigned)abs(sum) >> 3, entries - 1);
+            unsigned index = MIN((unsigned)abs(sum) >> 3, entries[tableOf[c]] - 1);
             unsigned probability = half[c] && i < length ? 128 : (unsigned)tables[tableOf[c]][index];
             unsigned bit = VibeDSTSign(dsd, channels, c, (long)i) > 0;
             VibeDSTEncodeBit(&coder, &w, probability, (sum < 0) ^ bit);
@@ -266,10 +309,10 @@ static inline void VibePutSACDTime(NSMutableData *data, size_t at, uint32_t time
 }
 
 // An image with one area of `dsd`'s frames, the first at `firstTime`, and a
-// track at each of `starts`, in frames of the audio. `headers` gives each
-// sector its 12-byte header and 4-byte trailer.
+// track at each of `starts`, in frames of the audio. `header` is the
+// bytes before each sector's data: 0, 6, or 12, which adds a 4-byte trailer.
 static inline NSData *VibeSACDImage(NSData *dsd, unsigned channels, BOOL dst, NSArray<NSNumber *> *starts,
-                                    NSArray<NSString *> *titles, uint32_t firstTime, BOOL headers) {
+                                    NSArray<NSString *> *titles, uint32_t firstTime, unsigned header) {
     enum { kSector = 2048, kArea = 540, kAreaSectors = 5, kAudio = kArea + kAreaSectors };
     const size_t whole = 4704 * channels, frames = dsd.length / whole;
     NSMutableData *audio = [NSMutableData data];
@@ -333,10 +376,9 @@ static inline NSData *VibeSACDImage(NSData *dsd, unsigned channels, BOOL dst, NS
     VibePutBE(image, area + 32, channels, 1);
     VibePutBE(image, area + 69, starts.count, 1);
     VibePutBE(image, area + 72, kAudio, 4);
-    VibePutBE(image, area + 76, kAudio + audio.length / kSector - 1, 4);
+    VibePutBE(image, area + 76, kAudio + audio.length / kSector, 4);
     VibePutBE(image, area + 80, 1, 1);
     memcpy((char *)image.mutableBytes + area + 88, "en\002", 3);
-    VibePutBE(image, area + 128, 1, 2);
     size_t names = area + kSector, at = 1024, list = area + 3 * kSector;
     memcpy((char *)image.mutableBytes + names, "SACDTTxt", 8);
     memcpy((char *)image.mutableBytes + list - kSector, "SACDTRL1", 8);
@@ -357,10 +399,17 @@ static inline NSData *VibeSACDImage(NSData *dsd, unsigned channels, BOOL dst, NS
         }
     }
     [image appendData:audio];
-    if (!headers) return image;
-    NSMutableData *wide = [NSMutableData dataWithLength:image.length / kSector * 2064];
+    // The last sector's room holds padding, with a stamp of its own (ParseSector).
+    NSMutableData *padding = [NSMutableData dataWithLength:kSector];
+    VibePutBE(padding, 0, 1 << 5 | 1 << 2 | (dst ? 1 : 0), 1);
+    VibePutBE(padding, 1, 1 << 15 | 7 << 11 | 672, 2);
+    VibePutBE(padding, 3, 0xFFFFFF, 3);
+    [image appendData:padding];
+    if (!header) return image;
+    const size_t stride = header + kSector + (header == 12 ? 4 : 0);
+    NSMutableData *wide = [NSMutableData dataWithLength:image.length / kSector * stride];
     for (size_t s = 0; s < image.length / kSector; s++) {
-        memcpy((uint8_t *)wide.mutableBytes + s * 2064 + 12, (const uint8_t *)image.bytes + s * kSector, kSector);
+        memcpy((uint8_t *)wide.mutableBytes + s * stride + header, (const uint8_t *)image.bytes + s * kSector, kSector);
     }
     return wide;
 }

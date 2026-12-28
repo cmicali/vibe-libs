@@ -35,7 +35,8 @@ static void VibeSACDCopyText(const uint8_t *bytes, size_t limit, size_t at, char
     out[length] = 0;
 }
 
-// An audio sector: its packets, and the frames that start in it.
+// An audio sector: its packets, and the frames that start in it. A disc's
+// last sector can stamp its padding 255:255:255, which is no frame.
 typedef struct {
     unsigned packets, starts;
     uint16_t offset[7], length[7];
@@ -51,10 +52,12 @@ static bool VibeSACDParseSector(const uint8_t *bytes, VibeSACDSector *sector) {
     for (unsigned i = 0; i < sector->starts; i++, at += dst ? 4 : 3) {
         sector->time[i] = VibeSACDTime(bytes + at);
     }
+    unsigned begun = 0;
     for (unsigned i = 0; i < sector->packets; i++) {
         uint16_t word = OSReadBigInt16(bytes, 1 + 2 * i);
         sector->begins[i] = word >> 15;
         sector->audio[i] = (word >> 11 & 7) == 2;
+        begun += sector->begins[i] && sector->audio[i];
         sector->length[i] = word & 0x7FF;
         sector->offset[i] = (uint16_t)at;
         at += sector->length[i];
@@ -62,6 +65,7 @@ static bool VibeSACDParseSector(const uint8_t *bytes, VibeSACDSector *sector) {
             return false;
         }
     }
+    sector->starts = sector->starts < begun ? sector->starts : begun;
     return true;
 }
 
@@ -99,6 +103,7 @@ static int VibeSACDTimeFrom(VibeSACDArea *area, VibeSACDRead read, void *user, u
 }
 
 static void VibeSACDParseTracks(const uint8_t *toc, size_t bytes, VibeSACDArea *area) {
+    size_t text = 0; // a sector found by its name: only some discs state its place
     for (size_t at = kVibeSACDSectorBytes; at + kVibeSACDSectorBytes <= bytes; at += kVibeSACDSectorBytes) {
         const uint8_t *sector = toc + at;
         if (memcmp(sector, "SACDTRL2", 8) == 0) {
@@ -107,9 +112,11 @@ static void VibeSACDParseTracks(const uint8_t *toc, size_t bytes, VibeSACDArea *
                 area->tracks[t].end = area->tracks[t].start + VibeSACDTime(sector + 8 + 4 * (kVibeSACDMaxTracks + t));
             }
         }
+        else if (!text && memcmp(sector, "SACDTTxt", 8) == 0) { // the first language's
+            text = at;
+        }
     }
-    size_t text = (size_t)OSReadBigInt16(toc, 128) * kVibeSACDSectorBytes;
-    if (text == 0 || text + 8 + 2 * area->trackCount > bytes || memcmp(toc + text, "SACDTTxt", 8) != 0) {
+    if (text == 0) {
         return;
     }
     for (uint32_t t = 0; t < area->trackCount; t++) {
@@ -144,14 +151,14 @@ static bool VibeSACDOpenArea(VibeSACDRead read, void *user, uint64_t sectors, ui
         area->channels = toc[32];
         area->dst = format == 0;
         area->trackCount = toc[69];
-        area->characterSet = toc[80] ? toc[90] : 2;
+        area->characterSet = toc[90] & 7;
         area->firstSector = OSReadBigInt32(toc, 72);
         area->lastSector = OSReadBigInt32(toc, 76);
         // An image cut short keeps the sectors it holds.
         if (area->lastSector >= sectors) {
             area->lastSector = (uint32_t)(sectors - 1);
         }
-        opened = toc[20] == 4 && format != 1 && format < 8 && (area->channels == 2 || area->channels == 5 || area->channels == 6)
+        opened = toc[20] == 4 && format != 1 && format < 8 && area->channels > 0 && area->channels <= kVibeSACDMaxChannels
                 && area->trackCount > 0 && area->firstSector > 0 && area->firstSector <= area->lastSector;
     }
     if (opened) {
@@ -193,10 +200,10 @@ static bool VibeSACDOpenArea(VibeSACDRead read, void *user, uint64_t sectors, ui
 }
 
 bool VibeSACDOpen(VibeSACDRead read, void *user, uint64_t fileLength, VibeSACDArea *area) {
-    // An image holds the sectors' data alone, or each with its 12-byte header and 4-byte trailer.
-    static const uint32_t strides[2] = {2048, 2064}, skips[2] = {0, 12};
+    // An image holds the sectors' data alone, or each with a header of 12 bytes and a trailer, or of 6 bytes.
+    static const uint32_t strides[3] = {2048, 2064, 2054}, skips[3] = {0, 12, 6};
     uint8_t master[2 * kVibeSACDSectorBytes];
-    for (unsigned s = 0; s < 2; s++) {
+    for (unsigned s = 0; s < 3; s++) {
         for (unsigned copy = 0; copy < kMasterTOCCopies; copy++) {
             memset(area, 0, sizeof *area);
             area->sectorStride = strides[s];

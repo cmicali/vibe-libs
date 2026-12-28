@@ -11,7 +11,9 @@
 enum {
     kMaxSets = 2 * kVibeDSTMaxChannels, // filters, and probability tables
     kMaxTaps = 128,
-    kMaxProbabilities = 64,
+    kMaxSegments = 8,       // a channel's, at most
+    kLeastFilterBytes = 128, // a filter's segment, and a table's
+    kLeastTableBytes = 4,
     kTapBytes = kMaxTaps / 8,
 };
 
@@ -25,6 +27,13 @@ typedef struct {
     unsigned length[kMaxSets];
     int value[kMaxSets][kMaxTaps];
 } VibeDSTSets;
+
+// Each channel's segments: the byte each ends before, and its set.
+typedef struct {
+    unsigned count[kVibeDSTMaxChannels];
+    size_t end[kVibeDSTMaxChannels][kMaxSegments];
+    uint8_t set[kVibeDSTMaxChannels][kMaxSegments];
+} VibeDSTSegments;
 
 struct VibeDST {
     unsigned channels;
@@ -49,21 +58,71 @@ static unsigned VibeDSTTake(VibeDSTBits *in, unsigned count) {
     return value;
 }
 
-// Which set each channel uses. A channel names a set already named, or the next.
-static bool VibeDSTReadMap(VibeDSTBits *in, unsigned channels, unsigned *map, unsigned *count) {
-    *count = 1;
-    memset(map, 0, channels * sizeof *map);
-    if (VibeDSTBit(in)) {
-        return true;
-    }
-    for (unsigned c = 1; c < channels; c++) {
-        map[c] = VibeDSTTake(in, 32 - (unsigned)__builtin_clz(*count));
-        if (map[c] > *count) {
-            return false;
+// The bits that hold any value up to `most`.
+static unsigned VibeDSTWidth(size_t most) {
+    return most ? 32 - (unsigned)__builtin_clz((unsigned)most) : 0;
+}
+
+// Where each channel's segments end. All but the last state a length, in
+// units the first of them states. No segment is shorter than `least` bytes.
+static bool VibeDSTReadSegments(VibeDSTBits *in, unsigned channels, size_t frameBytes, size_t least, bool filters,
+                                VibeDSTSegments *segments) {
+    bool shared = VibeDSTBit(in);
+    unsigned most = filters ? (shared ? 4 : 3) : kMaxSegments - 1;
+    size_t unit = 0;
+    for (unsigned c = 0; c < channels; c++) {
+        if (c && shared) {
+            segments->count[c] = segments->count[0];
+            memcpy(segments->end[c], segments->end[0], sizeof segments->end[0]);
+            continue;
         }
-        *count += map[c] == *count;
+        size_t left = frameBytes - least, end = 0;
+        unsigned count = 0;
+        while (!VibeDSTBit(in)) {
+            if (count == most) {
+                return false;
+            }
+            if (!unit) {
+                unit = VibeDSTTake(in, VibeDSTWidth(frameBytes - least));
+                if (unit == 0 || unit > frameBytes - least) {
+                    return false;
+                }
+            }
+            size_t length = VibeDSTTake(in, VibeDSTWidth(left / unit)) * unit;
+            if (length < least || length > left) {
+                return false;
+            }
+            left -= length;
+            segments->end[c][count++] = end += length;
+        }
+        segments->end[c][count++] = frameBytes;
+        segments->count[c] = count;
     }
     return true;
+}
+
+// Which set each segment uses: one already named, or the next.
+static bool VibeDSTReadMap(VibeDSTBits *in, unsigned channels, VibeDSTSegments *segments, unsigned *count) {
+    bool shared = VibeDSTBit(in);
+    *count = 1;
+    for (unsigned c = 0; c < channels; c++) {
+        if (c && shared) {
+            if (segments->count[c] != segments->count[0]) {
+                return false;
+            }
+            memcpy(segments->set[c], segments->set[0], sizeof segments->set[0]);
+            continue;
+        }
+        for (unsigned s = 0; s < segments->count[c]; s++) {
+            unsigned set = c || s ? VibeDSTTake(in, VibeDSTWidth(*count)) : 0;
+            if (set > *count) {
+                return false;
+            }
+            *count += set == *count;
+            segments->set[c][s] = (uint8_t)set;
+        }
+    }
+    return *count <= 2 * channels;
 }
 
 // A Rice code with its sign after it, for a value that is not zero.
@@ -89,6 +148,11 @@ static bool VibeDSTReadSets(VibeDSTBits *in, VibeDSTSets *sets, const int predic
     for (unsigned s = 0; s < sets->count; s++) {
         unsigned length = VibeDSTTake(in, lengthBits) + 1, plain = length, order = 0, low = 0;
         int *value = sets->value[s];
+        sets->length[s] = length;
+        if (!isSigned && length == 1) {
+            value[0] = 128; // even odds, and nothing states it
+            continue;
+        }
         bool coded = VibeDSTBit(in);
         if (coded) {
             order = VibeDSTTake(in, 2) + 1;
@@ -97,7 +161,6 @@ static bool VibeDSTReadSets(VibeDSTBits *in, VibeDSTSets *sets, const int predic
             }
             plain = order;
         }
-        sets->length[s] = length;
         for (unsigned i = 0; i < plain; i++) {
             int raw = (int)VibeDSTTake(in, valueBits);
             value[i] = !isSigned ? raw + 1 : raw > most ? raw - (1 << valueBits) : raw;
@@ -162,7 +225,7 @@ static inline unsigned VibeDSTDecodeBit(VibeDSTArithmetic *coder, VibeDSTBits *i
 }
 
 VibeDST *VibeDSTCreate(unsigned channels, size_t frameBytes) {
-    if (channels == 0 || channels > kVibeDSTMaxChannels || frameBytes == 0) {
+    if (channels == 0 || channels > kVibeDSTMaxChannels || frameBytes <= kLeastFilterBytes) {
         return NULL;
     }
     VibeDST *dst = calloc(1, sizeof *dst);
@@ -194,21 +257,31 @@ bool VibeDSTDecodeFrame(VibeDST *dst, const uint8_t *frame, size_t size, uint8_t
         memcpy(out, frame + 1, bytes);
         return true;
     }
-    // One segmentation for filters and tables, for every channel, of one segment.
-    if (VibeDSTTake(&in, 3) != 7) {
-        return false;
-    }
-    unsigned filterOf[kVibeDSTMaxChannels], tableOf[kVibeDSTMaxChannels];
+    // Segments and maps each say first whether the tables share the filters'.
+    VibeDSTSegments filterSegments, tableSegments;
     bool half[kVibeDSTMaxChannels];
     bool same = VibeDSTBit(&in);
-    if (!VibeDSTReadMap(&in, channels, filterOf, &dst->filters.count)) {
+    if (!VibeDSTReadSegments(&in, channels, dst->frameBytes, kLeastFilterBytes, true, &filterSegments)) {
         return false;
     }
     if (same) {
-        memcpy(tableOf, filterOf, sizeof tableOf);
+        tableSegments = filterSegments;
+    }
+    else if (!VibeDSTReadSegments(&in, channels, dst->frameBytes, kLeastTableBytes, false, &tableSegments)) {
+        return false;
+    }
+    same = VibeDSTBit(&in);
+    if (!VibeDSTReadMap(&in, channels, &filterSegments, &dst->filters.count)) {
+        return false;
+    }
+    if (same) {
+        if (memcmp(tableSegments.count, filterSegments.count, channels * sizeof(unsigned)) != 0) {
+            return false;
+        }
+        memcpy(tableSegments.set, filterSegments.set, sizeof tableSegments.set);
         dst->tables.count = dst->filters.count;
     }
-    else if (!VibeDSTReadMap(&in, channels, tableOf, &dst->tables.count)) {
+    else if (!VibeDSTReadMap(&in, channels, &tableSegments, &dst->tables.count)) {
         return false;
     }
     for (unsigned c = 0; c < channels; c++) {
@@ -220,15 +293,22 @@ bool VibeDSTDecodeFrame(VibeDST *dst, const uint8_t *frame, size_t size, uint8_t
     }
     VibeDSTBuildSums(dst);
     VibeDSTArithmetic coder = {4095, VibeDSTTake(&in, 12)};
+    if (coder.code == 4095) {
+        return false; // outside the range, where no code can be
+    }
     // The code opens with one bit that carries nothing. Its probability is
     // the first filter value's low seven bits, reversed.
     VibeDSTDecodeBit(&coder, &in, (__builtin_bitreverse8((uint8_t)(dst->filters.value[0][0] & 127)) >> 1) + 1);
     uint8_t history[kVibeDSTMaxChannels][kTapBytes];
     memset(history, 0xAA, sizeof history);
     memset(out, 0, bytes);
+    unsigned filterAt[kVibeDSTMaxChannels] = {0}, tableAt[kVibeDSTMaxChannels] = {0};
     for (size_t i = 0; i < dst->frameBytes * 8; i++) {
         for (unsigned c = 0; c < channels; c++) {
-            const unsigned f = filterOf[c], t = tableOf[c];
+            // Segments end on whole bytes, and the last ends with the frame.
+            filterAt[c] += i >> 3 == filterSegments.end[c][filterAt[c]];
+            tableAt[c] += i >> 3 == tableSegments.end[c][tableAt[c]];
+            const unsigned f = filterSegments.set[c][filterAt[c]], t = tableSegments.set[c][tableAt[c]];
             uint8_t *past = history[c];
             int predicted = 0;
             for (unsigned b = 0; b < kTapBytes; b++) {
@@ -237,7 +317,7 @@ bool VibeDSTDecodeFrame(VibeDST *dst, const uint8_t *frame, size_t size, uint8_t
             // The sum wraps at 16 bits, as the format's does.
             predicted = (int16_t)predicted;
             unsigned probability = 128;
-            if (!half[c] || i >= dst->filters.length[f]) {
+            if (!half[c] || i >= dst->filters.length[filterSegments.set[c][0]]) {
                 unsigned index = (unsigned)abs(predicted) >> 3, last = dst->tables.length[t] - 1;
                 probability = (unsigned)dst->tables.value[t][index < last ? index : last];
             }
@@ -254,5 +334,6 @@ bool VibeDSTDecodeFrame(VibeDST *dst, const uint8_t *frame, size_t size, uint8_t
             memcpy(past + 8, &high, 8);
         }
     }
-    return true;
+    // A code with whole bytes left over was not this frame's.
+    return in.at + 7 >= in.bits;
 }

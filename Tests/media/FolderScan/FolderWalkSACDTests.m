@@ -37,4 +37,22 @@
     [NSFileManager.defaultManager removeItemAtURL:folder error:NULL];
 }
 
+// Text is in the character set the disc names.
+- (void)testATitleIsReadInTheDiscsCharacterSet {
+    NSURL *disc = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".iso"]]];
+    NSData *dsd = [NSMutableData dataWithLength:4704 * 2];
+    NSArray<NSArray *> *cases = @[@[@0, @(kCFStringEncodingISOLatin1), @"Café"], @[@3, @(kCFStringEncodingShiftJIS), @"交響曲第９番"],
+                                  @[@4, @(kCFStringEncodingEUC_KR), @"베토벤"], @[@5, @(kCFStringEncodingEUC_CN), @"中国爱乐乐团"],
+                                  @[@6, @(kCFStringEncodingBig5), @"臺北市"]];
+    for (NSArray *one in cases) {
+        NSData *bytes = [one[2] dataUsingEncoding:CFStringConvertEncodingToNSStringEncoding([one[1] unsignedIntValue])];
+        NSString *title = [[NSString alloc] initWithData:bytes encoding:NSISOLatin1StringEncoding]; // the fixture writes it back as it was
+        NSMutableData *image = [VibeSACDImage(dsd, 2, NO, @[@0], @[title], 0, 0) mutableCopy];
+        VibePutBE(image, 540 * 2048 + 90, [one[0] unsignedIntValue], 1);
+        [image writeToURL:disc atomically:NO];
+        XCTAssertEqualObjects([FolderWalk entriesForFile:disc].firstObject.cueTitle, one[2]);
+    }
+    [NSFileManager.defaultManager removeItemAtURL:disc error:NULL];
+}
+
 @end

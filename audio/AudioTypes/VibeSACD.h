@@ -45,11 +45,11 @@ typedef struct {
 } VibeSACDTrack;
 
 typedef struct {
-    uint32_t channels;    // 2, 5, or 6
+    uint32_t channels;    // 1 to 6. Discs hold 2, 5, or 6
     bool dst;
     uint32_t frames;      // the area's length
     uint32_t trackCount;
-    uint8_t characterSet; // the disc's code: 1 and 2 are Latin, 3 is Shift JIS, 4 KS C 5601, 5 GB 2312, 6 Big5
+    uint8_t characterSet; // the disc's code: 3 is Shift JIS, 4 KS C 5601, 5 GB 2312, 6 Big5, any other Latin
     char album[kVibeSACDTextBytes], artist[kVibeSACDTextBytes];
     VibeSACDTrack tracks[kVibeSACDMaxTracks];
     // The reader's own.

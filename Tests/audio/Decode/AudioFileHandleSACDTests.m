@@ -90,15 +90,15 @@ static NSData *VibeInterleavedDSD(uint32_t channels, uint32_t multiple, size_t f
 
 - (void)testAnSACDImageDecodesAsTheSameDSDInADSF {
     const size_t frames = 24;
-    for (NSNumber *count in @[@2, @5, @6]) {
+    for (NSNumber *count in @[@1, @2, @3, @4, @5, @6]) {
         uint32_t channels = count.unsignedIntValue;
         NSData *dsd = VibeInterleavedDSD(channels, 1, frames);
-        AudioFileHandle *dsf = [self open:VibeDSFFile(channels == 2 ? 2 : channels + 1, 1, NO, frames * 37632, VibeSACDTones(), nil)
+        AudioFileHandle *dsf = [self open:VibeDSFFile(channels < 5 ? channels : channels + 1, 1, NO, frames * 37632, VibeSACDTones(), nil)
                                     named:@"same.dsf"];
         NSData *expected = [self decode:dsf];
         for (int kind = 0; kind < 4; kind++) {
             AudioFileHandle *handle = [self open:VibeSACDImage(dsd, channels, kind & 1, @[@0, @8], @[@"A", @"B"],
-                                                              kind & 2 ? 150 : 0, kind & 2) named:@"disc.ISO"];
+                                                              kind & 2 ? 150 : 0, kind == 0 ? 0 : kind == 1 ? 6 : 12) named:@"disc.ISO"];
             XCTAssertNotNil(handle);
             XCTAssertEqual(handle.length, dsf.length);
             XCTAssertEqualObjects(handle.processingFormat, dsf.processingFormat);
