@@ -522,6 +522,8 @@ static const NSTimeInterval kMP3Duration = 38 * 1152 / 44100.0;
 - (void)testDSDIFFAndSACDTakeTheirFactsFromTheHandle {
     NSMutableData *dsd = [NSMutableData dataWithLength:75 * 4704 * 2]; // one second
     memset(dsd.mutableBytes, 0x69, dsd.length);
+    // MPEG frame headers, which TagLib's sniff would take for an MP3's.
+    for (NSUInteger at = 0; at < 3; at++) memcpy((uint8_t *)dsd.mutableBytes + at * 1044, "\xFF\xFB\xE0\x64", 4);
     NSDictionary<NSString *, NSData *> *files = @{
         @"plain.dff": VibeDFFFile(dsd, 2, 2822400, NO), @"coded.dff": VibeDFFFile(dsd, 2, 2822400, YES),
         @"disc.iso": VibeSACDImage(dsd, 2, NO, @[@0], @[@"One"], 0, NO),

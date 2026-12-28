@@ -16,6 +16,7 @@
 #import "VibeTagWriter.h"
 #import "AudioFileFixtures.h"
 #import "DSFFixtures.h"
+#import "DSTFixtures.h"
 #import "OggFixtures.h"
 
 #include <audioproperties.h>
@@ -394,6 +395,28 @@ static NSData *VibeDSFTag(NSData *jpeg) {
     XCTAssertEqualObjects(Detected([self rename:dsf to:@"misnamed.mp3"]), VibeAudioFileFormatDSD);
     dsf = [self writeDSF:@"sniffed.dsf" tag:nil];
     XCTAssertEqualObjects(Detected([self rename:dsf to:@"noextension"]), VibeAudioFileFormatDSD);
+}
+
+// DSD that holds two whole MPEG frame headers is still DSD, whatever the
+// file's name, and no tag is written to it.
+- (void)testDSDHoldingMPEGSyncIsNoMP3 {
+    NSMutableData *dsd = [NSMutableData dataWithLength:75 * 4704 * 2];
+    memset(dsd.mutableBytes, 0x69, dsd.length);
+    for (NSUInteger at = 0; at < 3; at++) memcpy((uint8_t *)dsd.mutableBytes + at * 1044, "\xFF\xFB\xE0\x64", 4);
+    NSData *dff = VibeDFFFile(dsd, 2, 2822400, NO), *disc = VibeSACDImage(dsd, 2, NO, @[@0], @[@"One"], 0, NO);
+    NSDictionary<NSString *, NSData *> *files = @{@"a.dff": dff, @"a.mp3": dff, @"a.wav": dff, @"a.ape": dff, @"a": dff, @"a.iso": disc};
+    for (NSString *name in files) {
+        NSURL *url = [_dir URLByAppendingPathComponent:name];
+        XCTAssertTrue([files[name] writeToURL:url atomically:YES]);
+        TagLibAudioFile file(url.fileSystemRepresentation);
+        XCTAssertTrue(file.isNull(), @"%@", name);
+        XCTAssertTrue(file.isUnparsedDSD(), @"%@", name);
+        NSError *error = nil;
+        XCTAssertFalse(VibeTagLibWriteTags(url.path, @{VibeTagFieldTitle: @[@"New"]}, NO, nil, nil, VibeTagWriteSyncFull, NULL, &error), @"%@", name);
+        XCTAssertEqual(error.code, VibeTagWriteErrorNoParser, @"%@", name);
+        XCTAssertEqualObjects([NSData dataWithContentsOfURL:url], files[name], @"%@", name);
+    }
+    XCTAssertNil(VibeTagLibAudioDigest([_dir URLByAppendingPathComponent:@"a.dff"].path, NULL));
 }
 
 // The writer takes a DSF's ID3v2 tag: a title written reads back through

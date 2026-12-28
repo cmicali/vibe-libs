@@ -636,8 +636,7 @@ static NSDictionary<VibeTagField, NSString *> *_Nullable DecodedTexts(NSCoder *c
         VibeTagByteRangeRead read = VibeTagRangeReadForPath(url.path, &length);
         TagLibAudioFile fileRef(url.path.UTF8String, true, read, length);
         if (fileRef.isNull()) {
-            NSString *extension = url.pathExtension.lowercaseString;
-            if ([extension isEqualToString:@"dff"] || [extension isEqualToString:@"iso"]) {
+            if (fileRef.isUnparsedDSD()) {
                 [self loadDSDFactsFromURL:url];
             }
             else {

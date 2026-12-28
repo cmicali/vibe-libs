@@ -254,6 +254,10 @@ TagLibAudioFile::TagLibAudioFile(const char *path, bool readProperties, VibeTagB
     if (!_stream->isOpen()) {
         return;
     }
+    _isUnparsedDSD = [@(path).pathExtension caseInsensitiveCompare:@"iso"] == NSOrderedSame || isDSDIFF(_stream.get());
+    if (_isUnparsedDSD) {
+        return;
+    }
     _file = openByExtension(path, _stream.get(), readProperties);
     if (!_file || !_file->isValid()) {
         // TRAP: the refused parser leaves the stream anywhere, and RIFF reads
@@ -277,6 +281,17 @@ bool TagLibAudioFile::isOgg(TagLib::IOStream *stream) {
 // It is a failed parse, as its play is.
 bool TagLibAudioFile::isOggFLAC(TagLib::IOStream *stream) {
     return isOgg(stream) && TagLib::Utils::readHeader(stream, 1024, false).find("\x7F" "FLAC\x01") >= 0;
+}
+
+// TRAP: checked before any parser. The MPEG, WAV, and APE parsers take its
+// bytes as valid under their own extensions, and the MPEG sniff takes two
+// frame headers anywhere, which DSD's bytes can hold. Taken as an MP3, a
+// DSDIFF file states an MP3's facts, and a tag write puts ID3v2 before its
+// header, so it no longer plays. An .iso is refused by its name, since its
+// first sectors are blank.
+bool TagLibAudioFile::isDSDIFF(TagLib::IOStream *stream) {
+    const TagLib::ByteVector id = TagLib::Utils::readHeader(stream, 16, false);
+    return id.startsWith("FRM8") && id.containsAt("DSD ", 12);
 }
 
 // MPEG has no signature of its own, so a file named as MPEG is checked for
