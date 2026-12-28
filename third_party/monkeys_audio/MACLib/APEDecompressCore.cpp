@@ -6,6 +6,7 @@
 #include "NewPredictorOld.h"
 #include "MemoryIO.h"
 #include "Interim.h"
+#include <new>
 
 namespace APE
 {
@@ -74,7 +75,20 @@ void CAPEDecompressCore::Run()
 
         if (m_bExit) break;
 
-        int nResult = DecodeFrame();
+        int nResult = APE_ERROR_UNDEFINED;
+        try
+        {
+            nResult = DecodeFrame();
+        }
+        catch (const std::bad_alloc &)
+        {
+            nResult = APE_ERROR_INSUFFICIENT_MEMORY;
+        }
+        catch (...)
+        {
+            // an exception that left this thread would end the process
+        }
+
         if (nResult != APE_ERROR_SUCCESS)
             SetErrorState(nResult);
         else

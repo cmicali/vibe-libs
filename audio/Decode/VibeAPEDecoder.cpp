@@ -227,6 +227,7 @@ extern "C" VibeAPEDecoder *VibeAPEDecoderOpen(VibeAPEReadFunction read, void *us
             int64 firstOutside = 0;
             int64 version = info->GetInfo(IAPEInfo::APE_INFO_FILE_VERSION);
             int64 bits = info->GetInfo(IAPEInfo::APE_INFO_BITS_PER_SAMPLE);
+            int64 level = info->GetInfo(IAPEInfo::APE_INFO_COMPRESSION_LEVEL);
             int64 perFrame = info->GetInfo(IAPEInfo::APE_INFO_BLOCKS_PER_FRAME);
             bool isFloat = info->GetInfo(IAPEInfo::APE_INFO_FORMAT_FLAGS) & APE_FORMAT_FLAG_FLOATING_POINT;
             if (version > APE_FILE_VERSION_NUMBER && version != 4110) {
@@ -235,6 +236,9 @@ extern "C" VibeAPEDecoder *VibeAPEDecoderOpen(VibeAPEReadFunction read, void *us
                 code = VibeAPEErrorUnsupportedDepth;
             } else if (isFloat && bits != 32) {
                 code = VibeAPEErrorUnsupportedDepth;
+            } else if (level < APE_COMPRESSION_LEVEL_FAST || level > APE_COMPRESSION_LEVEL_INSANE || level % 1000 != 0) {
+                // The SDK would open it, then fail to decode every frame.
+                code = VibeAPEErrorUnsupportedLevel;
             } else if (perFrame > kVibeAPELargestFrame
                     || perFrame * info->GetInfo(IAPEInfo::APE_INFO_BLOCK_ALIGN) > kVibeAPELargestFrameBytes) {
                 code = VibeAPEErrorFrameTooLarge;

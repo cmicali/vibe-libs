@@ -41,6 +41,7 @@ enum {
     VibeAPEErrorFrameTooLarge = 90001,     // a frame larger than any encoder writes
     VibeAPEErrorUnsupportedDepth = 90002,  // a sample width the SDK does not decode, or float but 32-bit
     VibeAPEErrorBadSeekTable = 90003,      // a seek table shorter than the frames, out of order, or with a gap past the file's size
+    VibeAPEErrorUnsupportedLevel = 90004,  // a compression level no encoder writes
 };
 
 // Opens the file whose `size` bytes `read` reads. Reads only the head: any

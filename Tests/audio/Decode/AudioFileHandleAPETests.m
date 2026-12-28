@@ -258,6 +258,41 @@ static float APEFixtureFloat(int64_t frame, uint32_t channel, uint32_t bits) {
     XCTAssertLessThanOrEqual(silent, 73728, @"one frame's worth at most");
 }
 
+// An SDK throw on its worker's thread is that frame's error. Uncaught, it
+// ended the process. The open takes Insane in any version, but the SDK has no
+// Insane predictor before 3.95, and throws as it makes one. So this 3.94
+// file, written here, plays as silence.
+- (void)testAThrowOnTheWorkerIsADamagedFrame {
+    NSMutableData *bytes = [NSMutableData dataWithLength:440];
+    uint8_t *raw = bytes.mutableBytes;
+    memcpy(raw, "MAC ", 4);
+    OSWriteLittleInt16(raw, 4, 3940);
+    OSWriteLittleInt16(raw, 6, 5000);    // the level
+    OSWriteLittleInt16(raw, 8, 1 << 5);  // no WAV header is stored
+    OSWriteLittleInt16(raw, 10, 1);      // the channels
+    OSWriteLittleInt32(raw, 12, 44100);
+    OSWriteLittleInt32(raw, 24, 2);      // the frames
+    OSWriteLittleInt32(raw, 28, 1000);   // the last one's length
+    OSWriteLittleInt32(raw, 32, 40);     // the seek table
+    OSWriteLittleInt32(raw, 36, 240);
+    AudioFileHandle *handle = [self open:[self write:bytes named:@"old-insane.ape"]];
+    const AVAudioFrameCount length = 73728 + 1000;
+    XCTAssertEqual(handle.length, length);
+    AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:handle.processingFormat frameCapacity:length];
+    for (NSNumber *start in @[@0, @100]) {
+        NSError *error = nil;
+        XCTAssertTrue([handle seekToFrame:start.longLongValue error:&error], @"%@", error);
+        XCTAssertTrue([handle readIntoBuffer:buffer error:&error], @"%@", error);
+        XCTAssertEqual(buffer.frameLength, length - start.unsignedIntValue);
+        for (AVAudioFrameCount f = 0; f < buffer.frameLength; f++) {
+            if (buffer.floatChannelData[0][f] != 0) {
+                XCTFail(@"frame %u is %g, not silence", f, buffer.floatChannelData[0][f]);
+                return;
+            }
+        }
+    }
+}
+
 // The SDK's reads over bytes in memory.
 static int64_t APEReadBytes(void *user, int64_t position, void *buffer, int64_t count) {
     NSData *bytes = (__bridge NSData *)user;
@@ -345,6 +380,8 @@ static int64_t APEReadBytes(void *user, int64_t position, void *buffer, int64_t 
                    VibeAPEErrorUnsupportedDepth, @"a 12-bit width");
     XCTAssertEqual([self openEdited:@"long" edit:^(uint8_t *b) { OSWriteLittleInt16(b, 54, 1 << 12); }],
                    VibeAPEErrorUnsupportedDepth, @"a float flag on 16 bits");
+    XCTAssertEqual([self openEdited:@"long" edit:^(uint8_t *b) { OSWriteLittleInt16(b, 52, 2001); }],
+                   VibeAPEErrorUnsupportedLevel, @"a compression level no encoder writes");
     XCTAssertEqual([self openEdited:@"long" edit:^(uint8_t *b) {
         uint32_t second = OSReadLittleInt32(b, 80);
         OSWriteLittleInt32(b, 80, OSReadLittleInt32(b, 84));
