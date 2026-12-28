@@ -7779,11 +7779,14 @@ typedef struct
     void* pUserData;                        /* The user data passed on onRead and onSeek. This is the user data that was passed on drflac_open() and family. */
     drflac_uint64 currentBytePos;           /* The position of the byte we are sitting on in the physical byte stream. Used for efficient seeking. */
     drflac_uint64 firstBytePos;             /* The position of the first byte in the physical bitstream. Points to the start of the "OggS" identifier of the FLAC bos page. */
+    drflac_uint64 endBytePos;               /* Where the stream's pages are known to end in the physical bitstream: 0 before the first seek, all ones when there is no telling. */
     drflac_uint32 serialNumber;             /* The serial number of the FLAC audio pages. This is determined by the initial header page that was read during initialization. */
     drflac_ogg_page_header bosPageHeader;   /* Used for seeking. */
     drflac_ogg_page_header currentPageHeader;
     drflac_uint32 bytesRemainingInPage;
     drflac_uint32 pageDataSize;
+    drflac_uint64 firstFramePagePos;        /* The position in the physical byte stream of the page the first FLAC frame starts in, or right after. */
+    drflac_uint32 firstFrameBytesRemaining; /* The bytes left in that page where the frame starts. */
     drflac_uint8 pageData[DRFLAC_OGG_MAX_PAGE_SIZE];
 } drflac_oggbs; /* oggbs = Ogg Bitstream */
 
@@ -7809,7 +7812,7 @@ static drflac_bool32 drflac_oggbs__seek_physical(drflac_oggbs* oggbs, drflac_uin
             if (!oggbs->onSeek(oggbs->pUserData, 0x7FFFFFFF, DRFLAC_SEEK_SET)) {
                 return DRFLAC_FALSE;
             }
-            oggbs->currentBytePos = offset;
+            oggbs->currentBytePos = 0x7FFFFFFF;   /* The seek below adds the rest. */
 
             return drflac_oggbs__seek_physical(oggbs, offset - 0x7FFFFFFF, DRFLAC_SEEK_CUR);
         }
@@ -8022,15 +8025,15 @@ static drflac_bool32 drflac__on_seek_ogg(void* pUserData, int offset, drflac_see
 
     /* Seeking is always forward which makes things a lot simpler. */
     if (origin == DRFLAC_SEEK_SET) {
-        if (!drflac_oggbs__seek_physical(oggbs, (int)oggbs->firstBytePos, DRFLAC_SEEK_SET)) {
+        /*
+        The first FLAC frame is the only position in the FLAC stream that is ever sought to. Its page checked out when the stream was opened.
+        The pages before it, with the headers, may not, and then counting from the first of them lands elsewhere or fails.
+        */
+        if (!drflac_oggbs__seek_physical(oggbs, oggbs->firstFramePagePos, DRFLAC_SEEK_SET) || !drflac_oggbs__goto_next_page(oggbs, drflac_ogg_fail_on_crc_mismatch)) {
             return DRFLAC_FALSE;
         }
 
-        if (!drflac_oggbs__goto_next_page(oggbs, drflac_ogg_fail_on_crc_mismatch)) {
-            return DRFLAC_FALSE;
-        }
-
-        return drflac__on_seek_ogg(pUserData, offset, DRFLAC_SEEK_CUR);
+        oggbs->bytesRemainingInPage = oggbs->firstFrameBytesRemaining;
     } else if (origin == DRFLAC_SEEK_CUR) {
         while (bytesSeeked < offset) {
             int bytesRemainingToSeek = offset - bytesSeeked;
@@ -8075,165 +8078,140 @@ static drflac_bool32 drflac__on_tell_ogg(void* pUserData, drflac_int64* pCursor)
 }
 
 
-static drflac_bool32 drflac_ogg__seek_to_pcm_frame(drflac* pFlac, drflac_uint64 pcmFrameIndex)
+/*
+Goes to the first of the stream's pages at or after the physical position pos, and before limit, that ends a packet, and puts its position
+in *pPagePos. Only such a page has a granule position: the PCM frames up to the end of the last packet it ends.
+*/
+static drflac_bool32 drflac_oggbs__goto_page_with_granule_position(drflac_oggbs* oggbs, drflac_uint64 pos, drflac_uint64 limit, drflac_uint64* pPagePos)
 {
-    drflac_oggbs* oggbs = (drflac_oggbs*)pFlac->_oggbs;
-    drflac_uint64 originalBytePos;
-    drflac_uint64 runningGranulePosition;
-    drflac_uint64 runningFrameBytePos;
-    drflac_uint64 runningPCMFrameCount;
-
-    DRFLAC_ASSERT(oggbs != NULL);
-
-    originalBytePos = oggbs->currentBytePos;   /* For recovery. Points to the OggS identifier. */
-
-    /* Silence pending for lost frames belongs to the position being left. */
-    pFlac->_lostPCMFramesRemaining = 0;
-    pFlac->_hasFrameAfterLoss      = DRFLAC_FALSE;
-
-    /* First seek to the first frame. */
-    if (!drflac__seek_to_byte(&pFlac->bs, pFlac->firstFLACFramePosInBytes)) {
+    if (!drflac_oggbs__seek_physical(oggbs, pos, DRFLAC_SEEK_SET)) {
         return DRFLAC_FALSE;
     }
-    oggbs->bytesRemainingInPage = 0;
 
-    runningGranulePosition = 0;
-    for (;;) {
+    do {
         if (!drflac_oggbs__goto_next_page(oggbs, drflac_ogg_recover_on_crc_mismatch)) {
-            drflac_oggbs__seek_physical(oggbs, originalBytePos, DRFLAC_SEEK_SET);
-            return DRFLAC_FALSE;   /* Never did find that sample... */
-        }
-
-        runningFrameBytePos = oggbs->currentBytePos - drflac_ogg__get_page_header_size(&oggbs->currentPageHeader) - oggbs->pageDataSize;
-        if (oggbs->currentPageHeader.granulePosition >= pcmFrameIndex) {
-            break; /* The sample is somewhere in the previous page. */
-        }
-
-        /*
-        At this point we know the sample is not in the previous page. It could possibly be in this page. For simplicity we
-        disregard any pages that do not begin a fresh packet.
-        */
-        if ((oggbs->currentPageHeader.headerType & 0x01) == 0) {    /* <-- Is it a fresh page? */
-            if (oggbs->currentPageHeader.segmentTable[0] >= 2) {
-                drflac_uint8 firstBytesInPage[2];
-                firstBytesInPage[0] = oggbs->pageData[0];
-                firstBytesInPage[1] = oggbs->pageData[1];
-
-                if ((firstBytesInPage[0] == 0xFF) && (firstBytesInPage[1] & 0xFC) == 0xF8) {    /* <-- Does the page begin with a frame's sync code? */
-                    runningGranulePosition = oggbs->currentPageHeader.granulePosition;
-                }
-
-                continue;
-            }
-        }
-    }
-
-    /*
-    We found the page that that is closest to the sample, so now we need to find it. The first thing to do is seek to the
-    start of that page. In the loop above we checked that it was a fresh page which means this page is also the start of
-    a new frame. This property means that after we've seeked to the page we can immediately start looping over frames until
-    we find the one containing the target sample.
-    */
-    if (!drflac_oggbs__seek_physical(oggbs, runningFrameBytePos, DRFLAC_SEEK_SET)) {
-        return DRFLAC_FALSE;
-    }
-    if (!drflac_oggbs__goto_next_page(oggbs, drflac_ogg_recover_on_crc_mismatch)) {
-        return DRFLAC_FALSE;
-    }
-
-    /*
-    At this point we'll be sitting on the first byte of the frame header of the first frame in the page. We just keep
-    looping over these frames until we find the one containing the sample we're after.
-    */
-    runningPCMFrameCount = runningGranulePosition;
-    for (;;) {
-        /*
-        There are two ways to find the sample and seek past irrelevant frames:
-          1) Use the native FLAC decoder.
-          2) Use Ogg's framing system.
-
-        Both of these options have their own pros and cons. Using the native FLAC decoder is slower because it needs to
-        do a full decode of the frame. Using Ogg's framing system is faster, but more complicated and involves some code
-        duplication for the decoding of frame headers.
-
-        Another thing to consider is that using the Ogg framing system will perform direct seeking of the physical Ogg
-        bitstream. This is important to consider because it means we cannot read data from the drflac_bs object using the
-        standard drflac__*() APIs because that will read in extra data for its own internal caching which in turn breaks
-        the positioning of the read pointer of the physical Ogg bitstream. Therefore, anything that would normally be read
-        using the native FLAC decoding APIs, such as drflac__read_next_flac_frame_header(), need to be re-implemented so as to
-        avoid the use of the drflac_bs object.
-
-        Considering these issues, I have decided to use the slower native FLAC decoding method for the following reasons:
-          1) Seeking is already partially accelerated using Ogg's paging system in the code block above.
-          2) Seeking in an Ogg encapsulated FLAC stream is probably quite uncommon.
-          3) Simplicity.
-        */
-        drflac_uint64 firstPCMFrameInFLACFrame = 0;
-        drflac_uint64 lastPCMFrameInFLACFrame = 0;
-        drflac_uint64 pcmFrameCountInThisFrame;
-
-        if (!drflac__read_next_flac_frame_header(&pFlac->bs, pFlac->bitsPerSample, &pFlac->currentFLACFrame.header)) {
             return DRFLAC_FALSE;
         }
 
-        drflac__get_pcm_frame_range_of_current_flac_frame(pFlac, &firstPCMFrameInFLACFrame, &lastPCMFrameInFLACFrame);
-
-        pcmFrameCountInThisFrame = (lastPCMFrameInFLACFrame - firstPCMFrameInFLACFrame) + 1;
-
-        /* If we are seeking to the end of the file and we've just hit it, we're done. */
-        if (pcmFrameIndex == pFlac->totalPCMFrameCount && (runningPCMFrameCount + pcmFrameCountInThisFrame) == pFlac->totalPCMFrameCount) {
-            drflac_result result = drflac__decode_flac_frame(pFlac);
-            if (result == DRFLAC_SUCCESS) {
-                pFlac->currentPCMFrame = pcmFrameIndex;
-                pFlac->currentFLACFrame.pcmFramesRemaining = 0;
-                return DRFLAC_TRUE;
-            } else {
-                return DRFLAC_FALSE;
-            }
+        *pPagePos = oggbs->currentBytePos - drflac_ogg__get_page_header_size(&oggbs->currentPageHeader) - oggbs->pageDataSize;
+        if (*pPagePos >= limit) {
+            return DRFLAC_FALSE;
         }
+    } while (oggbs->currentPageHeader.granulePosition == ~(drflac_uint64)0);
 
-        if (pcmFrameIndex < (runningPCMFrameCount + pcmFrameCountInThisFrame)) {
-            /*
-            The sample should be in this FLAC frame. We need to fully decode it, however if it's an invalid frame (a CRC mismatch), we need to pretend
-            it never existed and keep iterating.
-            */
-            drflac_result result = drflac__decode_flac_frame(pFlac);
-            if (result == DRFLAC_SUCCESS) {
-                /* The frame is valid. We just need to skip over some samples to ensure it's sample-exact. */
-                drflac_uint64 pcmFramesToDecode = (size_t)(pcmFrameIndex - runningPCMFrameCount);    /* <-- Safe cast because the maximum number of samples in a frame is 65535. */
-                if (pcmFramesToDecode == 0) {
-                    return DRFLAC_TRUE;
-                }
-
-                pFlac->currentPCMFrame = runningPCMFrameCount;
-
-                return drflac__seek_forward_by_pcm_frames(pFlac, pcmFramesToDecode) == pcmFramesToDecode;  /* <-- If this fails, something bad has happened (it should never fail). */
-            } else {
-                if (result == DRFLAC_CRC_MISMATCH) {
-                    continue;   /* CRC mismatch. Pretend this frame never existed. */
-                } else {
-                    return DRFLAC_FALSE;
-                }
-            }
-        } else {
-            /*
-            It's not in this frame. We need to seek past the frame, but check if there was a CRC mismatch. If so, we pretend this
-            frame never existed and leave the running sample count untouched.
-            */
-            drflac_result result = drflac__seek_to_next_flac_frame(pFlac);
-            if (result == DRFLAC_SUCCESS) {
-                runningPCMFrameCount += pcmFrameCountInThisFrame;
-            } else {
-                if (result == DRFLAC_CRC_MISMATCH) {
-                    continue;   /* CRC mismatch. Pretend this frame never existed. */
-                } else {
-                    return DRFLAC_FALSE;
-                }
-            }
-        }
-    }
+    return DRFLAC_TRUE;
 }
 
+/*
+Goes to the last page whose granule position is at or before pcmFrameIndex, by bisecting the physical stream. The headers' pages are at 0,
+so there always is one in a stream that opened. The pages of another stream chained after this one count as past the end, and that end is
+kept, since finding it reads every page header in between. Without a length to bisect the pages are walked from the first. All ones less
+one, past every PCM frame but no granule position's "none", goes to the stream's last page.
+*/
+static drflac_bool32 drflac_ogg__goto_last_page_before(drflac_oggbs* oggbs, drflac_uint64 pcmFrameIndex)
+{
+    drflac_uint64 lo = oggbs->firstBytePos;
+    drflac_uint64 end = oggbs->endBytePos;
+    drflac_bool32 isTailFirst = (pcmFrameIndex == ~(drflac_uint64)0 - 1);
+    drflac_uint64 hi;
+    drflac_uint64 pagePos;
+
+    if (end == 0) {
+        drflac_int64 cursor;
+        end = ~(drflac_uint64)0;
+        if (oggbs->onTell != NULL && oggbs->onSeek(oggbs->pUserData, 0, DRFLAC_SEEK_END) && oggbs->onTell(oggbs->pUserData, &cursor) && cursor > 0) {
+            end = (drflac_uint64)cursor;
+        }
+    }
+
+    hi = end;
+    while (hi != ~(drflac_uint64)0 && hi > lo && hi - lo > DRFLAC_OGG_MAX_PAGE_SIZE) {
+        drflac_uint64 mid = lo + (hi - lo) / 2;
+
+        /* The last page starts within one page's largest size of the end, and a stream still downloading may have only its head and tail. */
+        if (isTailFirst) {
+            mid = hi - DRFLAC_OGG_MAX_PAGE_SIZE;
+        }
+        isTailFirst = DRFLAC_FALSE;
+
+        if (!drflac_oggbs__goto_page_with_granule_position(oggbs, mid, hi, &pagePos)) {
+            if (hi == end) {
+                end = mid;
+            }
+            hi = mid;
+        } else if (oggbs->currentPageHeader.granulePosition > pcmFrameIndex) {
+            hi = mid;
+        } else {
+            lo = pagePos;
+        }
+    }
+
+    pagePos = lo;
+    while (drflac_oggbs__goto_page_with_granule_position(oggbs, pagePos, end, &pagePos) && oggbs->currentPageHeader.granulePosition <= pcmFrameIndex) {
+        lo = pagePos;
+        pagePos = oggbs->currentBytePos;
+    }
+
+    /* A read that failed looks like the end, but then this one most likely fails too, and the end isn't kept. */
+    if (!drflac_oggbs__goto_page_with_granule_position(oggbs, lo, ~(drflac_uint64)0, &pagePos)) {
+        return DRFLAC_FALSE;
+    }
+
+    oggbs->endBytePos = end;
+    return DRFLAC_TRUE;
+}
+
+/*
+Every FLAC frame is one packet, so the frame with the target is the first that starts after the packets ended by the last page at or before
+it. It starts in that page, in the bytes of a packet the page does not end, or in the next. When that frame is damaged or lost, silence
+takes its place up to the next good one, as it does in a decode from the start.
+*/
+static drflac_bool32 drflac_ogg__seek_to_pcm_frame(drflac* pFlac, drflac_uint64 pcmFrameIndex)
+{
+    drflac_oggbs* oggbs = (drflac_oggbs*)pFlac->_oggbs;
+    drflac_uint64 firstPCMFrame = pcmFrameIndex;
+    int iSegment;
+
+    DRFLAC_ASSERT(oggbs != NULL);
+
+    /* No frame starts at the end of the stream, so a seek there goes through the last frame. */
+    if (pFlac->totalPCMFrameCount > 0 && firstPCMFrame >= pFlac->totalPCMFrameCount) {
+        firstPCMFrame = pFlac->totalPCMFrameCount - 1;
+    }
+
+    if (!drflac_ogg__goto_last_page_before(oggbs, firstPCMFrame)) {
+        return DRFLAC_FALSE;
+    }
+
+    if (oggbs->currentPageHeader.granulePosition == 0) {
+        return drflac__seek_to_first_frame(pFlac) && drflac__seek_forward_to_pcm_frame(pFlac, pcmFrameIndex);
+    }
+
+    oggbs->bytesRemainingInPage = 0;
+    for (iSegment = oggbs->currentPageHeader.segmentCount - 1; iSegment >= 0 && oggbs->currentPageHeader.segmentTable[iSegment] == 255; iSegment -= 1) {
+        oggbs->bytesRemainingInPage += 255;
+    }
+
+    /* Positions in the FLAC stream now count from here, until the next seek to one. */
+    drflac__reset_cache(&pFlac->bs);
+    pFlac->bs.clientPos = 0;
+
+    if (!drflac__find_and_decode_next_valid_flac_frame(pFlac, drflac__get_max_bytes_of_pcm_frames(pFlac, 0))) {
+        return DRFLAC_FALSE;
+    }
+
+    drflac__get_pcm_frame_range_of_current_flac_frame(pFlac, &firstPCMFrame, NULL);
+    if (firstPCMFrame > pcmFrameIndex) {
+        pFlac->_frameAfterLoss         = pFlac->currentFLACFrame;
+        pFlac->_hasFrameAfterLoss      = DRFLAC_TRUE;
+        pFlac->_lostPCMFramesRemaining = firstPCMFrame - pcmFrameIndex;
+        pFlac->currentPCMFrame         = pcmFrameIndex;
+        return drflac__read_and_decode_next_flac_frame(pFlac);
+    }
+
+    pFlac->currentPCMFrame = firstPCMFrame;
+    return drflac__seek_forward_to_pcm_frame(pFlac, pcmFrameIndex);
+}
 
 
 static drflac_bool32 drflac__init_private__ogg(drflac_init_info* pInit, drflac_read_proc onRead, drflac_seek_proc onSeek, drflac_meta_proc onMeta, void* pUserData, void* pUserDataMD, drflac_bool32 relaxed)
@@ -8597,7 +8575,7 @@ static drflac* drflac_open_with_metadata_private(drflac_read_proc onRead, drflac
         pOggbs->onSeek = onSeek;
         pOggbs->onTell = onTell;
         pOggbs->pUserData = pUserData;
-        pOggbs->currentBytePos = init.oggFirstBytePos;
+        pOggbs->currentBytePos = init.oggFirstBytePos + 79;   /* Past the bos page, which has been read. */
         pOggbs->firstBytePos = init.oggFirstBytePos;
         pOggbs->serialNumber = init.oggSerial;
         pOggbs->bosPageHeader = init.oggBosHeader;
@@ -8672,6 +8650,10 @@ static drflac* drflac_open_with_metadata_private(drflac_read_proc onRead, drflac
     if (init.container == drflac_container_ogg) {
         drflac_oggbs* pInternalOggbs = (drflac_oggbs*)((drflac_uint8*)pFlac->pDecodedSamples + decodedSamplesAllocationSize + (seekpointCount * sizeof(drflac_seekpoint)));
         DRFLAC_COPY_MEMORY(pInternalOggbs, pOggbs, sizeof(*pOggbs));
+
+        /* The metadata has been read, so this is where the first FLAC frame starts. */
+        pInternalOggbs->firstFramePagePos        = pInternalOggbs->currentBytePos - drflac_ogg__get_page_header_size(&pInternalOggbs->currentPageHeader) - pInternalOggbs->pageDataSize;
+        pInternalOggbs->firstFrameBytesRemaining = pInternalOggbs->bytesRemainingInPage;
 
         /* At this point the pOggbs object has been handed over to pInternalOggbs and can be freed. */
         drflac__free_from_callbacks(pOggbs, &allocationCallbacks);
@@ -8771,7 +8753,7 @@ static drflac* drflac_open_with_metadata_private(drflac_read_proc onRead, drflac
     The first frame starts where the metadata ends, so the search for its header gives up past that point. A header no frame can satisfy, as
     a damaged STREAMINFO's sample size makes every one, would otherwise send the search through the whole stream at open.
     */
-    if (init.hasStreamInfoBlock && init.container == drflac_container_native) {
+    if (init.hasStreamInfoBlock) {
         drflac_frame_header firstHeader;
         if (drflac__seek_to_first_frame(pFlac)
                 && drflac__read_next_flac_frame_header_before(&pFlac->bs, pFlac->bitsPerSample, pFlac->firstFLACFramePosInBytes + 1, &firstHeader)
@@ -8786,8 +8768,21 @@ static drflac* drflac_open_with_metadata_private(drflac_read_proc onRead, drflac
     A stream that doesn't say how long it is has a totalPCMFrameCount of 0 until its length is found. Until then a seek can't be clamped to
     its end or done by bisection.
     */
-    if (init.hasStreamInfoBlock && init.container == drflac_container_native && pFlac->totalPCMFrameCount == 0) {
-        drflac__find_unknown_total_pcm_frame_count(pFlac);
+    if (init.hasStreamInfoBlock && pFlac->totalPCMFrameCount == 0) {
+#ifndef DR_FLAC_NO_OGG
+        if (init.container == drflac_container_ogg) {
+            /* The last page that ends a packet says how many PCM frames the stream has. */
+            drflac_oggbs* oggbs = (drflac_oggbs*)pFlac->_oggbs;
+            if (drflac_ogg__goto_last_page_before(oggbs, ~(drflac_uint64)0 - 1)) {
+                pFlac->totalPCMFrameCount = oggbs->currentPageHeader.granulePosition;
+            }
+            drflac__seek_to_first_frame(pFlac);
+        }
+        else
+#endif
+        {
+            drflac__find_unknown_total_pcm_frame_count(pFlac);
+        }
     }
 
     return pFlac;
@@ -12403,6 +12398,11 @@ DRFLAC_API drflac_bool32 drflac_seek_to_pcm_frame(drflac* pFlac, drflac_uint64 p
         if (pFlac->container == drflac_container_ogg)
         {
             wasSuccessful = drflac_ogg__seek_to_pcm_frame(pFlac, pcmFrameIndex);
+
+            /* No good frame follows the target, so only decoding from the start places its silence. The stream has moved, so it starts there. */
+            if (!wasSuccessful && !pFlac->_noBruteForceSeek) {
+                wasSuccessful = drflac__seek_to_first_frame(pFlac) && drflac__seek_forward_to_pcm_frame(pFlac, pcmFrameIndex);
+            }
         }
         else
 #endif

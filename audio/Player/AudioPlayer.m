@@ -383,8 +383,13 @@ submittedPlayIdentifier:(uint64_t)submittedPlayIdentifier {
     // one the voice retiring over a crossfade may still read: a contiguous cue
     // row is queued whatever the crossfade, the retire keeps a crossfade's
     // reads going, and two voices on one handle move each other's cursor. It
-    // opens its own, and the settlement drops the park.
-    if (_prefetchedFile && [key isEqualToString:_prefetchedKey]
+    // opens its own, and the settlement drops the park. Nor one a decoder may
+    // have read that the settlement could change to or from DoP.
+    BOOL parkMayChangeDoP = NO;
+#if TARGET_OS_OSX
+    parkMayChangeDoP = _prefetchedFileWasQueued && (_prefetchedFile.deliversDoP || [self wantsDoPOnQueueForFile:_prefetchedFile]);
+#endif
+    if (_prefetchedFile && !parkMayChangeDoP && [key isEqualToString:_prefetchedKey]
             && !(parkIsQueued && _incomingFadeMilliseconds > kFadeDurationMilliseconds)) {
         AudioFileHandle *prefetchedFile = _prefetchedFile;
         [self clearPrefetchOnQueue];
@@ -498,6 +503,9 @@ submittedPlayIdentifier:(uint64_t)submittedPlayIdentifier {
     // From the request's track, which a Loading rebind may have moved to
     // another row of the file. An empty window fails as an empty file does,
     // so a broken sheet cannot auto-advance through every row.
+#if TARGET_OS_OSX
+    if (file) [self followDoPOnQueueForFile:file];
+#endif
     double sampleRate = file.processingFormat.sampleRate;
     BOOL estimated = NO; // a settle after the window is taken is republished
     NSRange window = file ? VibeTrackWindowInFile(track, file, &estimated) : NSMakeRange(0, 0);
@@ -522,10 +530,15 @@ submittedPlayIdentifier:(uint64_t)submittedPlayIdentifier {
         return; // the follow reset the player and said why
     }
 #if TARGET_OS_OSX
-    [self followSongChannelsOnQueueForFile:file];
-    // Gates itself on the mode. A format switch stops the output, which cuts
-    // any declick still fading — a declick is what a cut in this mode costs.
-    [self prepareOutputOnQueueForFile:file];
+    // TRAP: a DoP file's output was prepared, and what the device took was
+    // checked, before its frames were counted. A second prepare could settle
+    // on another format with nothing to check it.
+    if (!file.deliversDoP) {
+        [self followSongChannelsOnQueueForFile:file];
+        // Gates itself on the mode. A format switch stops the output, which cuts
+        // any declick still fading — a declick is what a cut in this mode costs.
+        [self prepareOutputOnQueueForFile:file];
+    }
 #endif
     if (![self ensureSourceSegmentOnQueueRebuilt:NULL]) {
         [self resetToStoppedStateOnQueue];
@@ -751,7 +764,7 @@ submittedPlayIdentifier:(uint64_t)submittedPlayIdentifier {
         return;
     }
     if (_stalled && self.currentTrack) {
-        [self replayStalledTrackOnQueue];
+        [self replayCurrentTrackOnQueuePaused:NO];
         return;
     }
     if (_state != VibePlayerStatePaused || !_voice) {
@@ -784,19 +797,19 @@ submittedPlayIdentifier:(uint64_t)submittedPlayIdentifier {
     });
 }
 
-// A stall's park: the stream's claim went with its last reader, so the
-// ordinary play path opens, and fetches, the track afresh from here. TRAP:
-// in this queue turn, under an identity minted only while the stalled play
+// From a park with no voice or file, a stall's or a change to or from DoP:
+// the ordinary play path opens, and fetches, the track afresh from here. TRAP:
+// in this queue turn, under an identity minted only while the parked play
 // is still the newest submitted. playTrack: would queue the replay behind a
 // stop or play submitted after the resume, and the replay would then undo
 // it; a play already submitted is queued behind this turn and replaces it.
-- (void)replayStalledTrackOnQueue {
+- (void)replayCurrentTrackOnQueuePaused:(BOOL)paused {
     id<VibePlayableItem> track = self.currentTrack;
     NSTimeInterval position = self.position;
     os_unfair_lock_lock(&_stateLock);
     BOOL newest = _activeSubmittedPlayIdentifier != 0 && _activeSubmittedPlayIdentifier == _nextSubmittedPlayIdentifier;
     uint64_t submittedAt = 0;
-    uint64_t submittedPlayIdentifier = newest ? [self mintSubmittedPlayLockedForTrack:track position:position paused:NO
+    uint64_t submittedPlayIdentifier = newest ? [self mintSubmittedPlayLockedForTrack:track position:position paused:paused
                                                                           submittedAt:&submittedAt] : 0;
     os_unfair_lock_unlock(&_stateLock);
     if (!newest) {
@@ -805,7 +818,7 @@ submittedPlayIdentifier:(uint64_t)submittedPlayIdentifier {
     _replaySubmittedPlayIdentifier = submittedPlayIdentifier;
     _replayRequestIdentifier = _currentRequestIdentifier;
     [self noteAdmittedPlay:submittedPlayIdentifier submittedAt:submittedAt];
-    [self playOnQueue:track intent:VibePendingPlaybackIntentMake(position, NO) declick:YES
+    [self playOnQueue:track intent:VibePendingPlaybackIntentMake(position, paused) declick:YES
             submittedPlayIdentifier:submittedPlayIdentifier];
 }
 
@@ -1298,6 +1311,9 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
     if ([self bitPerfectOnQueue]) {
         milliseconds = MIN(milliseconds, kFadeDurationMilliseconds);
     }
+    if (_masterBus && atomic_load_explicit(&_masterBus->dop, memory_order_relaxed)) {
+        milliseconds = 0; // a fade would destroy the DSD (VibeDoP.h)
+    }
     if (!self.declick && milliseconds <= kFadeDurationMilliseconds) {
         milliseconds = 0;
     }
@@ -1306,7 +1322,7 @@ intendedSubmittedPlayIdentifier:(uint64_t)intendedSubmittedPlayIdentifier submit
 }
 
 - (float)fileGainOfItem:(nullable id<VibePlayableItem>)item inFile:(nullable AudioFileHandle *)file {
-    return VibeFileGainOfItemInFile(item, file.dsdSampleRate > 0);
+    return file.deliversDoP ? kVibeFileGainUnity : VibeFileGainOfItemInFile(item, file.dsdSampleRate > 0);
 }
 
 - (VibeVoiceID)startVoiceOnQueueForFile:(AudioFileHandle *)file atFrame:(AVAudioFramePosition)frame

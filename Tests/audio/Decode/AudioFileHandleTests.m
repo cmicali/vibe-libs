@@ -13,6 +13,8 @@
 #import "AudioFileHandle+Debug.h"
 #import "AudioFileFixtures.h"
 #import "NSURL+Emptiness.h"
+#import "OggFixtures.h"
+#include "dr_flac/dr_flac.h"
 
 @interface AudioFileHandleTests : XCTestCase
 @property (strong) NSURL *fixtureDirectory;
@@ -109,6 +111,298 @@ static int VibeDescriptorsOpenOn(NSURL *url) {
 }
 
 #pragma mark - Verdicts
+
+// How much of `samples`, `stride` apart, is a sine of `hertz`: its amplitude.
+static double VibeAmplitude(const float *samples, NSUInteger stride, NSUInteger frames, double hertz, double rate) {
+    double re = 0, im = 0;
+    for (NSUInteger i = 0; i < frames; i++) {
+        re += samples[i * stride] * cos(2 * M_PI * hertz * i / rate);
+        im += samples[i * stride] * sin(2 * M_PI * hertz * i / rate);
+    }
+    return 2 * hypot(re, im) / frames;
+}
+
+// An MP4 whose edit list was trimmed keeps its priming and leaves fewer frames
+// over at the end than Apple's decoder loses. Its length is still what decodes.
+- (void)testATrimmedEAC3MP4StatesTheLengthItDecodes {
+    NSMutableData *bytes = [[NSData dataWithContentsOfURL:VibeAC3Fixture(@"tones-eac3.mp4")] mutableCopy];
+    uint8_t *at = bytes.mutableBytes;
+    NSUInteger movie = [bytes rangeOfData:[NSData dataWithBytes:"mvhd" length:4] options:0 range:NSMakeRange(0, bytes.length)].location;
+    NSUInteger edits = [bytes rangeOfData:[NSData dataWithBytes:"elst" length:4] options:0 range:NSMakeRange(0, bytes.length)].location;
+    XCTAssertTrue(movie != NSNotFound && edits != NSNotFound);
+    // The movie counts in the track's frames, for an edit exact to the frame.
+    OSWriteBigInt32(at, movie + 16, 48000);
+    OSWriteBigInt32(at, edits + 16, 256);
+    for (NSNumber *over in @[@0, @32, @287, @288, @800]) {
+        const uint32_t stated = 24576 - 256 - over.unsignedIntValue;
+        OSWriteBigInt32(at, movie + 20, stated);
+        OSWriteBigInt32(at, edits + 12, stated);
+        NSURL *url = [self.fixtureDirectory URLByAppendingPathComponent:@"trimmed.mp4"];
+        XCTAssertTrue([bytes writeToURL:url atomically:YES]);
+        AudioFileHandle *file = [self open:url];
+        XCTAssertEqual(file.leadingFrames, 256, @"%@ over", over);
+        XCTAssertEqual(file.length, stated - MAX(0, 288 - over.intValue), @"%@ over", over);
+        NSError *error = nil;
+        AVAudioPCMBuffer *whole = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat frameCapacity:48000];
+        XCTAssertTrue([file readIntoBuffer:whole error:&error], @"%@ over: %@", over, error);
+        XCTAssertEqual((AVAudioFramePosition)whole.frameLength, file.length, @"%@ over", over);
+    }
+}
+
+// AC-3 and E-AC-3 are Apple's decode. Each channel is where the layout says,
+// at the level it was encoded at, the length is what decodes, and a seek
+// lands on its frame.
+- (void)testAC3DecodesEachChannelInItsPlace {
+    NSDictionary<NSNumber *, NSNumber *> *tones = @{
+        @(kAudioChannelLabel_Left): @400, @(kAudioChannelLabel_Right): @500, @(kAudioChannelLabel_Center): @600,
+        @(kAudioChannelLabel_LFEScreen): @70, @(kAudioChannelLabel_LeftSurround): @700, @(kAudioChannelLabel_RightSurround): @800,
+    };
+    for (NSString *name in @[@"tones.ac3", @"tones.eac3", @"tones-eac3.mp4"]) {
+        NSError *error = nil;
+        AudioFileHandle *file = [[AudioFileHandle alloc] initForReading:VibeAC3Fixture(name) error:&error];
+        XCTAssertNotNil(file, @"%@: %@", name, error);
+        if (!file) continue;
+        XCTAssertEqualObjects(file.decoderName, @"apple", @"%@", name);
+        XCTAssertEqual(file.fileFormat.streamDescription->mFormatID,
+                       (UInt32)([name hasSuffix:@".ac3"] ? kAudioFormatAC3 : kAudioFormatEnhancedAC3), @"%@", name);
+        XCTAssertEqual(file.leadingFrames, 256, @"%@", name);
+        AVAudioPCMBuffer *whole = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat frameCapacity:48000];
+        XCTAssertTrue([file readIntoBuffer:whole error:&error], @"%@: %@", name, error);
+        XCTAssertEqual((AVAudioFramePosition)whole.frameLength, file.length, @"%@", name);
+        XCTAssertGreaterThan(file.length, 24000, @"%@", name);
+
+        AudioFormatPropertyID property = kAudioFormatProperty_ChannelLayoutForTag;
+        AudioChannelLayoutTag tag = file.processingFormat.channelLayout.layoutTag;
+        UInt32 size = 0;
+        XCTAssertEqual(AudioFormatGetPropertyInfo(property, sizeof tag, &tag, &size), noErr, @"%@", name);
+        NSMutableData *bytes = [NSMutableData dataWithLength:size];
+        AudioChannelLayout *layout = bytes.mutableBytes;
+        XCTAssertEqual(AudioFormatGetProperty(property, sizeof tag, &tag, &size, layout), noErr, @"%@", name);
+        XCTAssertEqual(layout->mNumberChannelDescriptions, 6u, @"%@", name);
+        XCTAssertEqual(file.processingFormat.channelCount, 6u, @"%@", name);
+        for (UInt32 channel = 0; channel < MIN(layout->mNumberChannelDescriptions, 6u); channel++) {
+            AudioChannelLabel label = layout->mChannelDescriptions[channel].mChannelLabel;
+            for (NSNumber *other in tones) {
+                double amplitude = VibeAmplitude(whole.floatChannelData[channel] + 2400, 1, 19200, tones[other].doubleValue, 48000);
+                XCTAssertEqualWithAccuracy(amplitude, other.unsignedIntValue == label ? 0.25 : 0, 0.01, @"%@ channel %u, %@ Hz", name, channel, tones[other]);
+            }
+        }
+
+        AVAudioPCMBuffer *part = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat frameCapacity:4096];
+        for (NSNumber *at in @[@20000, @0, @1535, @1536, @1537, @7777]) {
+            XCTAssertTrue([file seekToFrame:at.longLongValue error:&error] && [file readIntoBuffer:part error:&error], @"%@ at %@: %@", name, at, error);
+            XCTAssertEqual(part.frameLength, 4096u, @"%@ at %@", name, at);
+            float worst = 0;
+            for (UInt32 channel = 0; channel < 6; channel++) {
+                for (AVAudioFrameCount i = 0; i < part.frameLength; i++) {
+                    worst = MAX(worst, fabsf(part.floatChannelData[channel][i] - whole.floatChannelData[channel][at.integerValue + i]));
+                }
+            }
+            // The decoder dithers what the encoder left out, so two decodes differ a little.
+            XCTAssertLessThan(worst, 0.001, @"%@ at %@", name, at);
+        }
+    }
+}
+
+// FLAC in Ogg decodes to the native file's samples, and a seek lands where
+// the decode from the start does: with a page a frame, with a frame spread
+// over pages that have no granule position, and with no stated length.
+- (void)testFLACInOggIsTheFLACItHolds {
+    NSError *error = nil;
+    NSURL *folder = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:NULL];
+    [self addTeardownBlock:^{ [NSFileManager.defaultManager removeItemAtURL:folder error:NULL]; }];
+    NSURL *native = VibeWriteFixture([folder URLByAppendingPathComponent:@"native.flac"], VibeToneBuffer(200000, 44100, 2, AVAudioPCMFormatInt16), &error);
+    XCTAssertNotNil(native, @"%@", error);
+    AudioFileHandle *source = [[AudioFileHandle alloc] initForReading:native error:&error];
+    AVAudioPCMBuffer *whole = [[AVAudioPCMBuffer alloc] initWithPCMFormat:source.processingFormat frameCapacity:200000];
+    XCTAssertTrue([source readIntoBuffer:whole error:&error], @"%@", error);
+    for (NSNumber *segments in @[@255, @3]) {
+        for (NSNumber *stated in @[@YES, @NO]) {
+            for (NSString *extension in @[@"oga", @"ogg", @"flac"]) {
+                NSURL *url = [folder URLByAppendingPathComponent:[NSString stringWithFormat:@"%@-%@.%@", segments, stated, extension]];
+                NSData *bytes = VibeOggFLAC([NSData dataWithContentsOfURL:native], segments.unsignedIntegerValue, stated.boolValue, @[]);
+                XCTAssertTrue([bytes writeToURL:url atomically:YES]);
+                NSString *name = url.lastPathComponent;
+                AudioFileHandle *file = [[AudioFileHandle alloc] initForReading:url error:&error];
+                XCTAssertEqualObjects(file.decoderName, @"dr_flac", @"%@: %@", name, error);
+                XCTAssertEqual(file.length, 200000, @"%@", name);
+                if (!file) continue;
+                XCTAssertEqual(file.fileFormat.streamDescription->mFormatID, (UInt32)kAudioFormatFLAC, @"%@", name);
+                AVAudioPCMBuffer *read = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat frameCapacity:200000];
+                for (NSNumber *at in @[@0, @199999, @1, @100000, @4095, @4096, @4097, @150001, @50000]) {
+                    AVAudioFramePosition frame = at.longLongValue;
+                    XCTAssertTrue([file seekToFrame:frame error:&error] && [file readIntoBuffer:read error:&error], @"%@ at %@: %@", name, at, error);
+                    XCTAssertEqual(read.frameLength, (AVAudioFrameCount)(200000 - frame), @"%@ at %@", name, at);
+                    for (int channel = 0; channel < 2; channel++) {
+                        XCTAssertEqual(memcmp(read.floatChannelData[channel], whole.floatChannelData[channel] + frame, read.frameLength * sizeof(float)), 0, @"%@ at %@", name, at);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A page whose checksum fails is lost, and silence takes its frames' place. A
+// seek lands where the decode from the start does, whether the lost page is the
+// first, which only the open reads, or one with audio.
+- (void)testADamagedFLACInOggSeeksAsItPlays {
+    NSError *error = nil;
+    NSURL *native = VibeWriteFixture([self.fixtureDirectory URLByAppendingPathComponent:@"native.flac"], VibeToneBuffer(200000, 44100, 2, AVAudioPCMFormatInt16), &error);
+    XCTAssertNotNil(native, @"%@", error);
+    NSData *intact = VibeOggFLAC([NSData dataWithContentsOfURL:native], 255, YES, @[]);
+    // STREAMINFO's MD5 ends the first page, at 78.
+    for (NSNumber *damaged in @[@78, @(intact.length / 2)]) {
+        NSMutableData *bytes = [intact mutableCopy];
+        ((uint8_t *)bytes.mutableBytes)[damaged.unsignedIntegerValue] ^= 1;
+        NSURL *url = [self.fixtureDirectory URLByAppendingPathComponent:@"damaged.oga"];
+        XCTAssertTrue([bytes writeToURL:url atomically:YES]);
+        AudioFileHandle *file = [[AudioFileHandle alloc] initForReading:url error:&error];
+        XCTAssertNotNil(file, @"%@: %@", damaged, error);
+        if (!file) continue;
+        AVAudioPCMBuffer *whole = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat frameCapacity:200000];
+        XCTAssertTrue([file readIntoBuffer:whole error:&error], @"%@: %@", damaged, error);
+        XCTAssertEqual(whole.frameLength, 200000u, @"%@", damaged);
+        AVAudioPCMBuffer *read = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat frameCapacity:6000];
+        for (AVAudioFramePosition i = 0; i < 200; i++) {
+            const AVAudioFramePosition frame = i * 77777 % 194000;
+            XCTAssertTrue([file seekToFrame:frame error:&error] && [file readIntoBuffer:read error:&error], @"%@ at %lld: %@", damaged, frame, error);
+            XCTAssertEqual(read.frameLength, 6000u, @"%@ at %lld", damaged, frame);
+            XCTAssertEqual(memcmp(read.floatChannelData[0], whole.floatChannelData[0] + frame, read.frameLength * sizeof(float)), 0, @"%@ at %lld", damaged, frame);
+            // Two seeks with no read between: the first can leave a silent frame, which the second must not step back from into another.
+            const AVAudioFramePosition back = MAX(frame - 100, 0);
+            XCTAssertTrue([file seekToFrame:frame error:&error] && [file seekToFrame:back error:&error] && [file readIntoBuffer:read error:&error], @"%@ back to %lld: %@", damaged, back, error);
+            XCTAssertEqual(memcmp(read.floatChannelData[0], whole.floatChannelData[0] + back, read.frameLength * sizeof(float)), 0, @"%@ back to %lld", damaged, back);
+        }
+    }
+}
+
+typedef struct {
+    const uint8_t *bytes;
+    size_t length, at, read;
+} VibeCountedBytes;
+
+static size_t VibeCountedRead(void *user, void *out, size_t count) {
+    VibeCountedBytes *source = user;
+    count = MIN(count, source->length - source->at);
+    memcpy(out, source->bytes + source->at, count);
+    source->at += count;
+    source->read += count;
+    return count;
+}
+
+static drflac_bool32 VibeCountedSeek(void *user, int offset, drflac_seek_origin origin) {
+    VibeCountedBytes *source = user;
+    const int64_t from = origin == DRFLAC_SEEK_SET ? 0 : origin == DRFLAC_SEEK_CUR ? (int64_t)source->at : (int64_t)source->length;
+    if (from + offset < 0 || from + offset > (int64_t)source->length) return DRFLAC_FALSE;
+    source->at = (size_t)(from + offset);
+    return DRFLAC_TRUE;
+}
+
+static drflac_bool32 VibeCountedTell(void *user, drflac_int64 *at) {
+    *at = (drflac_int64)((VibeCountedBytes *)user)->at;
+    return DRFLAC_TRUE;
+}
+
+// A seek into a lost page places its silence there. It does not decode the
+// stream from its start, which takes seconds in a long file.
+- (void)testASeekIntoALostOggPageReadsOnlyNearIt {
+    NSError *error = nil;
+    const drflac_uint64 frames = 12000000;
+    NSURL *native = VibeWriteFixture([self.fixtureDirectory URLByAppendingPathComponent:@"native.flac"], VibeToneBuffer(frames, 44100, 2, AVAudioPCMFormatInt16), &error);
+    XCTAssertNotNil(native, @"%@", error);
+    NSMutableData *bytes = [VibeOggFLAC([NSData dataWithContentsOfURL:native], 255, YES, @[]) mutableCopy];
+    ((uint8_t *)bytes.mutableBytes)[bytes.length * 9 / 10] ^= 1;
+    VibeCountedBytes source = {.bytes = bytes.bytes, .length = bytes.length};
+    drflac *decoder = drflac_open(VibeCountedRead, VibeCountedSeek, VibeCountedTell, &source, NULL);
+    XCTAssertTrue(decoder != NULL);
+    if (!decoder) return;
+    int silent = 0;
+    for (drflac_uint64 frame = frames * 88 / 100; frame < frames * 92 / 100; frame += 4096) {
+        int16_t samples[64 * 2];
+        source.read = 0;
+        XCTAssertTrue(drflac_seek_to_pcm_frame(decoder, frame));
+        XCTAssertEqual(drflac_read_pcm_frames_s16(decoder, 64, samples), 64u);
+        XCTAssertLessThan(source.read, bytes.length / 2, @"at %llu", frame);
+        BOOL zero = YES;
+        for (int i = 0; i < 64 * 2; i++) zero &= samples[i] == 0;
+        silent += zero;
+    }
+    XCTAssertGreaterThan(silent, 0);
+    drflac_close(decoder);
+}
+
+// A stream too large to hold: a real head, then pages made as they are read.
+typedef struct {
+    CFDataRef head, page;
+    int64_t pageIndex, pages, pageBytes, at;
+} VibeMadePages;
+
+static const int64_t kVibeMadePageFrames = 16384;
+
+static int64_t VibeMadePagesLength(const VibeMadePages *source) {
+    return CFDataGetLength(source->head) + source->pages * source->pageBytes;
+}
+
+static size_t VibeMadeRead(void *user, void *out, size_t count) {
+    VibeMadePages *source = user;
+    size_t done = 0;
+    while (done < count && source->at < VibeMadePagesLength(source)) {
+        CFDataRef from = source->head;
+        int64_t inside = source->at;
+        if (inside >= CFDataGetLength(source->head)) {
+            const int64_t index = (inside - CFDataGetLength(source->head)) / source->pageBytes;
+            inside = (inside - CFDataGetLength(source->head)) % source->pageBytes;
+            if (index != source->pageIndex) {
+                if (source->page) CFRelease(source->page);
+                NSMutableData *lacing = [NSMutableData dataWithLength:255];
+                memset(lacing.mutableBytes, 255, 254); // the last segment is empty, so the page ends a packet
+                source->page = CFBridgingRetain(VibeOggPageOfSegments(lacing, [NSMutableData dataWithLength:254 * 255], 0,
+                                                                     (index + 1) * kVibeMadePageFrames, (uint32_t)index + 100));
+                source->pageIndex = index;
+            }
+            from = source->page;
+        }
+        const size_t span = MIN(count - done, (size_t)(CFDataGetLength(from) - inside));
+        memcpy((uint8_t *)out + done, CFDataGetBytePtr(from) + inside, span);
+        done += span;
+        source->at += (int64_t)span;
+    }
+    return done;
+}
+
+static drflac_bool32 VibeMadeSeek(void *user, int offset, drflac_seek_origin origin) {
+    VibeMadePages *source = user;
+    const int64_t to = offset + (origin == DRFLAC_SEEK_SET ? 0 : origin == DRFLAC_SEEK_CUR ? source->at : VibeMadePagesLength(source));
+    if (to < 0 || to > VibeMadePagesLength(source)) return DRFLAC_FALSE;
+    source->at = to;
+    return DRFLAC_TRUE;
+}
+
+static drflac_bool32 VibeMadeTell(void *user, drflac_int64 *at) {
+    *at = ((VibeMadePages *)user)->at;
+    return DRFLAC_TRUE;
+}
+
+// A seek past 2 GB takes two steps, and the page it finds is placed where it
+// is. An unstated length is then the last page's.
+- (void)testAnOggFLACPastTwoGigabytesHasItsWholeLength {
+    NSError *error = nil;
+    NSURL *native = VibeWriteFixture([self.fixtureDirectory URLByAppendingPathComponent:@"native.flac"], VibeToneBuffer(8192, 44100, 2, AVAudioPCMFormatInt16), &error);
+    XCTAssertNotNil(native, @"%@", error);
+    NSData *head = VibeOggFLAC([NSData dataWithContentsOfURL:native], 255, NO, @[]);
+    VibeMadePages source = {.head = (__bridge CFDataRef)head, .pageIndex = -1, .pageBytes = 27 + 255 + 254 * 255};
+    for (NSNumber *gigabytes in @[@1, @3, @5]) {
+        source.pages = gigabytes.longLongValue * (1LL << 30) / source.pageBytes;
+        source.at = 0;
+        drflac *decoder = drflac_open(VibeMadeRead, VibeMadeSeek, VibeMadeTell, &source, NULL);
+        XCTAssertTrue(decoder != NULL);
+        if (!decoder) continue;
+        XCTAssertEqual(decoder->totalPCMFrameCount, (drflac_uint64)(source.pages * kVibeMadePageFrames), @"%@ GB", gigabytes);
+        drflac_close(decoder);
+    }
+    if (source.page) CFRelease(source.page);
+}
 
 - (void)testLegacyWavPackInRIFFIsRefused {
     for (uint8_t version = 1; version <= 3; version++) {
@@ -254,6 +548,47 @@ static NSData *VibeID3TagThen(NSUInteger size, NSData *next) {
     NSError *error = nil;
     XCTAssertTrue([handle readIntoBuffer:buffer error:&error], @"%@", error);
     XCTAssertEqual(buffer.frameLength, (AVAudioFrameCount)handle.length, @"the read runs to the declared end");
+}
+
+- (void)testALayerIFileIsDrMP3s {
+    NSURL *url = [self.fixtureDirectory URLByAppendingPathComponent:@"silence.mp1"];
+    XCTAssertTrue([VibeMP1OfSilence(200) writeToURL:url atomically:YES]);
+    AudioFileHandle *handle = [self open:url];
+    XCTAssertEqual(handle.fileFormat.streamDescription->mFormatID, kAudioFormatMPEGLayer1);
+    XCTAssertEqualObjects(handle.decoderName, @"dr_mp3");
+    XCTAssertEqual(handle.length, (AVAudioFramePosition)200 * 384);
+    XCTAssertEqual(VibeDecodeFile(url).length, (NSUInteger)200 * 384 * 2 * sizeof(float));
+}
+
+// CoreAudio reads AU. Each coding is the WAV of the same samples, with or
+// without a stated size, and a seek lands on the same ones.
+- (void)testAnAUFileDecodesAsTheWAVOfItsSamples {
+    const NSUInteger frames = 30000;
+    NSMutableData *little = [NSMutableData dataWithLength:frames * 4], *big = [little mutableCopy];
+    NSMutableData *floats = [NSMutableData dataWithLength:frames * 8];
+    for (NSUInteger i = 0; i < frames * 2; i++) {
+        int16_t sample = (int16_t)(i * 7919);
+        ((int16_t *)little.mutableBytes)[i] = sample;
+        ((uint16_t *)big.mutableBytes)[i] = CFSwapInt16HostToBig((uint16_t)sample);
+        ((CFSwappedFloat32 *)floats.mutableBytes)[i] = CFConvertFloat32HostToSwapped(sample / 32768.0f);
+    }
+    NSData *expected = VibeDecodeFile(VibeWriteWAV([self.fixtureDirectory URLByAppendingPathComponent:@"same.wav"], little, 44100, 2, 16, 0));
+    XCTAssertEqual(expected.length, frames * 2 * sizeof(float));
+    for (NSString *name in @[@"pcm.au", @"pcm.snd", @"unstated.au", @"float.au"]) {
+        BOOL isFloat = [name isEqualToString:@"float.au"];
+        NSURL *url = [self.fixtureDirectory URLByAppendingPathComponent:name];
+        NSData *file = VibeAUFile(isFloat ? floats : big, isFloat ? 6 : 3, ![name isEqualToString:@"unstated.au"]);
+        XCTAssertTrue([file writeToURL:url atomically:YES]);
+        AudioFileHandle *handle = [self open:url];
+        XCTAssertEqual(handle.length, (AVAudioFramePosition)frames, @"%@", name);
+        XCTAssertEqualObjects(VibeDecodeFile(url), expected, @"%@", name);
+        AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:handle.processingFormat frameCapacity:500];
+        XCTAssertTrue([handle seekToFrame:12345 error:NULL]);
+        XCTAssertTrue([handle readIntoBuffer:buffer frameCount:500 error:NULL]);
+        NSMutableData *read = [NSMutableData data];
+        VibeAppendPCM(read, buffer);
+        XCTAssertEqualObjects(read, [expected subdataWithRange:NSMakeRange(12345 * 8, 500 * 8)], @"%@", name);
+    }
 }
 
 // `bytes` with zeros over `frames` 1,044-byte frames from frame `first`,

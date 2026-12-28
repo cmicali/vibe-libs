@@ -52,7 +52,7 @@ typedef struct {
     BOOL isFloat;
     float softwareVolume;
     float balance;         // 0 = left, 0.5 = center, 1 = right
-    float playerVolume;    // the player's own volume, 1 at full
+    float playerVolume;    // the player's own volume, 1 at full and under DoP, which it does not scale
     BOOL fileGainScaled;   // the current file plays at a file gain other than 1
     // The fold's inputs.
     BOOL enabled;
@@ -144,6 +144,15 @@ static inline VibeBitPerfectStatus VibeBitPerfectFold(VibeBitPerfectReport r) {
 // allowAnyDevice bypasses only transport eligibility, for testing.
 - (void)setBitPerfectOutput:(BOOL)bitPerfectOutput exclusiveOutput:(BOOL)exclusiveOutput
                   enableFX:(BOOL)enableFX allowAnyDevice:(BOOL)allowAnyDevice;
+
+// Sends the DSD of a stereo file to the device unchanged, as DoP, when
+// bit-perfect output drives a device that offers its rate at 24 bits or more
+// (VibeDoP.h). Every other file plays as before. Off by default: a device does
+// not say whether it takes DoP, and one that does not plays faint noise, so
+// the listener turns it on for a DAC that does. Under it the player's volume,
+// the file gain, the fades, and the meter do nothing. The current track
+// resumes in place. Main thread.
+@property (nonatomic) BOOL dopOutput;
 
 // The newest published report — a locked snapshot, no queue hop, like
 // outputAudioActive. Recomputed from its owners at every settlement, hog

@@ -3,7 +3,7 @@
 //  vibe-libs
 //
 //  TagLibAudioFile's detection over the real TagLib: the extension's parser
-//  first, then the content sniff, and FLAC in Ogg refused. The tests write
+//  first, then the content sniff, and FLAC in Ogg. The tests write
 //  their own files, with AVFoundation's encoders and an MP3's frames. They
 //  carry no tags, since detection never reads one, except the INFO tests'.
 //
@@ -16,6 +16,8 @@
 #import "VibeTagWriter.h"
 #import "AudioFileFixtures.h"
 #import "DSFFixtures.h"
+#import "DSTFixtures.h"
+#import "OggFixtures.h"
 
 #include <audioproperties.h>
 #include <dsffile.h>
@@ -164,16 +166,36 @@ static VibeAudioFileFormat Detected(NSURL *url) {
     }
 }
 
-// FLAC in Ogg carries "fLaC" in its first page. Playback refuses it, so the
-// parse must too, by extension and by content.
-- (void)testFLACInOggIsAFailedParse {
-    NSMutableData *bytes = [NSMutableData dataWithBytes:"OggS" length:4];
-    [bytes increaseLengthBy:24];
-    [bytes appendBytes:"\x7F" "FLAC\x01\x00\x00\x01" "fLaC\x80\x00\x00\x22" length:17];
-    [bytes increaseLengthBy:34];
-    for (NSString *name in @[@"ogg.flac", @"ogg.oga", @"ogg"]) {
+// FLAC in Ogg reads by its mapping header, by extension and by content: its
+// STREAMINFO, its comment, and the pictures its own blocks hold. The mapping
+// before 1.0 has no such header. Playback refuses it, so the parse does too.
+// No writer takes either.
+- (void)testFLACInOggIsAFLAC {
+    NSError *error = nil;
+    NSURL *native = VibeWriteFixture([_dir URLByAppendingPathComponent:@"native.flac"], VibeToneBuffer(44100, 44100, 2, AVAudioPCMFormatInt16), &error);
+    XCTAssertNotNil(native, @"%@", error);
+    NSData *comment = [NSData dataWithBytes:"\x04\0\0\x21" "\x04\0\0\0vibe" "\x01\0\0\0" "\x11\0\0\0TITLE=Ogg's title" length:37];
+    NSData *picture = [NSData dataWithBytes:"\x06\0\0\x2C" "\0\0\0\x03" "\0\0\0\x09image/png" "\0\0\0\0"
+                                            "\0\0\0\x01\0\0\0\x01\0\0\0\x18\0\0\0\0" "\0\0\0\x03PNG" length:48];
+    NSData *ogg = VibeOggFLAC([NSData dataWithContentsOfURL:native], 255, YES, @[comment, picture]);
+    NSMutableData *old = [ogg mutableCopy];
+    [old replaceBytesInRange:[old rangeOfData:[NSData dataWithBytes:"FLAC\x01" length:5] options:0 range:NSMakeRange(0, old.length)] withBytes:"FLAC\x00"];
+    for (NSString *name in @[@"ogg.flac", @"ogg.oga", @"ogg.ogg", @"ogg"]) {
         NSURL *url = [_dir URLByAppendingPathComponent:name];
-        XCTAssertTrue([bytes writeToURL:url atomically:YES]);
+        XCTAssertTrue([ogg writeToURL:url atomically:YES]);
+        TagLibAudioFile file(url.fileSystemRepresentation);
+        XCTAssertFalse(file.isNull(), @"%@", name);
+        if (file.isNull()) continue;
+        XCTAssertEqualObjects(fileTypeForTagLibFile(file.file()), VibeAudioFileFormatFLAC, @"%@", name);
+        XCTAssertEqual(bitsPerSampleFromTagLibFile(file.file()), 16, @"%@", name);
+        XCTAssertEqual(file.file()->audioProperties()->lengthInMilliseconds(), 1000, @"%@", name);
+        XCTAssertEqualObjects(audioMD5FromTagLibFile(file.file()), [[NSData dataWithContentsOfURL:native] subdataWithRange:NSMakeRange(26, 16)], @"%@", name);
+        XCTAssertEqualObjects(@(file.tag()->title().toCString(true)), @"Ogg's title", @"%@", name);
+        XCTAssertEqualObjects(albumArtDataFromTagLibFile(file.file()), [NSData dataWithBytes:"PNG" length:3], @"%@", name);
+        XCTAssertFalse(VibeTagLibWriteTags(url.path, @{VibeTagFieldTitle: @[@"New"]}, NO, nil, nil, VibeTagWriteSyncFull, NULL, &error), @"%@", name);
+        XCTAssertEqual(error.code, VibeTagWriteErrorNoParser, @"%@: %@", name, error);
+        XCTAssertEqualObjects([NSData dataWithContentsOfURL:url], ogg, @"%@", name);
+        XCTAssertTrue([old writeToURL:url atomically:YES]);
         XCTAssertNil(Detected(url), @"%@", name);
     }
 }
@@ -373,6 +395,28 @@ static NSData *VibeDSFTag(NSData *jpeg) {
     XCTAssertEqualObjects(Detected([self rename:dsf to:@"misnamed.mp3"]), VibeAudioFileFormatDSD);
     dsf = [self writeDSF:@"sniffed.dsf" tag:nil];
     XCTAssertEqualObjects(Detected([self rename:dsf to:@"noextension"]), VibeAudioFileFormatDSD);
+}
+
+// DSD that holds two whole MPEG frame headers is still DSD, whatever the
+// file's name, and no tag is written to it.
+- (void)testDSDHoldingMPEGSyncIsNoMP3 {
+    NSMutableData *dsd = [NSMutableData dataWithLength:75 * 4704 * 2];
+    memset(dsd.mutableBytes, 0x69, dsd.length);
+    for (NSUInteger at = 0; at < 3; at++) memcpy((uint8_t *)dsd.mutableBytes + at * 1044, "\xFF\xFB\xE0\x64", 4);
+    NSData *dff = VibeDFFFile(dsd, 2, 2822400, NO), *disc = VibeSACDImage(dsd, 2, NO, @[@0], @[@"One"], 0, NO);
+    NSDictionary<NSString *, NSData *> *files = @{@"a.dff": dff, @"a.mp3": dff, @"a.wav": dff, @"a.ape": dff, @"a": dff, @"a.iso": disc};
+    for (NSString *name in files) {
+        NSURL *url = [_dir URLByAppendingPathComponent:name];
+        XCTAssertTrue([files[name] writeToURL:url atomically:YES]);
+        TagLibAudioFile file(url.fileSystemRepresentation);
+        XCTAssertTrue(file.isNull(), @"%@", name);
+        XCTAssertTrue(file.isUnparsedDSD(), @"%@", name);
+        NSError *error = nil;
+        XCTAssertFalse(VibeTagLibWriteTags(url.path, @{VibeTagFieldTitle: @[@"New"]}, NO, nil, nil, VibeTagWriteSyncFull, NULL, &error), @"%@", name);
+        XCTAssertEqual(error.code, VibeTagWriteErrorNoParser, @"%@", name);
+        XCTAssertEqualObjects([NSData dataWithContentsOfURL:url], files[name], @"%@", name);
+    }
+    XCTAssertNil(VibeTagLibAudioDigest([_dir URLByAppendingPathComponent:@"a.dff"].path, NULL));
 }
 
 // The writer takes a DSF's ID3v2 tag: a title written reads back through

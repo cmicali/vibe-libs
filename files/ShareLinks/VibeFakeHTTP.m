@@ -67,9 +67,10 @@ static NSString *VibeFakeHTTPContentType(NSString *extension) {
     static NSDictionary<NSString *, NSString *> *types;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        types = @{@"mp3": @"audio/mpeg", @"mp2": @"audio/mpeg", @"m4a": @"audio/mp4", @"mp4": @"audio/mp4",
+        types = @{@"mp3": @"audio/mpeg", @"mp2": @"audio/mpeg", @"mp1": @"audio/mpeg", @"m4a": @"audio/mp4", @"mp4": @"audio/mp4",
                   @"m4b": @"audio/mp4", @"aac": @"audio/aac", @"flac": @"audio/flac", @"wav": @"audio/wav",
-                  @"aif": @"audio/aiff", @"aiff": @"audio/aiff", @"caf": @"audio/x-caf", @"ogg": @"audio/ogg",
+                  @"aif": @"audio/aiff", @"aiff": @"audio/aiff", @"caf": @"audio/x-caf", @"au": @"audio/basic", @"snd": @"audio/basic",
+                  @"ac3": @"audio/ac3", @"eac3": @"audio/eac3", @"ec3": @"audio/eac3", @"ogg": @"audio/ogg",
                   @"oga": @"audio/ogg", @"opus": @"audio/ogg", @"html": @"text/html", @"txt": @"text/plain"};
     });
     return types[extension.lowercaseString] ?: @"application/octet-stream";

@@ -48,6 +48,9 @@ public:
                              bool writable = false);
 
     bool isNull() const { return _file == nullptr; }
+    // Null because the file is a DSDIFF or an .iso, which no parser here
+    // takes. AudioFileHandle has the facts of one that plays.
+    bool isUnparsedDSD() const { return _isUnparsedDSD; }
     bool streamIsOpen() const { return _stream->isOpen(); }
     bool streamIsReadOnly() const { return _stream->readOnly(); }
     TagLib::IOStream *stream() const { return _stream.get(); }
@@ -56,6 +59,8 @@ public:
 
 private:
     static bool isOgg(TagLib::IOStream *stream);
+    static bool isOggFLAC(TagLib::IOStream *stream);
+    static bool isDSDIFF(TagLib::IOStream *stream);
     static bool hasOtherContainerSignature(TagLib::IOStream *stream);
     static std::unique_ptr<TagLib::File> openByContentAndRewind(TagLib::IOStream *stream, bool readProperties);
     static std::unique_ptr<TagLib::File> openByExtension(const char *path, TagLib::IOStream *stream,
@@ -64,6 +69,7 @@ private:
 
     std::unique_ptr<TagLib::IOStream> _stream; // declared first: must outlive _file
     std::unique_ptr<TagLib::File> _file;
+    bool _isUnparsedDSD = false;
 };
 
 // While one lives on this thread, a RIFF INFO value a parse reads renders

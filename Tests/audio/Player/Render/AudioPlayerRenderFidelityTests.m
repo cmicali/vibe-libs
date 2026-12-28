@@ -427,14 +427,13 @@ static NSData *VibeStereoFold(const AudioChannelLayout *layout, UInt32 channels)
     XCTAssertGreaterThan(wide, 15u);
     XCTAssertGreaterThan(mpeg, 12u);
 }
-// The parser open is the metadata fallback's, so a row never reads as a file
-// playback refuses. The second half is the canary: once CoreAudio reports the
-// length, re-check its decode and lift the refusal (AudioFileHandle.m).
-- (void)testFLACInOggIsRefused {
+// dr_flac plays it. The parser open is the metadata fallback's, and takes none
+// it would truncate. The second half is the canary: once CoreAudio reports the
+// length, re-check its decode and lift the parser's refusal (AudioFileHandle.m).
+- (void)testCoreAudiosParserRefusesFLACInOgg {
     NSURL *url=[self optionalFixture:@"ogg-flac.oga"];
     NSError *error=nil;
-    XCTAssertNil([[AudioFileHandle alloc] initForReading:url error:&error]);
-    XCTAssertEqual(error.code,kAudioFileUnsupportedDataFormatError,@"%@",error);
+    XCTAssertEqualObjects([[AudioFileHandle alloc] initForReading:url error:&error].decoderName,@"dr_flac",@"%@",error);
     error=nil;
     XCTAssertNil([[AudioFileHandle alloc] initParserForReading:url error:&error]);
     XCTAssertEqual(error.code,kAudioFileUnsupportedDataFormatError,@"%@",error);

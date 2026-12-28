@@ -54,6 +54,7 @@ On 2026-11-20, the subset gained `wavpack/`'s four files from the same tag, unch
 | 2026-12-26 | `toolkit/tbytevector.cpp` | Upstream `1f66e8e8`. Compare empty byte vectors without passing null to memcmp. |
 | 2026-12-26 | `toolkit/tbytevector.cpp`, `toolkit/tbytevector.h` | Upstream `9703a6f8`. Limit each byte vector slice to its source. |
 | 2026-12-26 | `riff/rifffile.cpp` | Upstream `96c78933`. Keep a truncated audio chunk from hiding tags appended to WAV and AIFF files. Applied to the 2.3.2 chunk writer and its 64-bit offsets. |
+| 2026-12-28 | `ogg/flac/oggflacfile.cpp`, `ogg/flac/oggflacfile.h` | Added from tag `v2.3.2`. The read adds each `PICTURE` block to the comment's pictures, where upstream skips them. |
 
 ## Files added around TagLib
 

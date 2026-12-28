@@ -830,6 +830,7 @@ targetTemplates:
           - "$(VIBE_LIBS_ROOT)/third_party/taglib/ogg"
           - "$(VIBE_LIBS_ROOT)/third_party/taglib/ogg/vorbis"
           - "$(VIBE_LIBS_ROOT)/third_party/taglib/ogg/opus"
+          - "$(VIBE_LIBS_ROOT)/third_party/taglib/ogg/flac"
           - "$(VIBE_LIBS_ROOT)/third_party/taglib/wavpack"
           - "$(VIBE_LIBS_ROOT)/third_party/taglib/dsf"
 
