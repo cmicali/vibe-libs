@@ -187,7 +187,9 @@ static inline NSData *VibeOggFLAC(NSData *flac, NSUInteger segments, BOOL stated
     NSMutableData *info = [flac subdataWithRange:NSMakeRange(4, 38)].mutableCopy;
     uint8_t *stream = (uint8_t *)info.mutableBytes + 4;
     const uint32_t blockFrames = (uint32_t)(stream[2] << 8 | stream[3]);
-    const uint64_t total = (uint64_t)(stream[13] & 15) << 32 | CFSwapInt32BigToHost(*(const uint32_t *)(stream + 14));
+    uint32_t low = 0;
+    memcpy(&low, stream + 14, sizeof low);  // unaligned
+    const uint64_t total = (uint64_t)(stream[13] & 15) << 32 | CFSwapInt32BigToHost(low);
     if (!stated) {
         stream[13] &= 0xF0;
         memset(stream + 14, 0, 4);

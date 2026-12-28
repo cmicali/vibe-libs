@@ -280,6 +280,7 @@ static AVAudioChannelLayout *VibeDFFChannelLayout(const VibeDFFInfo *info) {
 // turn: a DSDIFF file's data, or its frames or an SACD's. Silence outside it.
 - (BOOL)readInterleavedDSDBytes:(uint8_t *const *)channels from:(SInt64)first count:(size_t)bytes {
     const uint32_t count = _dsf.channels;
+    if (count == 0) return NO;  // the parsers refuse it, which the analyzer cannot see
     const SInt64 end = VibeDSDBytes(&_dsf), frameBytes = (SInt64)self.dsdFrameBytes;
     BOOL framed = _dsdFrame != NULL;
     for (size_t done = 0; done < bytes; ) {
