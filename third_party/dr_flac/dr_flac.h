@@ -8163,7 +8163,8 @@ static drflac_bool32 drflac_ogg__goto_last_page_before(drflac_oggbs* oggbs, drfl
 
 /*
 Every FLAC frame is one packet, so the frame with the target is the first that starts after the packets ended by the last page at or before
-it. It starts in that page, in the bytes of a packet the page does not end, or in the next. Fails when that frame is damaged or lost.
+it. It starts in that page, in the bytes of a packet the page does not end, or in the next. When that frame is damaged or lost, silence
+takes its place up to the next good one, as it does in a decode from the start.
 */
 static drflac_bool32 drflac_ogg__seek_to_pcm_frame(drflac* pFlac, drflac_uint64 pcmFrameIndex)
 {
@@ -8201,7 +8202,11 @@ static drflac_bool32 drflac_ogg__seek_to_pcm_frame(drflac* pFlac, drflac_uint64 
 
     drflac__get_pcm_frame_range_of_current_flac_frame(pFlac, &firstPCMFrame, NULL);
     if (firstPCMFrame > pcmFrameIndex) {
-        return DRFLAC_FALSE;
+        pFlac->_frameAfterLoss         = pFlac->currentFLACFrame;
+        pFlac->_hasFrameAfterLoss      = DRFLAC_TRUE;
+        pFlac->_lostPCMFramesRemaining = firstPCMFrame - pcmFrameIndex;
+        pFlac->currentPCMFrame         = pcmFrameIndex;
+        return drflac__read_and_decode_next_flac_frame(pFlac);
     }
 
     pFlac->currentPCMFrame = firstPCMFrame;
@@ -12394,7 +12399,7 @@ DRFLAC_API drflac_bool32 drflac_seek_to_pcm_frame(drflac* pFlac, drflac_uint64 p
         {
             wasSuccessful = drflac_ogg__seek_to_pcm_frame(pFlac, pcmFrameIndex);
 
-            /* The target is in a damaged or lost frame, whose silence only decoding from the start places. The stream has moved, so it starts there. */
+            /* No good frame follows the target, so only decoding from the start places its silence. The stream has moved, so it starts there. */
             if (!wasSuccessful && !pFlac->_noBruteForceSeek) {
                 wasSuccessful = drflac__seek_to_first_frame(pFlac) && drflac__seek_forward_to_pcm_frame(pFlac, pcmFrameIndex);
             }

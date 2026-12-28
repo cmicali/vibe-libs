@@ -14,6 +14,7 @@
 #import "AudioFileFixtures.h"
 #import "NSURL+Emptiness.h"
 #import "OggFixtures.h"
+#include "dr_flac/dr_flac.h"
 
 @interface AudioFileHandleTests : XCTestCase
 @property (strong) NSURL *fixtureDirectory;
@@ -268,8 +269,67 @@ static double VibeAmplitude(const float *samples, NSUInteger stride, NSUInteger 
             XCTAssertTrue([file seekToFrame:frame error:&error] && [file readIntoBuffer:read error:&error], @"%@ at %lld: %@", damaged, frame, error);
             XCTAssertEqual(read.frameLength, 6000u, @"%@ at %lld", damaged, frame);
             XCTAssertEqual(memcmp(read.floatChannelData[0], whole.floatChannelData[0] + frame, read.frameLength * sizeof(float)), 0, @"%@ at %lld", damaged, frame);
+            // Two seeks with no read between: the first can leave a silent frame, which the second must not step back from into another.
+            const AVAudioFramePosition back = MAX(frame - 100, 0);
+            XCTAssertTrue([file seekToFrame:frame error:&error] && [file seekToFrame:back error:&error] && [file readIntoBuffer:read error:&error], @"%@ back to %lld: %@", damaged, back, error);
+            XCTAssertEqual(memcmp(read.floatChannelData[0], whole.floatChannelData[0] + back, read.frameLength * sizeof(float)), 0, @"%@ back to %lld", damaged, back);
         }
     }
+}
+
+typedef struct {
+    const uint8_t *bytes;
+    size_t length, at, read;
+} VibeCountedBytes;
+
+static size_t VibeCountedRead(void *user, void *out, size_t count) {
+    VibeCountedBytes *source = user;
+    count = MIN(count, source->length - source->at);
+    memcpy(out, source->bytes + source->at, count);
+    source->at += count;
+    source->read += count;
+    return count;
+}
+
+static drflac_bool32 VibeCountedSeek(void *user, int offset, drflac_seek_origin origin) {
+    VibeCountedBytes *source = user;
+    const int64_t from = origin == DRFLAC_SEEK_SET ? 0 : origin == DRFLAC_SEEK_CUR ? (int64_t)source->at : (int64_t)source->length;
+    if (from + offset < 0 || from + offset > (int64_t)source->length) return DRFLAC_FALSE;
+    source->at = (size_t)(from + offset);
+    return DRFLAC_TRUE;
+}
+
+static drflac_bool32 VibeCountedTell(void *user, drflac_int64 *at) {
+    *at = (drflac_int64)((VibeCountedBytes *)user)->at;
+    return DRFLAC_TRUE;
+}
+
+// A seek into a lost page places its silence there. It does not decode the
+// stream from its start, which takes seconds in a long file.
+- (void)testASeekIntoALostOggPageReadsOnlyNearIt {
+    NSError *error = nil;
+    const drflac_uint64 frames = 12000000;
+    NSURL *native = VibeWriteFixture([self.fixtureDirectory URLByAppendingPathComponent:@"native.flac"], VibeToneBuffer(frames, 44100, 2, AVAudioPCMFormatInt16), &error);
+    XCTAssertNotNil(native, @"%@", error);
+    NSMutableData *bytes = [VibeOggFLAC([NSData dataWithContentsOfURL:native], 255, YES, @[]) mutableCopy];
+    ((uint8_t *)bytes.mutableBytes)[bytes.length * 9 / 10] ^= 1;
+    VibeCountedBytes source = {.bytes = bytes.bytes, .length = bytes.length};
+    drflac *decoder = drflac_open(VibeCountedRead, VibeCountedSeek, VibeCountedTell, &source, NULL);
+    XCTAssertTrue(decoder != NULL);
+    if (!decoder) return;
+    int silent = 0;
+    for (drflac_uint64 frame = frames * 88 / 100; frame < frames * 92 / 100; frame += 4096) {
+        int16_t samples[64 * 2];
+        source.read = 0;
+        XCTAssertTrue(drflac_seek_to_pcm_frame(decoder, frame));
+        XCTAssertEqual(drflac_read_pcm_frames_s16(decoder, 64, samples), 64u);
+        XCTAssertLessThan(source.read, bytes.length / 2, @"at %llu", frame);
+        BOOL zero = YES;
+        for (int i = 0; i < 64 * 2; i++) zero &= samples[i] == 0;
+        silent += zero;
+    }
+    XCTAssertGreaterThan(silent, 0);
+    drflac_close(decoder);
 }
 
 - (void)testLegacyWavPackInRIFFIsRefused {
