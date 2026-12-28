@@ -4,7 +4,7 @@
 //
 //  A file's kind, shared by metadata display and conversion. The kind is
 //  the codec's name, whatever the container: AAC in an M4A is AAC. A
-//  container's name (WAV, AIFF, W64, CAF, MP4) is the kind only for PCM, or
+//  container's name (WAV, AIFF, W64, CAF, AU, MP4) is the kind only for PCM, or
 //  for a codec with no name of its own here.
 //
 
@@ -17,6 +17,7 @@ typedef NSString *VibeAudioFileFormat NS_TYPED_EXTENSIBLE_ENUM;
 
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatMP3;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatMP2;
+FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatMP1;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatAAC;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatFLAC;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatMP4;
@@ -25,6 +26,7 @@ FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatAIFF;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatWAV;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatW64;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatCAF;
+FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatAU;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatVorbis;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatOpus;
 FOUNDATION_EXPORT VibeAudioFileFormat const VibeAudioFileFormatWavPack;

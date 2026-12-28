@@ -177,7 +177,7 @@ static inline NSString *_Nullable VibeLinkExtensionOfMagic(NSData *head,
     if (n >= 3 && memcmp(b, "ID3", 3) == 0) {
         // ID3 is a tag, not a codec. It also leads ADTS and some FLAC files.
         extension = @"mp3";
-        members = @[@"mp3", @"mp2", @"aac", @"adts", @"flac"];
+        members = @[@"mp3", @"mp2", @"mp1", @"aac", @"adts", @"flac"];
     } else if (n >= 2 && b[0] == 0xFF && (b[1] & 0xF6) == 0xF0) {
         // ADTS: the MPEG sync with layer 00.
         extension = @"aac";
@@ -187,8 +187,8 @@ static inline NSString *_Nullable VibeLinkExtensionOfMagic(NSData *head,
                && ((b[1] >> 1) & 3) != 0          // a layer
                && (b[2] >> 4) != 0xF              // bitrate not bad
                && ((b[2] >> 2) & 3) != 3) {       // sample rate not reserved
-        extension = ((b[1] >> 1) & 3) == 2 ? @"mp2" : @"mp3";
-        members = @[@"mp3", @"mp2"];
+        extension = @[@"mp3", @"mp2", @"mp1"][((b[1] >> 1) & 3) - 1];
+        members = @[@"mp3", @"mp2", @"mp1"];
     } else if (n >= 4 && memcmp(b, "fLaC", 4) == 0) {
         extension = @"flac";
         members = @[@"flac"];
@@ -213,6 +213,9 @@ static inline NSString *_Nullable VibeLinkExtensionOfMagic(NSData *head,
     } else if (n >= 4 && memcmp(b, "caff", 4) == 0) {
         extension = @"caf";
         members = @[@"caf"];
+    } else if (n >= 4 && memcmp(b, ".snd", 4) == 0) {
+        extension = @"au";
+        members = @[@"au", @"snd"];
     } else if (n >= 4 && memcmp(b, "wvpk", 4) == 0) {
         extension = @"wv";
         members = @[@"wv"];
@@ -238,6 +241,7 @@ static inline NSString *_Nullable VibeLinkExtensionOfContentType(NSString *_Null
             @"audio/wav": @"wav", @"audio/x-wav": @"wav", @"audio/wave": @"wav", @"audio/vnd.wave": @"wav",
             @"audio/aiff": @"aiff", @"audio/x-aiff": @"aiff",
             @"audio/ogg": @"ogg", @"audio/opus": @"opus",
+            @"audio/basic": @"au",
             @"audio/wavpack": @"wv", @"audio/x-wavpack": @"wv",
         };
     });

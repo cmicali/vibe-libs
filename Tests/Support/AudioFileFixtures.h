@@ -295,6 +295,25 @@ static inline NSData *VibeMP3WithXingFrame(uint32_t frames, uint8_t (^index)(uin
     return bytes;
 }
 
+// MPEG-1 Layer I at 384 kbps and 44.1 kHz, stereo: `frames` silent frames of
+// 384 samples and 416 bytes.
+static inline NSData *VibeMP1OfSilence(uint32_t frames) {
+    NSMutableData *file = [NSMutableData dataWithLength:frames * 416];
+    for (uint32_t i = 0; i < frames; i++) memcpy((uint8_t *)file.mutableBytes + i * 416, "\xFF\xFF\xC0\x00", 4);
+    return file;
+}
+
+// A Sun AU file of stereo 44.1 kHz `samples`, already in the file's byte order.
+// Encoding 1 is mu-law, 3 is 16-bit PCM, and 6 is float. A writer to a pipe
+// states no `size`, as UINT32_MAX.
+static inline NSData *VibeAUFile(NSData *samples, uint32_t encoding, BOOL stated) {
+    uint32_t head[] = {'.snd', 28, stated ? (uint32_t)samples.length : UINT32_MAX, encoding, 44100, 2, 0};
+    for (size_t i = 0; i < 7; i++) head[i] = CFSwapInt32HostToBig(head[i]);
+    NSMutableData *file = [NSMutableData dataWithBytes:head length:sizeof head];
+    [file appendData:samples];
+    return file;
+}
+
 // Writes `buffer` as the container its name says — WAV, AIFC for .aif, W64
 // for .w64, CAF for .caf — in the buffer's own sample format, interleaved,
 // with its channel layout. A .flac is Apple's encode, as afconvert writes it,

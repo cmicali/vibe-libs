@@ -152,8 +152,8 @@
 - (void)testSupportedExtensionsCoverEveryClaimedSpelling {
     NSSet<NSString *> *supported = [FolderWalk supportedExtensions];
 
-    XCTAssertEqualObjects(supported, ([NSSet setWithArray:@[@"mp2", @"mp3", @"aac", @"adts", @"aif", @"aiff",
-                                                            @"wav", @"wave", @"bwf", @"w64", @"flac", @"ape", @"caf",
+    XCTAssertEqualObjects(supported, ([NSSet setWithArray:@[@"mp1", @"mp2", @"mp3", @"aac", @"adts", @"aif", @"aiff",
+                                                            @"wav", @"wave", @"bwf", @"w64", @"flac", @"ape", @"caf", @"au", @"snd",
                                                             @"m4a", @"mp4", @"qta", @"m4b", @"m4r",
                                                             @"ogg", @"oga", @"opus", @"aifc", @"afc", @"wv", @"dsf", @"dff", @"iso"]]));
     NSArray<NSString *> *ordered = PlayableExtensions.ordered;

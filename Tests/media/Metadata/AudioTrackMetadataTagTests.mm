@@ -502,6 +502,39 @@ static const NSTimeInterval kMP3Duration = 38 * 1152 / 44100.0;
     }
 }
 
+- (void)testAnAUFileTakesCoreAudiosFacts {
+    NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:
+            [NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"au"]]];
+    XCTAssertTrue([VibeAUFile([NSMutableData dataWithLength:44100 * 4], 3, YES) writeToURL:url atomically:YES]);
+    AudioTrackMetadata *metadata = Parse(url, NULL);
+    XCTAssertTrue(metadata.parsedOK);
+    XCTAssertEqualObjects(metadata.fileType, VibeAudioFileFormatAU);
+    XCTAssertEqualObjects(metadata.sampleRate, @44100);
+    XCTAssertEqual(metadata.bitDepth, 16);
+    XCTAssertEqualWithAccuracy(metadata.duration, 1, 0.001);
+    XCTAssertTrue(metadata.isLossless);
+    [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
+}
+
+// TagLib takes no frame of Layer I with no checksum. Its ID3 tag reads.
+- (void)testAnMP1TakesItsFactsFromTheHandleAndItsTagsFromTagLib {
+    NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:
+            [NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"mp1"]]];
+    NSData *text = [@"\0Old Song" dataUsingEncoding:NSISOLatin1StringEncoding];
+    NSMutableData *file = [VibeID3v2Tag(3, 0, VibeID3v2Frame("TIT2", 3, (uint32_t)text.length, 0, text)) mutableCopy];
+    [file appendData:VibeMP1OfSilence(500)];
+    XCTAssertTrue([file writeToURL:url atomically:YES]);
+    AudioTrackMetadata *metadata = Parse(url, NULL);
+    XCTAssertTrue(metadata.parsedOK);
+    XCTAssertEqualObjects(metadata.title, @"Old Song");
+    XCTAssertEqualObjects(metadata.fileType, VibeAudioFileFormatMP1);
+    XCTAssertEqualObjects(metadata.sampleRate, @44100);
+    XCTAssertEqualObjects(metadata.bitrate, @382);
+    XCTAssertEqualWithAccuracy(metadata.duration, 500 * 384 / 44100.0, 0.001);
+    XCTAssertFalse(metadata.isLossless);
+    [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
+}
+
 - (void)testW64 {
     [self assertFixture:VibeTagFixtureW64 fileType:VibeAudioFileFormatW64 rate:44100 duration:0.5];
 }

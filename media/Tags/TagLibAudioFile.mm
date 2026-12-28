@@ -306,7 +306,7 @@ std::unique_ptr<TagLib::File> TagLibAudioFile::openByContentAndRewind(TagLib::IO
     return file;
 }
 
-// FileRef::detectByExtension's mapping plus wave, bwf and qta (a QuickTime
+// FileRef::detectByExtension's mapping plus wave, bwf, mp1, and qta (a QuickTime
 // container MP4::File parses). Of DSD's containers, only DSF is vendored. .ogg and .oga hold Vorbis or Opus, told
 // apart by a cheap sniff; FLAC in Ogg has no vendored parser.
 // TRAP: the MPEG, AIFF, and WAV parsers take another format's bytes as valid,
@@ -315,7 +315,8 @@ std::unique_ptr<TagLib::File> TagLibAudioFile::openByContentAndRewind(TagLib::IO
 std::unique_ptr<TagLib::File> TagLibAudioFile::openByExtension(const char *path, TagLib::IOStream *stream,
                                                               bool readProperties) {
     NSString *ext = [@(path) pathExtension].uppercaseString;
-    if ([ext isEqualToString:@"MP3"] || [ext isEqualToString:@"MP2"] || [ext isEqualToString:@"AAC"]) {
+    if ([ext isEqualToString:@"MP3"] || [ext isEqualToString:@"MP2"] ||
+        [ext isEqualToString:@"MP1"] || [ext isEqualToString:@"AAC"]) {
         std::unique_ptr<TagLib::File> file;
         if (hasOtherContainerSignature(stream))
             file = openByContentAndRewind(stream, readProperties);

@@ -34,6 +34,8 @@
     NSMutableSet<NSString *> *expected = [PlayableExtensions.lookup mutableCopy];
     [expected removeObject:@"w64"];
     [expected removeObject:@"caf"];
+    [expected removeObject:@"au"];
+    [expected removeObject:@"snd"];
     [expected removeObject:@"dff"];
     [expected removeObject:@"iso"];
     XCTAssertEqualObjects(PlayableExtensions.tagParsed, expected);

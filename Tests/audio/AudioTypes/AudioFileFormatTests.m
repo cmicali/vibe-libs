@@ -14,6 +14,7 @@
 - (void)testEachNamedCodecHasItsName {
     XCTAssertEqualObjects(VibeAudioFileFormatForCodec(kAudioFormatMPEGLayer3), VibeAudioFileFormatMP3);
     XCTAssertEqualObjects(VibeAudioFileFormatForCodec(kAudioFormatMPEGLayer2), VibeAudioFileFormatMP2);
+    XCTAssertEqualObjects(VibeAudioFileFormatForCodec(kAudioFormatMPEGLayer1), VibeAudioFileFormatMP1);
     XCTAssertEqualObjects(VibeAudioFileFormatForCodec(kAudioFormatMPEG4AAC), VibeAudioFileFormatAAC);
     XCTAssertEqualObjects(VibeAudioFileFormatForCodec(kAudioFormatFLAC), VibeAudioFileFormatFLAC);
     XCTAssertEqualObjects(VibeAudioFileFormatForCodec(kAudioFormatAppleLossless), VibeAudioFileFormatALAC);

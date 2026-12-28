@@ -295,6 +295,7 @@ static const uint8_t kFLAC[] = {'f', 'L', 'a', 'C', 0, 0, 0, 34};
     const uint8_t w64[] = {'r', 'i', 'f', 'f', 0x2E, 0x91, 0xCF, 0x11, 0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00};
     const uint8_t aifc[] = {'F', 'O', 'R', 'M', 1, 2, 3, 4, 'A', 'I', 'F', 'C'};
     const uint8_t caf[] = {'c', 'a', 'f', 'f', 0, 1, 0, 0};
+    const uint8_t au[] = {'.', 's', 'n', 'd', 0, 0, 0, 24};
     const uint8_t qt[] = {0, 0, 0, 0x14, 'f', 't', 'y', 'p', 'q', 't', ' ', ' '};
     const uint8_t wavpack[] = {'w', 'v', 'p', 'k', 0x2C, 0x10, 0, 0};
 
@@ -302,7 +303,7 @@ static const uint8_t kFLAC[] = {'f', 'L', 'a', 'C', 0, 0, 0, 34};
         Bytes(kID3, sizeof kID3): @"mp3",
         Bytes(kLayer3, sizeof kLayer3): @"mp3",
         Bytes(layer2, sizeof layer2): @"mp2",
-        Bytes(layer1, sizeof layer1): @"mp3",
+        Bytes(layer1, sizeof layer1): @"mp1",
         Bytes(mpeg2, sizeof mpeg2): @"mp3",
         Bytes(mpeg25, sizeof mpeg25): @"mp3",
         Bytes(kADTS, sizeof kADTS): @"aac",
@@ -318,6 +319,7 @@ static const uint8_t kFLAC[] = {'f', 'L', 'a', 'C', 0, 0, 0, 34};
         Bytes(kFtyp, sizeof kFtyp): @"m4a",
         Bytes(qt, sizeof qt): @"m4a",
         Bytes(caf, sizeof caf): @"caf",
+        Bytes(au, sizeof au): @"au",
         Bytes(wavpack, sizeof wavpack): @"wv",
     };
     [cases enumerateKeysAndObjectsUsingBlock:^(NSData *head, NSString *expected, BOOL *stop) {

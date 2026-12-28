@@ -256,6 +256,47 @@ static NSData *VibeID3TagThen(NSUInteger size, NSData *next) {
     XCTAssertEqual(buffer.frameLength, (AVAudioFrameCount)handle.length, @"the read runs to the declared end");
 }
 
+- (void)testALayerIFileIsDrMP3s {
+    NSURL *url = [self.fixtureDirectory URLByAppendingPathComponent:@"silence.mp1"];
+    XCTAssertTrue([VibeMP1OfSilence(200) writeToURL:url atomically:YES]);
+    AudioFileHandle *handle = [self open:url];
+    XCTAssertEqual(handle.fileFormat.streamDescription->mFormatID, kAudioFormatMPEGLayer1);
+    XCTAssertEqualObjects(handle.decoderName, @"dr_mp3");
+    XCTAssertEqual(handle.length, (AVAudioFramePosition)200 * 384);
+    XCTAssertEqual(VibeDecodeFile(url).length, (NSUInteger)200 * 384 * 2 * sizeof(float));
+}
+
+// CoreAudio reads AU. Each coding is the WAV of the same samples, with or
+// without a stated size, and a seek lands on the same ones.
+- (void)testAnAUFileDecodesAsTheWAVOfItsSamples {
+    const NSUInteger frames = 30000;
+    NSMutableData *little = [NSMutableData dataWithLength:frames * 4], *big = [little mutableCopy];
+    NSMutableData *floats = [NSMutableData dataWithLength:frames * 8];
+    for (NSUInteger i = 0; i < frames * 2; i++) {
+        int16_t sample = (int16_t)(i * 7919);
+        ((int16_t *)little.mutableBytes)[i] = sample;
+        ((uint16_t *)big.mutableBytes)[i] = CFSwapInt16HostToBig((uint16_t)sample);
+        ((CFSwappedFloat32 *)floats.mutableBytes)[i] = CFConvertFloat32HostToSwapped(sample / 32768.0f);
+    }
+    NSData *expected = VibeDecodeFile(VibeWriteWAV([self.fixtureDirectory URLByAppendingPathComponent:@"same.wav"], little, 44100, 2, 16, 0));
+    XCTAssertEqual(expected.length, frames * 2 * sizeof(float));
+    for (NSString *name in @[@"pcm.au", @"pcm.snd", @"unstated.au", @"float.au"]) {
+        BOOL isFloat = [name isEqualToString:@"float.au"];
+        NSURL *url = [self.fixtureDirectory URLByAppendingPathComponent:name];
+        NSData *file = VibeAUFile(isFloat ? floats : big, isFloat ? 6 : 3, ![name isEqualToString:@"unstated.au"]);
+        XCTAssertTrue([file writeToURL:url atomically:YES]);
+        AudioFileHandle *handle = [self open:url];
+        XCTAssertEqual(handle.length, (AVAudioFramePosition)frames, @"%@", name);
+        XCTAssertEqualObjects(VibeDecodeFile(url), expected, @"%@", name);
+        AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:handle.processingFormat frameCapacity:500];
+        XCTAssertTrue([handle seekToFrame:12345 error:NULL]);
+        XCTAssertTrue([handle readIntoBuffer:buffer frameCount:500 error:NULL]);
+        NSMutableData *read = [NSMutableData data];
+        VibeAppendPCM(read, buffer);
+        XCTAssertEqualObjects(read, [expected subdataWithRange:NSMakeRange(12345 * 8, 500 * 8)], @"%@", name);
+    }
+}
+
 // `bytes` with zeros over `frames` 1,044-byte frames from frame `first`,
 // starting 500 bytes into the frame before them, as a download leaves where
 // a block never arrived.

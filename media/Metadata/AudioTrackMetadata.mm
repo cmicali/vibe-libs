@@ -699,6 +699,21 @@ static NSDictionary<VibeTagField, NSString *> *_Nullable DecodedTexts(NSCoder *c
         self.initialKeyTexts = texts;
         self.key = VibeMusicalKeyFromString(texts.firstObject ?: @"");
         self.fileType = fileTypeForTagLibFile(file);
+        // TRAP: TagLib takes no frame whose second byte is 0xFF, which is
+        // Layer I with no checksum. It reads such a file's tags, but finds no
+        // facts or a stray frame's. The handle that plays it states them.
+        if ([url.pathExtension caseInsensitiveCompare:@"mp1"] == NSOrderedSame) {
+            AudioFileHandle *handle = [[AudioFileHandle alloc] initForReading:url interleaved:NO
+                                                                   interrupted:VibeNeverWaitsForAStream error:NULL];
+            if (handle.length > 0) {
+                self.duration = handle.length / handle.processingFormat.sampleRate;
+                self.sampleRate = @((int)handle.processingFormat.sampleRate);
+                NSNumber *bytes = nil;
+                [url getResourceValue:&bytes forKey:NSURLFileSizeKey error:NULL];
+                self.bitrate = @((int)lround(bytes.doubleValue * 8 / self.duration / 1000));
+                self.fileType = VibeAudioFileFormatForCodec(handle.fileFormat.streamDescription->mFormatID);
+            }
+        }
         [self readFieldsFromProperties:properties carriesID3v2:tagLibFileCarriesID3v2(file)];
         self.ratings = VibeTagRatingFields(file, properties);
         self.audioMD5 = audioMD5FromTagLibFile(file);
@@ -854,6 +869,7 @@ static NSInteger CoreAudioBitDepth(const AudioStreamBasicDescription &format) {
     if (format.mFormatID != kAudioFormatLinearPCM) self.fileType = VibeAudioFileFormatForCodec(format.mFormatID);
     else if (container == kAudioFileWave64Type) self.fileType = VibeAudioFileFormatW64;
     else if (container == kAudioFileCAFType) self.fileType = VibeAudioFileFormatCAF;
+    else if (container == kAudioFileNextType) self.fileType = VibeAudioFileFormatAU;
     [self.artwork adoptParsedArtData:nil];
     self.parsedOK = YES;
 }
@@ -865,6 +881,7 @@ static NSInteger CoreAudioBitDepth(const AudioStreamBasicDescription &format) {
     if ([VibeAudioFileFormatWAV isEqualToString:self.fileType]) return YES;
     if ([VibeAudioFileFormatW64 isEqualToString:self.fileType]) return YES;
     if ([VibeAudioFileFormatCAF isEqualToString:self.fileType]) return YES;
+    if ([VibeAudioFileFormatAU isEqualToString:self.fileType]) return YES;
     // A hybrid WavPack file without its correction file plays its lossy half,
     // and has no depth (loadFromURL:). DSD has 1 bit, as a DSF's does.
     if ([VibeAudioFileFormatWavPack isEqualToString:self.fileType]) return self.bitDepth > 0;
