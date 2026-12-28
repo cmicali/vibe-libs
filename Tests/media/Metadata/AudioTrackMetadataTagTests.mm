@@ -19,6 +19,8 @@
 #import "AudioTrackMetadataInternal.h"
 #import "AudioTrackMetadataTagFixtures.h"
 #import "DSFFixtures.h"
+#import "DSTFixtures.h"
+#import "OggFixtures.h"
 #import "PlatformImage.h"
 #import "VibeTagWriter.h"
 #import "VibeFLACEncoder.h"
@@ -500,6 +502,87 @@ static const NSTimeInterval kMP3Duration = 38 * 1152 / 44100.0;
         XCTAssertFalse([[AudioFileHandle alloc] initParserForReading:url error:NULL].infoDictionaryReadable,
                        @"%s", patch.label);
     }
+}
+
+- (void)testAnAUFileTakesCoreAudiosFacts {
+    NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:
+            [NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"au"]]];
+    XCTAssertTrue([VibeAUFile([NSMutableData dataWithLength:44100 * 4], 3, YES) writeToURL:url atomically:YES]);
+    AudioTrackMetadata *metadata = Parse(url, NULL);
+    XCTAssertTrue(metadata.parsedOK);
+    XCTAssertEqualObjects(metadata.fileType, VibeAudioFileFormatAU);
+    XCTAssertEqualObjects(metadata.sampleRate, @44100);
+    XCTAssertEqual(metadata.bitDepth, 16);
+    XCTAssertEqualWithAccuracy(metadata.duration, 1, 0.001);
+    XCTAssertTrue(metadata.isLossless);
+    [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
+}
+
+// TagLib and CoreAudio read neither, so the handle that plays them states their facts.
+- (void)testDSDIFFAndSACDTakeTheirFactsFromTheHandle {
+    NSMutableData *dsd = [NSMutableData dataWithLength:75 * 4704 * 2]; // one second
+    memset(dsd.mutableBytes, 0x69, dsd.length);
+    // MPEG frame headers, which TagLib's sniff would take for an MP3's.
+    for (NSUInteger at = 0; at < 3; at++) memcpy((uint8_t *)dsd.mutableBytes + at * 1044, "\xFF\xFB\xE0\x64", 4);
+    NSDictionary<NSString *, NSData *> *files = @{
+        @"plain.dff": VibeDFFFile(dsd, 2, 2822400, NO), @"coded.dff": VibeDFFFile(dsd, 2, 2822400, YES),
+        @"disc.iso": VibeSACDImage(dsd, 2, NO, @[@0], @[@"One"], 0, NO),
+    };
+    for (NSString *name in files) {
+        NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:
+                [NSUUID.UUID.UUIDString stringByAppendingString:name]]];
+        XCTAssertTrue([files[name] writeToURL:url atomically:YES]);
+        AudioTrackMetadata *metadata = Parse(url, NULL);
+        XCTAssertTrue(metadata.parsedOK, @"%@", name);
+        XCTAssertEqualObjects(metadata.fileType, VibeAudioFileFormatDSD, @"%@", name);
+        XCTAssertEqualObjects(metadata.sampleRate, @2822400, @"%@", name);
+        XCTAssertEqual(metadata.bitDepth, 1, @"%@", name);
+        XCTAssertEqualWithAccuracy(metadata.duration, 1, 0.001, @"%@", name);
+        XCTAssertTrue(metadata.isLossless, @"%@", name);
+        if ([name isEqualToString:@"coded.dff"]) XCTAssertLessThan(metadata.bitrate.intValue, 5645);
+        else XCTAssertEqualObjects(metadata.bitrate, @5645, @"%@", name);
+        [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
+    }
+    // Any other .iso is still a failed parse.
+    NSURL *other = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:
+            [NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"iso"]]];
+    XCTAssertTrue([[NSMutableData dataWithLength:2000000] writeToURL:other atomically:YES]);
+    XCTAssertFalse(Parse(other, NULL).parsedOK);
+    [NSFileManager.defaultManager removeItemAtURL:other error:NULL];
+}
+
+- (void)testAC3TakesItsKindFromItsCodec {
+    NSDictionary<NSString *, VibeAudioFileFormat> *kinds = @{
+        @"tones.ac3": VibeAudioFileFormatAC3, @"tones.eac3": VibeAudioFileFormatEAC3, @"tones-eac3.mp4": VibeAudioFileFormatEAC3,
+    };
+    for (NSString *name in kinds) {
+        AudioTrackMetadata *metadata = Parse(VibeAC3Fixture(name), NULL);
+        XCTAssertTrue(metadata.parsedOK, @"%@", name);
+        XCTAssertEqualObjects(metadata.fileType, kinds[name], @"%@", name);
+        XCTAssertEqualObjects(metadata.sampleRate, @48000, @"%@", name);
+        XCTAssertEqualWithAccuracy(metadata.duration, 0.51, 0.04, @"%@", name);
+        XCTAssertEqualWithAccuracy(metadata.bitrate.doubleValue, [name hasSuffix:@".ac3"] ? 384 : 256, 8, @"%@", name);
+        XCTAssertFalse(metadata.isLossless, @"%@", name);
+    }
+}
+
+// TagLib takes no frame of Layer I with no checksum. Its ID3 tag reads.
+- (void)testAnMP1TakesItsFactsFromTheHandleAndItsTagsFromTagLib {
+    NSURL *url = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:
+            [NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"mp1"]]];
+    NSData *text = [@"\0Old Song" dataUsingEncoding:NSISOLatin1StringEncoding];
+    NSMutableData *file = [VibeID3v2Tag(3, 0, VibeID3v2Frame("TIT2", 3, (uint32_t)text.length, 0, text)) mutableCopy];
+    [file appendData:VibeMP1OfSilence(500)];
+    XCTAssertTrue([file writeToURL:url atomically:YES]);
+    AudioTrackMetadata *metadata = Parse(url, NULL);
+    XCTAssertTrue(metadata.parsedOK);
+    XCTAssertEqualObjects(metadata.title, @"Old Song");
+    XCTAssertEqualObjects(metadata.fileType, VibeAudioFileFormatMP1);
+    XCTAssertEqualObjects(metadata.sampleRate, @44100);
+    XCTAssertEqualObjects(metadata.bitrate, @382);
+    XCTAssertEqualWithAccuracy(metadata.duration, 500 * 384 / 44100.0, 0.001);
+    XCTAssertFalse(metadata.isLossless);
+    [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
 }
 
 - (void)testW64 {
@@ -1341,22 +1424,21 @@ static NSURL *EncodeLossless(NSURL *url, AudioFormatID codec, NSInteger depth) {
     }
 }
 
-// FLAC in Ogg carries "fLaC" in its first page. Playback refuses it, so the
-// parse must too, by extension and by content.
-- (void)testFLACInOggIsAFailedParse {
-    NSMutableData *bytes = [NSMutableData dataWithBytes:"OggS" length:4];
-    [bytes increaseLengthBy:24];
-    [bytes appendBytes:"\x7F" "FLAC\x01\x00\x00\x01" "fLaC\x80\x00\x00\x22" length:17];
-    [bytes increaseLengthBy:34];
-    for (NSString *name in @[@"ogg.flac", @"ogg.oga", @"ogg"]) {
-        NSURL *url = [_dir URLByAppendingPathComponent:name];
-        XCTAssertTrue([bytes writeToURL:url atomically:YES]);
+// FLAC in Ogg is lossless FLAC. One that states no length, as an encoder to
+// a pipe leaves it, takes it from the handle.
+- (void)testFLACInOggIsFLACWithOrWithoutALength {
+    NSURL *native = VibeWriteFixture([_dir URLByAppendingPathComponent:@"native.flac"], VibeToneBuffer(66150, 44100, 2, AVAudioPCMFormatInt16), NULL);
+    for (NSNumber *stated in @[@YES, @NO]) {
+        NSURL *url = [_dir URLByAppendingPathComponent:[NSString stringWithFormat:@"stated-%@.oga", stated]];
+        XCTAssertTrue([VibeOggFLAC([NSData dataWithContentsOfURL:native], 255, stated.boolValue, @[]) writeToURL:url atomically:YES]);
         AudioTrackMetadata *metadata = Parse(url, NULL);
-        XCTAssertFalse(metadata.parsedOK, @"%@", name);
-        XCTAssertEqualObjects(metadata.title, name.stringByDeletingPathExtension, @"%@", name);
+        XCTAssertTrue(metadata.parsedOK, @"%@", stated);
+        XCTAssertEqualObjects(metadata.fileType, VibeAudioFileFormatFLAC, @"%@", stated);
+        XCTAssertTrue(metadata.isLossless, @"%@", stated);
+        XCTAssertEqualWithAccuracy(metadata.duration, 1.5, 0.001, @"%@", stated);
+        XCTAssertEqualObjects(metadata.sampleRate, @44100, @"%@", stated);
     }
 }
-
 
 // The parse files every rating the file holds, as stored, and the cache's
 // round trip keeps them.

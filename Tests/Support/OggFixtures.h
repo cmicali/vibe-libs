@@ -7,6 +7,7 @@
 //  or Opus stream whose audio packets TagLib never decodes, for the tag
 //  writer's tests. VibeRepeatedOgg repeats a real stream's audio pages, for
 //  a decodable file of any length: Tests/Fuzz's seeds are its sources.
+//  VibeOggFLAC puts a native FLAC in Ogg.
 //
 
 #import <Foundation/Foundation.h>
@@ -37,6 +38,21 @@ static inline void VibeOggRestamp(NSMutableData *page, uint32_t sequence, int64_
     memcpy(b + 22, &crc, 4);
 }
 
+// One page of `body`, cut into the given lacing values.
+static inline NSData *VibeOggPageOfSegments(NSData *lacing, NSData *body, uint8_t flags, int64_t granule, uint32_t sequence) {
+    NSMutableData *page = [NSMutableData dataWithBytes:"OggS\0" length:5];
+    [page increaseLengthBy:9];  // flags and granule, stamped below
+    const uint32_t serial = 0x56494245;
+    [page appendBytes:&serial length:4];
+    [page increaseLengthBy:8];
+    const uint8_t count = (uint8_t)lacing.length;
+    [page appendBytes:&count length:1];
+    [page appendData:lacing];
+    [page appendData:body];
+    VibeOggRestamp(page, sequence, granule, flags);
+    return page;
+}
+
 // One page holding whole `packets`.
 static inline NSData *VibeOggPage(NSArray<NSData *> *packets, uint8_t flags, int64_t granule, uint32_t sequence) {
     NSMutableData *lacing = [NSMutableData data];
@@ -52,17 +68,7 @@ static inline NSData *VibeOggPage(NSArray<NSData *> *packets, uint8_t flags, int
         [lacing appendBytes:&last length:1];
         [body appendData:packet];
     }
-    NSMutableData *page = [NSMutableData dataWithBytes:"OggS\0" length:5];
-    [page increaseLengthBy:9];  // flags and granule, stamped below
-    const uint32_t serial = 0x56494245;
-    [page appendBytes:&serial length:4];
-    [page increaseLengthBy:8];
-    const uint8_t count = (uint8_t)lacing.length;
-    [page appendBytes:&count length:1];
-    [page appendData:lacing];
-    [page appendData:body];
-    VibeOggRestamp(page, sequence, granule, flags);
-    return page;
+    return VibeOggPageOfSegments(lacing, body, flags, granule, sequence);
 }
 
 static inline NSData *VibeOggBytes(const char *bytes, size_t length) {
@@ -147,5 +153,95 @@ static inline NSData *VibeRepeatedOgg(NSData *source, NSUInteger repeats) {
             [file appendData:page];
         }
     }
+    return file;
+}
+
+// The size of the FLAC frame header at `b`, or 0 when its bytes, its frame
+// number, or its CRC-8 say it is none.
+static inline NSUInteger VibeFLACFrameHeaderBytes(const uint8_t *b, NSUInteger room, uint32_t number) {
+    if (room < 16 || b[0] != 0xFF || b[1] != 0xF8) return 0;
+    NSUInteger at = 5;
+    uint32_t value = b[4];
+    if (value >= 0xE0) { value = (value & 0x0F) << 12 | (uint32_t)(b[5] & 0x3F) << 6 | (b[6] & 0x3F); at = 7; }
+    else if (value >= 0xC0) { value = (value & 0x1F) << 6 | (b[5] & 0x3F); at = 6; }
+    if (value != number) return 0;
+    const uint8_t block = b[2] >> 4, rate = b[2] & 15;
+    at += block == 6 ? 1 : block == 7 ? 2 : 0;
+    at += rate == 12 ? 1 : rate >= 13 ? 2 : 0;
+    uint8_t crc = 0;
+    for (NSUInteger i = 0; i < at; i++) {
+        crc ^= b[i];
+        for (int bit = 0; bit < 8; bit++) crc = (uint8_t)(crc & 0x80 ? crc << 1 ^ 7 : crc << 1);
+    }
+    return crc == b[at] ? at + 1 : 0;
+}
+
+// `flac`, a native FLAC of fixed blocks under 65,536 frames long each, in Ogg
+// (mapping 1.0). Each metadata block and frame is a packet. A page holds
+// `segments` lacing values, so a small count spreads a frame over pages that
+// end no packet. `stated` NO leaves STREAMINFO's length unknown, as an encoder
+// to a pipe does. `blocks` are the metadata blocks after it, their headers with
+// them. The mapping asks for a comment first, so none is an empty comment.
+static inline NSData *VibeOggFLAC(NSData *flac, NSUInteger segments, BOOL stated, NSArray<NSData *> *blocks) {
+    const uint8_t *b = (const uint8_t *)flac.bytes;
+    NSMutableData *info = [flac subdataWithRange:NSMakeRange(4, 38)].mutableCopy;
+    uint8_t *stream = (uint8_t *)info.mutableBytes + 4;
+    const uint32_t blockFrames = (uint32_t)(stream[2] << 8 | stream[3]);
+    uint32_t low = 0;
+    memcpy(&low, stream + 14, sizeof low);  // unaligned
+    const uint64_t total = (uint64_t)(stream[13] & 15) << 32 | CFSwapInt32BigToHost(low);
+    if (!stated) {
+        stream[13] &= 0xF0;
+        memset(stream + 14, 0, 4);
+    }
+    if (blocks.count == 0) {
+        blocks = @[[NSData dataWithBytes:"\x04\0\0\x0C" "\x04\0\0\0vibe" "\0\0\0\0" length:16]];
+    }
+    ((uint8_t *)info.mutableBytes)[0] = 0;
+    NSMutableData *first = [NSMutableData dataWithBytes:"\x7F" "FLAC\x01\x00\x00" length:8];
+    const uint8_t following = (uint8_t)blocks.count;
+    [first appendBytes:&following length:1];
+    [first appendBytes:"fLaC" length:4];
+    [first appendData:info];
+
+    NSMutableData *file = [VibeOggPage(@[first], 0x02, 0, 0) mutableCopy];
+    __block uint32_t sequence = 1;
+    __block NSMutableData *lacing = [NSMutableData data], *body = [NSMutableData data];
+    __block int64_t granule = -1;
+    __block BOOL inside = NO;
+    void (^flush)(uint8_t) = ^(uint8_t flags) {
+        const BOOL cut = ((const uint8_t *)lacing.bytes)[lacing.length - 1] == 255;
+        [file appendData:VibeOggPageOfSegments(lacing, body, flags | (inside ? 1 : 0), granule, sequence++)];
+        inside = cut;
+        lacing = [NSMutableData data];
+        body = [NSMutableData data];
+        granule = -1;
+    };
+    void (^add)(NSData *, int64_t, NSUInteger) = ^(NSData *packet, int64_t end, NSUInteger room) {
+        for (NSUInteger at = 0; at <= packet.length; at += 255) {
+            if (lacing.length == room) flush(0);
+            const uint8_t size = (uint8_t)MIN(packet.length - at, 255u);
+            [lacing appendBytes:&size length:1];
+            [body appendData:[packet subdataWithRange:NSMakeRange(at, size)]];
+        }
+        granule = end;
+    };
+    for (NSUInteger i = 0; i < blocks.count; i++) {
+        NSMutableData *block = [blocks[i] mutableCopy];
+        if (i + 1 == blocks.count) ((uint8_t *)block.mutableBytes)[0] |= 0x80;
+        add(block, 0, 255);
+        flush(0);
+    }
+    NSUInteger at = 4;
+    for (BOOL last = NO; !last; at += 4 + ((NSUInteger)b[at + 1] << 16 | (NSUInteger)b[at + 2] << 8 | b[at + 3])) last = (b[at] & 0x80) != 0;
+    uint32_t number = 0;
+    while (at < flac.length) {
+        NSUInteger next = at + 8;
+        while (next < flac.length && !VibeFLACFrameHeaderBytes(b + next, flac.length - next, number + 1)) next++;
+        number++;
+        add([flac subdataWithRange:NSMakeRange(at, next - at)], (int64_t)MIN(total, (uint64_t)number * blockFrames), segments);
+        at = next;
+    }
+    flush(0x04);
     return file;
 }

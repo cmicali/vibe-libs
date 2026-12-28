@@ -552,6 +552,7 @@ bool WalkAudio(Bytes &f, Sink &sink) {
     if (f.is(0, "wvpk")) return WalkWavPack(f, sink);
     if (f.is(afterID3, "MAC ") || f.is(afterID3, "MACF")) return WalkMonkeysAudio(f, sink);
     if (f.is(0, "DSD ")) return WalkDSF(f, sink);
+    if (f.is(0, "FRM8")) return false; // a DSDIFF file, whose DSD can hold MPEG's sync
     if (f.is(afterID3, "fLaC")) return WalkFLAC(f, sink);
     if (f.is(0, "OggS")) return WalkOgg(f, sink);
     if ((f.is(0, "RIFF") || f.is(0, "RF64") || f.is(0, "BW64")) && f.is(8, "WAVE")) return WalkRIFF(f, sink);

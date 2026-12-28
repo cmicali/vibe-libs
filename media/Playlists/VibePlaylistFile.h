@@ -107,6 +107,19 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
+// Super Audio CD images (VibePlaylistFile+SACD.m).
+@interface VibePlaylistFile (SACD)
+
+// YES when the .iso at url is an SACD's, and not some other disc's. Each reads
+// the disc's tables, so the caller decides the file may be opened at all.
++ (BOOL)isSACDImageAtURL:(NSURL *)url;
+
+// The image's tracks, each a window of it, with the disc's names. Empty when
+// it is no SACD.
++ (NSArray<VibePlaylistEntry *> *)entriesOfSACDImageAtURL:(NSURL *)url;
+
+@end
+
 // CUE sheets, beside their files or embedded in a FLAC (VibePlaylistFile+CUE.m).
 @interface VibePlaylistFile (CUE)
 

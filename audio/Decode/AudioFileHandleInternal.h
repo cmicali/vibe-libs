@@ -23,6 +23,9 @@
 #undef ChunkHeader
 #include "VibeAPEDecoder.h"
 #include "VibeDSF.h"
+#include "VibeDSDIFF.h"
+#include "VibeDST.h"
+#include "VibeSACD.h"
 #include "VibeDSDToPCM.h"
 
 #include <stdatomic.h>
@@ -152,12 +155,14 @@ enum { kVibeReadBlock = 64 * 1024, kVibeStreamReadSmall = 4096, kVibeStreamReadF
     // Monkey's Audio's decode (AudioFileHandle+APE.m), reading through
     // VibeStreamRead at _streamCursor. NULL while another decoder decodes.
     VibeAPEDecoder *_ape;
-    // The DSD decode (AudioFileHandle+DSD.m), a DSF's or a WavPack file's:
-    // its header, the converter, the frame the next read delivers, and its
-    // buffers. A WavPack file fills the header's rate, channels, and count.
+    // The DSD decode (AudioFileHandle+DSD.m), a DSF's, a WavPack file's, a
+    // DSDIFF file's, or an SACD image's: its header, the converter, the frame
+    // the next read delivers, and its buffers. Any but a DSF fills the
+    // header's rate, channels, and count.
     VibeDSFInfo _dsf;
     VibeDSDToPCM *_dsd;
     SInt64 _dsdPosition;
+    BOOL _dop; // deliversDoP
     BOOL _dsdRestarted;  // the next read feeds the lead first (restartDSDAtFrame:)
     uint8_t *_dsdBytes;  // a read's bytes, a channel after another
     uint8_t *_dsdSpan;   // what one read of the file takes (VibeDSFReadChannels), a DSF's
@@ -165,6 +170,17 @@ enum { kVibeReadBlock = 64 * 1024, kVibeStreamReadSmall = 4096, kVibeStreamReadF
     // A channel's bytes the file holds: the count's, or where a WavPack
     // file's decode ended short. Frames past it read nothing until a seek.
     SInt64 _dsdBytesEnd;
+    // A DSDIFF file's facts, dataOffset nonzero, or an SACD image's area.
+    VibeDFFInfo _dff;
+    VibeSACDArea *_sacd;
+    // DSD kept in frames of 1/75 s, an SACD's or a DST DSDIFF file's: the last
+    // frame read, a byte of each channel in turn, and what it came from.
+    // _dffFrames is where each DSTF chunk starts, as far as a read has walked.
+    uint8_t *_dsdFrame, *_dsdPacked;
+    SInt64 _dsdFrameHeld; // -1 for none
+    VibeDST *_dst;
+    uint64_t *_dffFrames;
+    uint32_t _dffFramesKnown;
     NSData *_dsdLead, *_dsdLookahead; // adjacent track's bytes, planar, in this file's bit order
 }
 
@@ -260,8 +276,11 @@ static inline AudioFormatFlags VibeLosslessDepthFlag(UInt32 depth) {
 @interface AudioFileHandle (DSD)
 
 - (BOOL)openDSFInterleaved:(BOOL)interleaved;
+- (BOOL)openDFFInterleaved:(BOOL)interleaved;
+- (BOOL)openSACDInterleaved:(BOOL)interleaved;
 - (BOOL)startDSDWithLayout:(AVAudioChannelLayout *)layout interleaved:(BOOL)interleaved;
 - (void)closeDSD;
+- (void)setDSDDeliversDoP:(BOOL)dop;
 - (BOOL)seekDSDToFrame:(AVAudioFramePosition)frame error:(NSError **)error;
 - (BOOL)readDSDIntoBuffer:(AVAudioPCMBuffer *)buffer frameCount:(AVAudioFrameCount)wanted error:(NSError **)error;
 

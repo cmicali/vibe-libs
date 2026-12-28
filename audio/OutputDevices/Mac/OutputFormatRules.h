@@ -94,6 +94,14 @@ static inline BOOL VibePCMFormatCarries(AudioStreamBasicDescription pcm,
     return carried >= VibeSourceBitDepth(source);
 }
 
+// Whether a physical format takes stereo DoP unchanged: its rate, and all 24
+// bits of each sample, the marker included (audio/AudioTypes/VibeDoP.h).
+static inline BOOL VibePhysicalFormatCarriesDoP(AudioStreamBasicDescription physical, double rate) {
+    AudioStreamBasicDescription dop = {.mSampleRate = rate, .mFormatID = kAudioFormatLinearPCM,
+        .mFormatFlags = kAudioFormatFlagIsSignedInteger, .mBitsPerChannel = 24, .mChannelsPerFrame = 2};
+    return physical.mSampleRate == rate && physical.mChannelsPerFrame >= 2 && VibePCMFormatCarries(physical, dop);
+}
+
 // YES when the path delivers `source` unchanged: the device at the source's
 // rate, and both the decode's processing format (AudioFileHandle decodes to
 // float32, so a 32-bit integer source is never delivered in full, whatever

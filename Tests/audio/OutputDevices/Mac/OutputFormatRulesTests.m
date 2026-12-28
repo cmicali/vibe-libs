@@ -744,4 +744,14 @@ static OSStatus ReadBluetoothLevel(AudioObjectID device, const AudioObjectProper
     XCTAssertFalse(VibeDeviceIsConfirmedDead(kAudioHardwareUnspecifiedError, 0));
 }
 
+// Offered is not taken: what the device has now decides whether DoP goes out.
+- (void)testOnlyTheWholeRateAndDepthCarryDoP {
+    XCTAssertTrue(VibePhysicalFormatCarriesDoP(VibePCM(176400, 24, NO), 176400));
+    XCTAssertTrue(VibePhysicalFormatCarriesDoP(VibePCM(176400, 32, NO), 176400));
+    XCTAssertTrue(VibePhysicalFormatCarriesDoP(VibePCM(176400, 32, YES), 176400));
+    XCTAssertFalse(VibePhysicalFormatCarriesDoP(VibePCM(176400, 16, NO), 176400));
+    XCTAssertFalse(VibePhysicalFormatCarriesDoP(VibePCM(352800, 24, NO), 176400));
+    XCTAssertFalse(VibePhysicalFormatCarriesDoP((AudioStreamBasicDescription){0}, 176400));
+}
+
 @end

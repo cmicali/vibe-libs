@@ -118,6 +118,16 @@ uint32_t VibeID3v2TagBytes(const uint8_t header[10]) {
             : _wavpackSamples ? @"libwavpack" : _ape ? @"MACLib" : _dsd ? @"dsd" : @"apple";
 }
 
+- (BOOL)deliversDoP {
+    return _dop;
+}
+
+- (void)setDeliversDoP:(BOOL)dop {
+    if (_dsd && dop != _dop) {
+        [self setDSDDeliversDoP:dop];
+    }
+}
+
 - (double)dsdSampleRate {
     return _dsd ? _dsf.sampleRate : 0;
 }
@@ -703,10 +713,10 @@ static BOOL VibeID3TagsOpenable(AudioFileHandle *handle, uint64_t fileSize) {
     }
     // TRAP: CoreAudio's Ogg reader opens FLAC in Ogg but reports no length
     // and decodes only its first page (macOS 27), so the file would play for
-    // a second and end as if whole. Refused here, where playback and the
-    // metadata fallback both open, it fails as any undecodable file does.
-    // Opus reads in full on both platforms. Vorbis comes here only when
-    // libvorbis refused it.
+    // a second and end as if whole. dr_flac plays it, so what comes here is
+    // one dr_flac refused, or a metadata fallback. Refused here, where both
+    // open, it fails as any undecodable file does. Opus reads in full on both
+    // platforms. Vorbis comes here only when libvorbis refused it.
     UInt32 size = sizeof(_container);
     AudioFileGetProperty(_parser, kAudioFilePropertyFileFormat, &size, &_container);
     AudioStreamBasicDescription format = {0};
@@ -954,6 +964,14 @@ static BOOL VibeWAVContainsLegacyWavPack(AudioFileHandle *handle) {
     size = sizeof(table);
     if (AudioFileGetProperty(_parser, kAudioFilePropertyPacketTableInfo, &size, &table) == noErr) {
         _leadingFrames = MAX(0, (SInt64)table.mPrimingFrames);
+    }
+    if (formatID == kAudioFormatAC3 || formatID == kAudioFormatEnhancedAC3) {
+        // TRAP: Apple's decoder drops its delay of 256 frames at the start and
+        // 32 at the end (macOS 27), whatever priming an MP4's edit list
+        // states. CoreAudio's length counts them, so the end is never reached
+        // unless the edit leaves that many over. A bare stream has no table.
+        _leadingFrames = _leadingFrames ?: 256;
+        _length = MAX(0, MIN(_length, _length + table.mRemainderFrames - 288));
     }
     return [self openedWithError:error];
 }

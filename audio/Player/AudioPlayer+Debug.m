@@ -183,7 +183,12 @@ static BOOL VibeDebugSilentOutput;
 }
 
 - (void)debugSetOutputBits:(uint32_t)bits deviceVolumeDecibels:(double)decibels {
-    [self runSyncOnQueue:^{ [self setOutputBitsOnQueue:bits deviceVolumeDecibels:decibels]; }];
+    [self runSyncOnQueue:^{
+        [self setOutputBitsOnQueue:bits deviceVolumeDecibels:decibels];
+#if TARGET_OS_OSX
+        [self recheckDoPOnQueue];
+#endif
+    }];
 }
 
 - (NSDictionary<NSString *, id> *)debugCurrentConversion {

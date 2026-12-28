@@ -24,7 +24,7 @@
 #include <sys/stat.h>
 #include <audioproperties.h>
 #include <tpropertymap.h>
-#include <flacfile.h>
+#include <flacproperties.h>
 #include <dsffile.h>
 
 NSNotificationName const AudioTrackMetadataThumbnailDidLoadNotification =
@@ -636,7 +636,12 @@ static NSDictionary<VibeTagField, NSString *> *_Nullable DecodedTexts(NSCoder *c
         VibeTagByteRangeRead read = VibeTagRangeReadForPath(url.path, &length);
         TagLibAudioFile fileRef(url.path.UTF8String, true, read, length);
         if (fileRef.isNull()) {
-            [self loadCoreAudioFactsFromURL:url];
+            if (fileRef.isUnparsedDSD()) {
+                [self loadDSDFactsFromURL:url];
+            }
+            else {
+                [self loadCoreAudioFactsFromURL:url];
+            }
             return;
         }
 
@@ -667,7 +672,7 @@ static NSDictionary<VibeTagField, NSString *> *_Nullable DecodedTexts(NSCoder *c
         }
         // TagLib takes a FLAC's length from STREAMINFO alone, which may leave it
         // unknown (0); the handle's dr_flac finds it from the stream's last frames.
-        if (self.duration == 0 && dynamic_cast<TagLib::FLAC::File *>(file)) {
+        if (self.duration == 0 && dynamic_cast<TagLib::FLAC::Properties *>(file->audioProperties())) {
             AudioFileHandle *handle = [[AudioFileHandle alloc] initForReading:url interleaved:NO
                                                                    interrupted:VibeNeverWaitsForAStream error:NULL];
             if (handle.length > 0) {
@@ -699,6 +704,21 @@ static NSDictionary<VibeTagField, NSString *> *_Nullable DecodedTexts(NSCoder *c
         self.initialKeyTexts = texts;
         self.key = VibeMusicalKeyFromString(texts.firstObject ?: @"");
         self.fileType = fileTypeForTagLibFile(file);
+        // TRAP: TagLib takes no frame whose second byte is 0xFF, which is
+        // Layer I with no checksum. It reads such a file's tags, but finds no
+        // facts or a stray frame's. The handle that plays it states them.
+        if ([url.pathExtension caseInsensitiveCompare:@"mp1"] == NSOrderedSame) {
+            AudioFileHandle *handle = [[AudioFileHandle alloc] initForReading:url interleaved:NO
+                                                                   interrupted:VibeNeverWaitsForAStream error:NULL];
+            if (handle.length > 0) {
+                self.duration = handle.length / handle.processingFormat.sampleRate;
+                self.sampleRate = @((int)handle.processingFormat.sampleRate);
+                NSNumber *bytes = nil;
+                [url getResourceValue:&bytes forKey:NSURLFileSizeKey error:NULL];
+                self.bitrate = @((int)lround(bytes.doubleValue * 8 / self.duration / 1000));
+                self.fileType = VibeAudioFileFormatForCodec(handle.fileFormat.streamDescription->mFormatID);
+            }
+        }
         [self readFieldsFromProperties:properties carriesID3v2:tagLibFileCarriesID3v2(file)];
         self.ratings = VibeTagRatingFields(file, properties);
         self.audioMD5 = audioMD5FromTagLibFile(file);
@@ -807,6 +827,28 @@ static NSInteger CoreAudioBitDepth(const AudioStreamBasicDescription &format) {
 }
 
 // CoreAudio's facts for a file TagLib cannot read (this piece's AGENTS.md).
+// A DSDIFF file's or an SACD image's, which neither TagLib nor CoreAudio
+// reads, from the handle that plays it. The facts are the DSD's, as a DSF's are.
+- (void)loadDSDFactsFromURL:(NSURL *)url {
+    AudioFileHandle *handle = [[AudioFileHandle alloc] initForReading:url interleaved:NO
+                                                           interrupted:VibeNeverWaitsForAStream error:NULL];
+    if (handle.dsdSampleRate <= 0 || handle.length <= 0) {
+        return;
+    }
+    self.duration = handle.length / handle.processingFormat.sampleRate;
+    self.sampleRate = @((int)handle.dsdSampleRate);
+    self.bitDepth = 1;
+    self.fileType = VibeAudioFileFormatDSD;
+    // DST compresses, so a file smaller than its DSD states its own rate. An
+    // image also holds what does not play, so its size only bounds the rate.
+    NSNumber *bytes = nil;
+    [url getResourceValue:&bytes forKey:NSURLFileSizeKey error:NULL];
+    double dsd = handle.dsdSampleRate * handle.processingFormat.channelCount, stored = bytes.doubleValue * 8 / self.duration;
+    self.bitrate = @((int)lround((stored > 0 ? MIN(dsd, stored) : dsd) / 1000));
+    [self.artwork adoptParsedArtData:nil];
+    self.parsedOK = YES;
+}
+
 - (void)loadCoreAudioFactsFromURL:(NSURL *)url {
     // The parser open playback makes for a file its own decoders refuse.
     // TRAP: the handle closes the parser when released, which ARC may do
@@ -854,6 +896,7 @@ static NSInteger CoreAudioBitDepth(const AudioStreamBasicDescription &format) {
     if (format.mFormatID != kAudioFormatLinearPCM) self.fileType = VibeAudioFileFormatForCodec(format.mFormatID);
     else if (container == kAudioFileWave64Type) self.fileType = VibeAudioFileFormatW64;
     else if (container == kAudioFileCAFType) self.fileType = VibeAudioFileFormatCAF;
+    else if (container == kAudioFileNextType) self.fileType = VibeAudioFileFormatAU;
     [self.artwork adoptParsedArtData:nil];
     self.parsedOK = YES;
 }
@@ -865,6 +908,7 @@ static NSInteger CoreAudioBitDepth(const AudioStreamBasicDescription &format) {
     if ([VibeAudioFileFormatWAV isEqualToString:self.fileType]) return YES;
     if ([VibeAudioFileFormatW64 isEqualToString:self.fileType]) return YES;
     if ([VibeAudioFileFormatCAF isEqualToString:self.fileType]) return YES;
+    if ([VibeAudioFileFormatAU isEqualToString:self.fileType]) return YES;
     // A hybrid WavPack file without its correction file plays its lossy half,
     // and has no depth (loadFromURL:). DSD has 1 bit, as a DSF's does.
     if ([VibeAudioFileFormatWavPack isEqualToString:self.fileType]) return self.bitDepth > 0;

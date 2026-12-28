@@ -31,6 +31,7 @@
 #include <mp4itemfactory.h>
 #include <mpegfile.h>
 #include <popularimeterframe.h>
+#include <oggflacfile.h>
 #include <opusfile.h>
 // TagLib's own doc comment in this header fails -Wdocumentation-html.
 #pragma clang diagnostic push
@@ -1045,6 +1046,11 @@ bool SaveFile(NSString *path, TagLib::File *file, const Edits &named, const Cove
             }
         }
         return flac->save();
+    }
+    // TRAP: TagLib's save writes the picture blocks its read added to the
+    // comment there too, and puts nothing in a file with no comment.
+    if (dynamic_cast<TagLib::Ogg::FLAC::File *>(file)) {
+        Refuse(VibeTagWriteErrorNoParser, "no writer takes FLAC in Ogg");
     }
     // Vorbis and Opus, both tagged with a Xiph comment.
     if (auto xiph = dynamic_cast<TagLib::Ogg::XiphComment *>(file->tag())) {

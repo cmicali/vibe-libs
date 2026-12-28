@@ -53,7 +53,7 @@ typedef NSArray<VibePlaylistEntry *> *_Nullable (^VibeEmbeddedSheetReadHandler)(
 // What a catalog scan may read of a file's contents.
 typedef NS_ENUM(NSInteger, VibeFolderScanReadPolicy) {
     // Nothing: every file is an entry whole, a CUE sheet included, and no
-    // sheet or FLAC is opened.
+    // sheet, FLAC, or .iso is opened. So an .iso that is no SACD is an entry too.
     VibeFolderScanReadPolicyNone = 0,
     // What is local: each sheet beside the files that is not a cloud
     // placeholder, and the sheet inside a large FLAC that is not one. A

@@ -62,7 +62,7 @@ FOUNDATION_EXPORT NSArray<VibeTagField> *VibeMetadataExtraTagNames(void);
 @property (readonly, getter=isLossless) BOOL lossless;
 // Bits per sample: FLAC, ALAC, PCM or float WAV, AIFF, lossless PCM
 // WavPack, Monkey's Audio, and PCM or ALAC in CAF or W64. 1 for DSD, in a
-// DSF or a WavPack file. 0 for a lossy codec, such as MP3, AAC, Vorbis, or Opus.
+// DSF, a DSDIFF file, an SACD image, or a WavPack file. 0 for a lossy codec, such as MP3, AAC, Vorbis, or Opus.
 @property (assign, readonly) NSInteger bitDepth;
 
 // The tagged tempo (ID3 TBPM, MP4 tmpo, Vorbis/FLAC BPM); 0 when untagged.

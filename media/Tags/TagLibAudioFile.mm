@@ -30,6 +30,7 @@
 #include <wavfile.h>
 #include <vorbisfile.h>
 #include <opusfile.h>
+#include <oggflacfile.h>
 #include <wavpackfile.h>
 #include <apetag.h>
 #include <tpicturetype.h>
@@ -253,6 +254,10 @@ TagLibAudioFile::TagLibAudioFile(const char *path, bool readProperties, VibeTagB
     if (!_stream->isOpen()) {
         return;
     }
+    _isUnparsedDSD = [@(path).pathExtension caseInsensitiveCompare:@"iso"] == NSOrderedSame || isDSDIFF(_stream.get());
+    if (_isUnparsedDSD) {
+        return;
+    }
     _file = openByExtension(path, _stream.get(), readProperties);
     if (!_file || !_file->isValid()) {
         // TRAP: the refused parser leaves the stream anywhere, and RIFF reads
@@ -266,11 +271,27 @@ TagLibAudioFile::TagLibAudioFile(const char *path, bool readProperties, VibeTagB
 }
 
 // TRAP: FLAC::File takes a stream with "fLaC" anywhere near its start,
-// which FLAC in Ogg carries in its first page. audio/Decode's handle refuses
-// that file at the parser open (AudioFileHandle.m). So it must never parse as
-// FLAC here. It is a failed parse, as its play is.
+// which FLAC in Ogg carries in its first page. It has its own parser.
 bool TagLibAudioFile::isOgg(TagLib::IOStream *stream) {
     return TagLib::Utils::readHeader(stream, 4, false).startsWith("OggS");
+}
+
+// FLAC in Ogg by its mapping header, version 1.x. TagLib's own sniff also
+// takes the mapping before it, of 2002, which dr_flac refuses (third_party/dr_flac).
+// It is a failed parse, as its play is.
+bool TagLibAudioFile::isOggFLAC(TagLib::IOStream *stream) {
+    return isOgg(stream) && TagLib::Utils::readHeader(stream, 1024, false).find("\x7F" "FLAC\x01") >= 0;
+}
+
+// TRAP: checked before any parser. The MPEG, WAV, and APE parsers take its
+// bytes as valid under their own extensions, and the MPEG sniff takes two
+// frame headers anywhere, which DSD's bytes can hold. Taken as an MP3, a
+// DSDIFF file states an MP3's facts, and a tag write puts ID3v2 before its
+// header, so it no longer plays. An .iso is refused by its name, since its
+// first sectors are blank.
+bool TagLibAudioFile::isDSDIFF(TagLib::IOStream *stream) {
+    const TagLib::ByteVector id = TagLib::Utils::readHeader(stream, 16, false);
+    return id.startsWith("FRM8") && id.containsAt("DSD ", 12);
 }
 
 // MPEG has no signature of its own, so a file named as MPEG is checked for
@@ -306,16 +327,17 @@ std::unique_ptr<TagLib::File> TagLibAudioFile::openByContentAndRewind(TagLib::IO
     return file;
 }
 
-// FileRef::detectByExtension's mapping plus wave, bwf and qta (a QuickTime
-// container MP4::File parses). Of DSD's containers, only DSF is vendored. .ogg and .oga hold Vorbis or Opus, told
-// apart by a cheap sniff; FLAC in Ogg has no vendored parser.
+// FileRef::detectByExtension's mapping plus wave, bwf, mp1, and qta (a QuickTime
+// container MP4::File parses). Of DSD's containers, only DSF is vendored. .ogg and .oga hold Vorbis, Opus, or FLAC,
+// told apart by a cheap sniff.
 // TRAP: the MPEG, AIFF, and WAV parsers take another format's bytes as valid,
 // so a misnamed file would parse with no tags. Each checks the header first,
 // as APE's does, whose parser finds "MAC " anywhere in a file's first 1 KB.
 std::unique_ptr<TagLib::File> TagLibAudioFile::openByExtension(const char *path, TagLib::IOStream *stream,
                                                               bool readProperties) {
     NSString *ext = [@(path) pathExtension].uppercaseString;
-    if ([ext isEqualToString:@"MP3"] || [ext isEqualToString:@"MP2"] || [ext isEqualToString:@"AAC"]) {
+    if ([ext isEqualToString:@"MP3"] || [ext isEqualToString:@"MP2"] ||
+        [ext isEqualToString:@"MP1"] || [ext isEqualToString:@"AAC"]) {
         std::unique_ptr<TagLib::File> file;
         if (hasOtherContainerSignature(stream))
             file = openByContentAndRewind(stream, readProperties);
@@ -328,10 +350,12 @@ std::unique_ptr<TagLib::File> TagLibAudioFile::openByExtension(const char *path,
         return std::make_unique<TagLib::MP4::File>(stream, readProperties);
     if ([ext isEqualToString:@"FLAC"])
         return isOgg(stream) ? nullptr : std::make_unique<TagLib::FLAC::File>(stream, readProperties);
-    if ([ext isEqualToString:@"OGG"] || [ext isEqualToString:@"OGA"])
-        return TagLib::Ogg::Opus::File::isSupported(stream)
-                ? std::unique_ptr<TagLib::File>(std::make_unique<TagLib::Ogg::Opus::File>(stream, readProperties))
-                : std::make_unique<TagLib::Ogg::Vorbis::File>(stream, readProperties);
+    if ([ext isEqualToString:@"OGG"] || [ext isEqualToString:@"OGA"]) {
+        if (TagLib::Ogg::Opus::File::isSupported(stream))
+            return std::make_unique<TagLib::Ogg::Opus::File>(stream, readProperties);
+        if (isOggFLAC(stream)) return nullptr;
+        return std::make_unique<TagLib::Ogg::Vorbis::File>(stream, readProperties);
+    }
     if ([ext isEqualToString:@"OPUS"])
         return std::make_unique<TagLib::Ogg::Opus::File>(stream, readProperties);
     if ([ext isEqualToString:@"AIF"] || [ext isEqualToString:@"AIFF"] ||
@@ -373,6 +397,8 @@ std::unique_ptr<TagLib::File> TagLibAudioFile::openByContent(TagLib::IOStream *s
         return std::make_unique<TagLib::Ogg::Vorbis::File>(stream, readProperties);
     if (!isOgg(stream) && TagLib::FLAC::File::isSupported(stream))
         return std::make_unique<TagLib::FLAC::File>(stream, readProperties);
+    if (isOggFLAC(stream))
+        return std::make_unique<TagLib::Ogg::FLAC::File>(stream, readProperties);
     if (TagLib::WavPack::File::isSupported(stream))
         return std::make_unique<TagLib::WavPack::File>(stream, readProperties);
     if (TagLib::Ogg::Opus::File::isSupported(stream))
@@ -401,7 +427,7 @@ VibeAudioFileFormat _Nullable fileTypeForTagLibFile(TagLib::File *file) {
         }
         return VibeAudioFileFormatMP3;
     }
-    if (dynamic_cast<TagLib::FLAC::File*>(file)) {
+    if (dynamic_cast<TagLib::FLAC::File*>(file) || dynamic_cast<TagLib::Ogg::FLAC::File*>(file)) {
         return VibeAudioFileFormatFLAC;
     }
     if (auto mp4 = dynamic_cast<TagLib::MP4::File*>(file)) {
@@ -412,6 +438,8 @@ VibeAudioFileFormat _Nullable fileTypeForTagLibFile(TagLib::File *file) {
             case TagLib::MP4::Properties::AAC:  return VibeAudioFileFormatAAC;
             case TagLib::MP4::Properties::ALAC: return VibeAudioFileFormatALAC;
             case TagLib::MP4::Properties::FLAC: return VibeAudioFileFormatFLAC;
+            case TagLib::MP4::Properties::AC3:  return VibeAudioFileFormatAC3;
+            case TagLib::MP4::Properties::EAC3: return VibeAudioFileFormatEAC3;
             default:                            break;
         }
         return VibeAudioFileFormatMP4;
@@ -445,9 +473,13 @@ bool tagLibFileCarriesID3v2(TagLib::File *file) {
             || dynamic_cast<TagLib::RIFF::AIFF::File *>(file) || dynamic_cast<TagLib::DSF::File *>(file);
 }
 
+// STREAMINFO's facts, of a FLAC or a FLAC in Ogg. Null for any other file.
+static const TagLib::FLAC::Properties *VibeFLACProperties(TagLib::File *file) {
+    return file ? dynamic_cast<TagLib::FLAC::Properties *>(file->audioProperties()) : nullptr;
+}
+
 NSData *_Nullable audioMD5FromTagLibFile(TagLib::File *file) {
-    auto flac = dynamic_cast<TagLib::FLAC::File *>(file);
-    auto props = flac ? flac->audioProperties() : nullptr;
+    auto props = VibeFLACProperties(file);
     if (!props) {
         return nil;
     }
@@ -467,8 +499,8 @@ static const TagLib::WavPack::Properties *VibeWavPackDSDProperties(TagLib::File 
 
 int bitsPerSampleFromTagLibFile(TagLib::File *file) {
     int bits = 0;
-    if (auto flac = dynamic_cast<TagLib::FLAC::File *>(file)) {
-        if (auto props = flac->audioProperties()) bits = props->bitsPerSample();
+    if (auto flac = VibeFLACProperties(file)) {
+        bits = flac->bitsPerSample();
     }
     else if (auto mp4 = dynamic_cast<TagLib::MP4::File *>(file)) {
         // An AAC sample entry names 16 bits, which describes no source.
@@ -638,7 +670,7 @@ std::vector<VibeEmbeddedPicture> VibeEmbeddedPictures(TagLib::File *file) {
     else if (auto flac = dynamic_cast<TagLib::FLAC::File *>(file)) {
         ListPictures(flac->pictureList(), &pictures);
     }
-    // Vorbis and Opus, both tagged with a Xiph comment.
+    // Vorbis, Opus, and FLAC in Ogg, each tagged with a Xiph comment.
     else if (auto xiph = dynamic_cast<TagLib::Ogg::XiphComment *>(file->tag())) {
         ListPictures(xiph->pictureList(), &pictures);
     }

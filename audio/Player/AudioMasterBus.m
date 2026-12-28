@@ -3,6 +3,7 @@
 //  vibe-libs
 //
 
+#import "VibeDoP.h"
 #import "AudioMasterBusInternal.h"
 #import "VibeMacros.h"
 #import <Accelerate/Accelerate.h>
@@ -117,7 +118,8 @@ static OSStatus VibeMasterBusRenderSlice(VibeMasterBus *master, const AudioTimeS
     BOOL pitched = NO;
     BOOL processed = NO;
     uint8_t mask[kVibeMasterBusMaxFrames];
-    BOOL tracking = master->dither && VibeDitherSupportsBits(VibeDitherBits(master->dither));
+    BOOL dop = atomic_load_explicit(&master->dop, memory_order_relaxed);
+    BOOL tracking = dop || (master->dither && VibeDitherSupportsBits(VibeDitherBits(master->dither)));
     uint8_t *marks = tracking ? mask : NULL;
     if (!mix) {
         // No bus is published only with the output stopped, around a segment
@@ -134,6 +136,20 @@ static OSStatus VibeMasterBusRenderSlice(VibeMasterBus *master, const AudioTimeS
         status = varispeed ? VibeVarispeedRenderMarked(varispeed, VibeMasterBusSource, mix, &stamp, frames, list, marks)
                            : VibeMasterBusSource(mix, &stamp, frames, list, marks);
         pitched = wasEngaged && VibeVarispeedEngaged(varispeed);
+    }
+    if (dop) {
+        // TRAP: no stage may touch DoP, the volume and the meter included. The
+        // DAC holds the volume, and the meter would read the markers as sound.
+        float *samples[kVibeRenderMaxChannels];
+        for (uint32_t c = 0; c < channels; c++) samples[c] = list->mBuffers[c].mData;
+        VibeDoPRestamp(samples, channels, frames, marks, &master->dopMarkerB);
+        if (atomic_load_explicit(&master->silent, memory_order_relaxed)) {
+            VibeMasterBusZero(list, 0, frames);
+        }
+        atomic_store_explicit(&master->soundEffectsProcessing, false, memory_order_relaxed);
+        atomic_store_explicit(&master->frames, rendered + frames, memory_order_release);
+        atomic_store_explicit(&master->pendingFrames, 0, memory_order_release);
+        return status;
     }
     VibeFXChain *chain = atomic_load_explicit(&master->chain, memory_order_seq_cst);
     if (chain) {

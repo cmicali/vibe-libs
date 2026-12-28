@@ -4,6 +4,7 @@
 
 #import "AudioFileHandleStreamingTestCase.h"
 #import "DSFFixtures.h"
+#import "OggFixtures.h"
 
 #pragma mark - Fixtures
 
@@ -227,6 +228,9 @@ static NSData *VibeXingVBR(void) {
     AudioStreamBasicDescription flac = {.mSampleRate = 44100, .mFormatID = kAudioFormatFLAC,
                                         .mFormatFlags = kAppleLosslessFormatFlag_16BitSourceData, .mChannelsPerFrame = 2};
     add(VibeWriteEncoded([self sourceNamed:@"noise.flac"], kAudioFileFLACType, flac, &error), @"dr_flac");
+    NSURL *ogg = [self sourceNamed:@"noise.oga"];
+    NSData *native = [NSData dataWithContentsOfURL:[self sourceNamed:@"noise.flac"]];
+    add([VibeOggFLAC(native, 100, YES, @[]) writeToURL:ogg atomically:YES] ? ogg : nil, @"dr_flac");
     AudioStreamBasicDescription alac = {.mSampleRate = 44100, .mFormatID = kAudioFormatAppleLossless,
                                         .mFormatFlags = kAppleLosslessFormatFlag_16BitSourceData,
                                         .mFramesPerPacket = 4096, .mChannelsPerFrame = 2};
@@ -315,6 +319,7 @@ static NSData *VibeXingVBR(void) {
     XCTAssertNotNil(unknown, @"%@", error);
     if (unknown) {
         add(@"unknown-total.flac", unknown, @"dr_flac");
+        add(@"unknown-total.oga", VibeOggFLAC([NSData dataWithContentsOfURL:known], 100, NO, @[]), @"dr_flac");
     }
     add(@"head-only.wav", [NSData dataWithContentsOfURL:VibeWriteWAV([self sourceNamed:@"head.wav"],
             VibeNoiseSamples(88200, 2), 44100, 2, 16, 88200 * 4)], @"dr_wav");

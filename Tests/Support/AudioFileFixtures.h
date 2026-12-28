@@ -118,6 +118,13 @@ static inline NSURL *VibeDecodeFixture(NSString *folder, NSString *name) {
     return [NSURL fileURLWithPath:[path stringByAppendingPathComponent:name]];
 }
 
+// A file of Tests/audio/Decode/AC3: ffmpeg's encodes of half a second of 5.1
+// at 48 kHz, a sine at -12 dBFS in each channel. In ffmpeg's order, L, R, C,
+// LFE, Ls, and Rs hold 400, 500, 600, 70, 700, and 800 Hz.
+static inline NSURL *VibeAC3Fixture(NSString *name) {
+    return VibeDecodeFixture(@"AC3", name);
+}
+
 // A WavPack fixture, or with an empty name their folder: Tests/audio/Decode/
 // WavPack/, which its make-fixtures.sh made.
 static inline NSURL *VibeWavPackFixture(NSString *name) {
@@ -293,6 +300,25 @@ static inline NSData *VibeMP3WithXingFrame(uint32_t frames, uint8_t (^index)(uin
     }
     [bytes appendData:body];
     return bytes;
+}
+
+// MPEG-1 Layer I at 384 kbps and 44.1 kHz, stereo: `frames` silent frames of
+// 384 samples and 416 bytes.
+static inline NSData *VibeMP1OfSilence(uint32_t frames) {
+    NSMutableData *file = [NSMutableData dataWithLength:frames * 416];
+    for (uint32_t i = 0; i < frames; i++) memcpy((uint8_t *)file.mutableBytes + i * 416, "\xFF\xFF\xC0\x00", 4);
+    return file;
+}
+
+// A Sun AU file of stereo 44.1 kHz `samples`, already in the file's byte order.
+// Encoding 1 is mu-law, 3 is 16-bit PCM, and 6 is float. A writer to a pipe
+// states no `size`, as UINT32_MAX.
+static inline NSData *VibeAUFile(NSData *samples, uint32_t encoding, BOOL stated) {
+    uint32_t head[] = {'.snd', 28, stated ? (uint32_t)samples.length : UINT32_MAX, encoding, 44100, 2, 0};
+    for (size_t i = 0; i < 7; i++) head[i] = CFSwapInt32HostToBig(head[i]);
+    NSMutableData *file = [NSMutableData dataWithBytes:head length:sizeof head];
+    [file appendData:samples];
+    return file;
 }
 
 // Writes `buffer` as the container its name says — WAV, AIFC for .aif, W64
