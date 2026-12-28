@@ -10,6 +10,7 @@
 #import "AudioFileFormat.h"
 #import "AudioPlayerInternal.h"
 #import "AudioReferenceFixtures.h"
+#import "DSFFixtures.h"
 #import "../AudioPlayerCodedTestCase.h"
 #import "AudioOutputUnitInternal.h"
 #import "AudioDevice.h"
@@ -233,6 +234,8 @@ static VibeBitPerfectReport Perfect(void) {
 
 @interface AudioPlayer (MapTestEdges)
 - (BOOL)setOutputFormatOnQueue:(AudioStreamBasicDescription)format stream:(AudioStreamID)stream device:(AudioDeviceID)deviceID;
+- (BOOL)setPreparedDeviceOnQueue:(AudioDeviceID)deviceID;
+- (BOOL)outputCarriesDoPOnQueueForFile:(AudioFileHandle *)file;
 - (void)followOutputDeviceRateOnQueue;
 - (void)watchBoundDeviceOnQueue:(AudioDeviceID)deviceID;
 - (void)stopWatchingBoundDeviceOnQueue;
@@ -294,6 +297,15 @@ static VibeBitPerfectReport Perfect(void) {
 
 - (NSArray *)testObligations {
     return @[@(_preparedDeviceID), @(_changedFormatDeviceID), @(_hoggedDeviceID)];
+}
+
+// As on hardware: the pump answers for no device.
+- (BOOL)testDeviceCarriesDoPOfFile:(AudioFileHandle *)file {
+    id pump = _manualPump;
+    _manualPump = nil;
+    BOOL carries = [self outputCarriesDoPOnQueueForFile:file];
+    _manualPump = pump;
+    return carries;
 }
 
 - (void)detachTestOutput {
@@ -865,6 +877,51 @@ static VibeBitPerfectReport Perfect(void) {
 
 - (void)testTheConfirmedMapUpdatesThePlayingReportWithoutAnotherTransportEvent {
     [self checkReportForChannels:6 surround:YES];
+}
+
+// A switch that cannot let go of the last device leaves its stream prepared.
+// That stream's 24 bits say nothing of the new device, which has 16.
+- (void)testTheLastDevicesFormatDoesNotCarryDoP {
+    NSURL *url = [_temporary URLByAppendingPathComponent:@"dop.dsf"];
+    XCTAssertTrue([VibeDSFFile(2, 1, NO, 44100, VibeDSFSine(1000, 0.5), nil) writeToURL:url atomically:NO]);
+    AudioFileHandle *file = [[AudioFileHandle alloc] initForReading:url error:NULL];
+    file.deliversDoP = YES;
+    XCTAssertEqual(file.processingFormat.sampleRate, 176400);
+    VibeMapPlayer *player = [[VibeMapPlayer alloc] initForManualRendering:[[AVAudioFormat alloc] initStandardFormatWithSampleRate:176400 channels:2]
+                                                                 enableFX:NO automatic:NO delegate:self];
+    _player = player;
+    [self settleUntil:^BOOL { return [self count:@"init"] == 1; }];
+    [player setBitPerfectOutput:YES exclusiveOutput:NO enableFX:NO allowAnyDevice:YES];
+
+    VibeDelayedMapUnit *unit = [VibeDelayedMapUnit new];
+    Method physical = class_getClassMethod(CoreAudioUtil.class, @selector(readPhysicalFormat:forStream:));
+    Method release = class_getClassMethod(CoreAudioUtil.class, @selector(releaseDeviceObligation:attempt:isAbsent:));
+    IMP read = imp_implementationWithBlock(^BOOL(id cls, AudioStreamBasicDescription *out, AudioStreamID stream) {
+        *out = (AudioStreamBasicDescription){.mSampleRate = 176400, .mFormatID = kAudioFormatLinearPCM,
+            .mFormatFlags = kAudioFormatFlagIsSignedInteger, .mBitsPerChannel = stream == 124 ? 24 : 16, .mChannelsPerFrame = 2};
+        return YES;
+    });
+    IMP refuse = imp_implementationWithBlock(^BOOL(id cls, AudioDeviceID *deviceID, id attempt, id absent) { return NO; });
+    IMP oldRead = method_setImplementation(physical, read);
+    IMP oldRelease = method_setImplementation(release, refuse);
+    @try {
+        [player runSyncOnQueue:^{
+            player.testDevice = [[AudioDevice alloc] initWithName:@"Last" uid:@"Last" deviceId:unit.deviceID
+                    isSystemDefault:NO transportType:kAudioDeviceTransportTypeUSB];
+            [player prepareTestOutput:unit channels:2];
+            XCTAssertTrue([player testDeviceCarriesDoPOfFile:file]);
+            player.testDevice = [[AudioDevice alloc] initWithName:@"New" uid:@"New" deviceId:456
+                    isSystemDefault:NO transportType:kAudioDeviceTransportTypeUSB];
+            XCTAssertFalse([player setPreparedDeviceOnQueue:456]);
+            XCTAssertFalse([player testDeviceCarriesDoPOfFile:file]);
+        }];
+    } @finally {
+        [player runSyncOnQueue:^{ [player detachTestOutput]; }];
+        method_setImplementation(physical, oldRead);
+        method_setImplementation(release, oldRelease);
+        imp_removeBlock(read);
+        imp_removeBlock(refuse);
+    }
 }
 
 - (void)testMonoOnStereoReportsConversion { [self checkReportForChannels:1 surround:NO]; }

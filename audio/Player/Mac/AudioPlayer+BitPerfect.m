@@ -219,6 +219,12 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
         return _outputBits == 0 || _outputBits >= 24; // 0 is a float device's, or unread
     }
 #endif
+    // TRAP: a prepare that cannot let go of the last device returns early, and
+    // the prepared stream is still that device's, which says nothing of this one.
+    AudioDevice *device = [self bitPerfectDeviceOnQueue];
+    if (!device || (AudioDeviceID)device.deviceId != _preparedDeviceID) {
+        return NO;
+    }
     // What the device has now, not what it was asked for.
     AudioStreamID stream = _preparedStreamID;
     __block AudioStreamBasicDescription physical = {0};
