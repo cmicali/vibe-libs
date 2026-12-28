@@ -332,6 +332,78 @@ static drflac_bool32 VibeCountedTell(void *user, drflac_int64 *at) {
     drflac_close(decoder);
 }
 
+// A stream too large to hold: a real head, then pages made as they are read.
+typedef struct {
+    CFDataRef head, page;
+    int64_t pageIndex, pages, pageBytes, at;
+} VibeMadePages;
+
+static const int64_t kVibeMadePageFrames = 16384;
+
+static int64_t VibeMadePagesLength(const VibeMadePages *source) {
+    return CFDataGetLength(source->head) + source->pages * source->pageBytes;
+}
+
+static size_t VibeMadeRead(void *user, void *out, size_t count) {
+    VibeMadePages *source = user;
+    size_t done = 0;
+    while (done < count && source->at < VibeMadePagesLength(source)) {
+        CFDataRef from = source->head;
+        int64_t inside = source->at;
+        if (inside >= CFDataGetLength(source->head)) {
+            const int64_t index = (inside - CFDataGetLength(source->head)) / source->pageBytes;
+            inside = (inside - CFDataGetLength(source->head)) % source->pageBytes;
+            if (index != source->pageIndex) {
+                if (source->page) CFRelease(source->page);
+                NSMutableData *lacing = [NSMutableData dataWithLength:255];
+                memset(lacing.mutableBytes, 255, 254); // the last segment is empty, so the page ends a packet
+                source->page = CFBridgingRetain(VibeOggPageOfSegments(lacing, [NSMutableData dataWithLength:254 * 255], 0,
+                                                                     (index + 1) * kVibeMadePageFrames, (uint32_t)index + 100));
+                source->pageIndex = index;
+            }
+            from = source->page;
+        }
+        const size_t span = MIN(count - done, (size_t)(CFDataGetLength(from) - inside));
+        memcpy((uint8_t *)out + done, CFDataGetBytePtr(from) + inside, span);
+        done += span;
+        source->at += (int64_t)span;
+    }
+    return done;
+}
+
+static drflac_bool32 VibeMadeSeek(void *user, int offset, drflac_seek_origin origin) {
+    VibeMadePages *source = user;
+    const int64_t to = offset + (origin == DRFLAC_SEEK_SET ? 0 : origin == DRFLAC_SEEK_CUR ? source->at : VibeMadePagesLength(source));
+    if (to < 0 || to > VibeMadePagesLength(source)) return DRFLAC_FALSE;
+    source->at = to;
+    return DRFLAC_TRUE;
+}
+
+static drflac_bool32 VibeMadeTell(void *user, drflac_int64 *at) {
+    *at = ((VibeMadePages *)user)->at;
+    return DRFLAC_TRUE;
+}
+
+// A seek past 2 GB takes two steps, and the page it finds is placed where it
+// is. An unstated length is then the last page's.
+- (void)testAnOggFLACPastTwoGigabytesHasItsWholeLength {
+    NSError *error = nil;
+    NSURL *native = VibeWriteFixture([self.fixtureDirectory URLByAppendingPathComponent:@"native.flac"], VibeToneBuffer(8192, 44100, 2, AVAudioPCMFormatInt16), &error);
+    XCTAssertNotNil(native, @"%@", error);
+    NSData *head = VibeOggFLAC([NSData dataWithContentsOfURL:native], 255, NO, @[]);
+    VibeMadePages source = {.head = (__bridge CFDataRef)head, .pageIndex = -1, .pageBytes = 27 + 255 + 254 * 255};
+    for (NSNumber *gigabytes in @[@1, @3, @5]) {
+        source.pages = gigabytes.longLongValue * (1LL << 30) / source.pageBytes;
+        source.at = 0;
+        drflac *decoder = drflac_open(VibeMadeRead, VibeMadeSeek, VibeMadeTell, &source, NULL);
+        XCTAssertTrue(decoder != NULL);
+        if (!decoder) continue;
+        XCTAssertEqual(decoder->totalPCMFrameCount, (drflac_uint64)(source.pages * kVibeMadePageFrames), @"%@ GB", gigabytes);
+        drflac_close(decoder);
+    }
+    if (source.page) CFRelease(source.page);
+}
+
 - (void)testLegacyWavPackInRIFFIsRefused {
     for (uint8_t version = 1; version <= 3; version++) {
         const uint8_t header[] = {'w', 'v', 'p', 'k', 28, 0, 0, 0, version, 0};
