@@ -18,6 +18,8 @@ static const NSUInteger kDoPFrames = 44100; // a quarter second
 
 @interface AudioPlayer (DoPTests)
 - (BOOL)rebindOutputOnQueueToDevice:(AudioDeviceID)deviceID;
+- (void)prepareOutputOnQueueForFile:(AudioFileHandle *)file;
+- (void)setMasterBusFormatOnQueue:(AVAudioFormat *)format;
 @end
 
 @interface AudioPlayerDoPTests : AudioPlayerCodedTestCase
@@ -107,6 +109,11 @@ static const NSUInteger kDoPFrames = 44100; // a quarter second
     _player.volume = 0.3f;
     [self playTrack:[VibeTestTrack withURL:_dsf[1] fileGain:0.5f dsdFileGain:2]];
     XCTAssertTrue(self.busCarriesDoP);
+    // The slider scales nothing, so the report does not say it does.
+    XCTAssertEqualObjects(_player.bitPerfectReportDictionary[@"playerVolume"], @1);
+    _player.volume = 0.2f;
+    [_player runSyncOnQueue:^{}];
+    XCTAssertEqualObjects(_player.bitPerfectReportDictionary[@"playerVolume"], @1);
     XCTAssertEqual(_player.currentFileGain, 1.0f);
     XCTAssertEqualWithAccuracy(_player.duration, 0.25, 1e-9);
     [self render:kDoPFrames + 4096];
@@ -221,6 +228,48 @@ static const NSUInteger kDoPFrames = 44100; // a quarter second
     [_player debugShutdown];
     method_setImplementation(method, original);
     imp_removeBlock(refusing);
+}
+
+// The device's depth drops under a playing track, which then plays as PCM.
+- (void)testADepthThatDropsUnderDoPEndsIt {
+    [self makePlayerAt:kDoPRate dop:YES];
+    _player.volume = 0.3f;
+    [self playTrack:[VibeTestTrack withURL:_dsf[1]]];
+    [_player debugSetOutputBits:24 deviceVolumeDecibels:0];
+    XCTAssertTrue(self.busCarriesDoP);
+    XCTAssertEqual([self count:@"start"], 1u);
+    [_player debugSetOutputBits:16 deviceVolumeDecibels:0];
+    [self settleUntil:^BOOL { return [self count:@"start"] == 2; }];
+    XCTAssertFalse(self.busCarriesDoP);
+    XCTAssertFalse([(AudioFileHandle *)[self onQueue:@"file"] deliversDoP]);
+    XCTAssertEqualWithAccuracy([_player.bitPerfectReportDictionary[@"playerVolume"] doubleValue], 0.3, 1e-6);
+}
+
+// The format is checked after the last prepare: none follows it that could
+// settle elsewhere. A prepare that moves the bus sends the file as PCM.
+- (void)testNoPrepareFollowsTheCheck {
+    __block _Atomic int prepares = 0, movesAt = 0;
+    Method method = class_getInstanceMethod(AudioPlayer.class, @selector(prepareOutputOnQueueForFile:));
+    IMP original = method_getImplementation(method);
+    IMP moving = imp_implementationWithBlock(^(AudioPlayer *player, AudioFileHandle *file) {
+        if (++prepares == movesAt) {
+            [player setMasterBusFormatOnQueue:[[AVAudioFormat alloc] initStandardFormatWithSampleRate:96000 channels:2]];
+        }
+    });
+    method_setImplementation(method, moving);
+    for (int at = 1; at <= 2; at++) {
+        prepares = 0;
+        movesAt = at;
+        [self makePlayerAt:kDoPRate dop:YES];
+        [self playTrack:[VibeTestTrack withURL:_dsf[1]]];
+        AudioFileHandle *file = [self onQueue:@"file"];
+        XCTAssertEqual(self.busCarriesDoP, at == 2);
+        XCTAssertEqual(file.deliversDoP, at == 2);
+        if (at == 2) XCTAssertEqual((int)prepares, 1);
+    }
+    [_player debugShutdown];
+    method_setImplementation(method, original);
+    imp_removeBlock(moving);
 }
 
 // A repeated DSD track parked and queued as PCM is not turned to DoP when it

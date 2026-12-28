@@ -52,7 +52,7 @@ typedef struct {
     BOOL isFloat;
     float softwareVolume;
     float balance;         // 0 = left, 0.5 = center, 1 = right
-    float playerVolume;    // the player's own volume, 1 at full
+    float playerVolume;    // the player's own volume, 1 at full and under DoP, which it does not scale
     BOOL fileGainScaled;   // the current file plays at a file gain other than 1
     // The fold's inputs.
     BOOL enabled;

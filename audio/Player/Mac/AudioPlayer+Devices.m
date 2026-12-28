@@ -468,6 +468,7 @@ static const NSTimeInterval kSlowDeviceRebindLogThresholdSeconds = 0.25;
         }
     }
     [self setOutputBitsOnQueue:bits deviceVolumeDecibels:volumeDecibels];
+    [self recheckDoPOnQueue];
 }
 
 // Whether the standing master-bus route disagrees with the flags: the FX

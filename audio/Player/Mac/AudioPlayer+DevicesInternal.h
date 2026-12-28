@@ -205,6 +205,9 @@ static const NSTimeInterval kDeviceReadWaitSeconds = 0.5;
 // Whether the prepared output takes the file's DoP unchanged: its rate, and
 // the device's physical format as it reads now.
 - (BOOL)outputCarriesDoPOnQueueForFile:(AudioFileHandle *)file;
+// The device's format may have changed under the playing track. One that no
+// longer carries its DoP is prepared again, or the track opens again as PCM.
+- (void)recheckDoPOnQueue;
 - (BOOL)wantsDoPOnQueueForFile:(AudioFileHandle *)file;
 
 // Hogs the bit-perfect device (the requested one, or a switch's destination)

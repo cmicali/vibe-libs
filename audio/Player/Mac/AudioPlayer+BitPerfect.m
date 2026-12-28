@@ -216,12 +216,31 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
     }
 #if DEBUG
     if (_manualPump) {
-        return YES;
+        return _outputBits == 0 || _outputBits >= 24; // 0 is a float device's, or unread
     }
 #endif
     // What the device has now, not what it was asked for.
-    AudioStreamBasicDescription physical = {0};
-    return [CoreAudioUtil readPhysicalFormat:&physical forStream:_preparedStreamID] && VibePhysicalFormatCarriesDoP(physical, rate);
+    AudioStreamID stream = _preparedStreamID;
+    __block AudioStreamBasicDescription physical = {0};
+    __block BOOL read = NO;
+    return [CoreAudioUtil performBoundedRead:^{ read = [CoreAudioUtil readPhysicalFormat:&physical forStream:stream]; }
+                                      within:kDeviceReadWaitSeconds late:nil]
+            && read && VibePhysicalFormatCarriesDoP(physical, rate);
+}
+
+- (void)recheckDoPOnQueue {
+    if ((_state != VibePlayerStatePlaying && _state != VibePlayerStatePaused) || !_file.deliversDoP
+            || [self outputCarriesDoPOnQueueForFile:_file]) {
+        return;
+    }
+    LogInfo(@"bit-perfect: the device's format no longer carries DoP; rebinding");
+    [self configureOutputDeviceOnQueue:kAudioObjectUnknown];
+    [self publishBitPerfectReportOnQueue];
+}
+
+// DoP leaves the bus before the volume stage, so the slider scales nothing.
+- (float)effectivePlayerVolumeOnQueue:(float)volume {
+    return atomic_load_explicit(&_masterBus->dop, memory_order_relaxed) ? 1 : volume;
 }
 
 - (void)prepareOutputOnQueueForFile:(AudioFileHandle *)file {
@@ -494,7 +513,7 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
     uint64_t readStarted = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 #endif
     report.enabled = _bitPerfectWanted;
-    report.playerVolume = self.volume;
+    report.playerVolume = [self effectivePlayerVolumeOnQueue:self.volume];
     report.fileGainScaled = _currentFileGain != kVibeFileGainUnity;
     AudioDevice *device = _bitPerfectWanted ? [self eligibleRequestedDeviceOnQueue] : nil;
     report.eligibleDevice = (device != nil);
@@ -631,7 +650,7 @@ static const useconds_t kFormatSwitchPollMicroseconds = 5000;
 - (void)refoldBitPerfectReportForPlayerVolumeOnQueue:(float)volume {
     os_unfair_lock_lock(&_stateLock);
     VibeBitPerfectReport report = _bitPerfectReport;
-    report.playerVolume = volume;
+    report.playerVolume = [self effectivePlayerVolumeOnQueue:volume];
     report.status = VibeBitPerfectFold(report);
     BOOL changed = report.enabled && !VibeBitPerfectReportsEqual(_bitPerfectReport, report);
     if (changed) {

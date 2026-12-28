@@ -530,10 +530,15 @@ submittedPlayIdentifier:(uint64_t)submittedPlayIdentifier {
         return; // the follow reset the player and said why
     }
 #if TARGET_OS_OSX
-    [self followSongChannelsOnQueueForFile:file];
-    // Gates itself on the mode. A format switch stops the output, which cuts
-    // any declick still fading — a declick is what a cut in this mode costs.
-    [self prepareOutputOnQueueForFile:file];
+    // TRAP: a DoP file's output was prepared, and what the device took was
+    // checked, before its frames were counted. A second prepare could settle
+    // on another format with nothing to check it.
+    if (!file.deliversDoP) {
+        [self followSongChannelsOnQueueForFile:file];
+        // Gates itself on the mode. A format switch stops the output, which cuts
+        // any declick still fading — a declick is what a cut in this mode costs.
+        [self prepareOutputOnQueueForFile:file];
+    }
 #endif
     if (![self ensureSourceSegmentOnQueueRebuilt:NULL]) {
         [self resetToStoppedStateOnQueue];

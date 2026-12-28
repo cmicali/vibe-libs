@@ -32,9 +32,9 @@ Every parser reads its file as hostile.
 
 - `AudioFileHandle.deliversDoP` makes the reads deliver DoP. The player sets it before it counts a frame of the file.
 - **TRAP: a handle a decoder may have read never changes to or from DoP.** A read in flight cannot be stopped, and the change moves the handle's cursor and formats under it. So a switch opens the playing track again at its position, and a parked handle that was queued is opened again.
-- **The device's own format decides.** A device can offer a format and then not take it. After each prepare the player reads the physical format back. The file plays as PCM unless that format has the DoP rate and carries 24 bits (`VibePhysicalFormatCarriesDoP`). A change of device checks it again.
+- **The device's own format decides.** A device can offer a format and then not take it. After each prepare the player reads the physical format back. The file plays as PCM unless that format has the DoP rate and carries 24 bits (`VibePhysicalFormatCarriesDoP`). A change of device or of the device's format checks it again (`recheckDoPOnQueue`). **TRAP: nothing prepares the output between that check and the start**, since a second prepare could settle on another format.
 - The master bus then skips every stage after the mix. `VibeDoPRestamp` keeps the markers in turn and replaces any frame that a gain or a gap touched with DSD silence.
-- Every fade is a cut. The player's volume, the file gain, and the meter do nothing.
+- Every fade is a cut. The player's volume, the file gain, and the meter do nothing. The bit-perfect report gives the player's volume as 1.
 - DoP and PCM never splice, and the output stops between them.
 - A device volume below 1, or another app's sound on the device, breaks the stream. Exclusive output keeps other apps out.
 
