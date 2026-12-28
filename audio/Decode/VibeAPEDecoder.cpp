@@ -401,14 +401,10 @@ static int VibeAPEGetData(VibeAPEDecoder *decoder, int64_t want, int64_t *retrie
 // bytes do.
 static bool VibeAPESeekSDK(VibeAPEDecoder *decoder, int64_t frame) {
     int code = APE_ERROR_UNDEFINED;
-    if (!decoder->broken) {
-        try {
-            code = decoder->decompress->Seek(frame);
-        } catch (...) {
-            decoder->broken = true;
-        }
-    }
-    if (decoder->broken) {
+    try {
+        code = decoder->decompress->Seek(frame);
+    } catch (...) {
+        decoder->broken = true;
         decoder->io->latchFailure();
         return false;
     }
@@ -482,6 +478,9 @@ extern "C" int64_t VibeAPEDecoderRead(VibeAPEDecoder *decoder, float *const *pla
 }
 
 extern "C" bool VibeAPEDecoderSeek(VibeAPEDecoder *decoder, int64_t frame) {
+    if (decoder->broken) {
+        return false;
+    }
     int64_t target = std::min(std::max<int64_t>(0, frame), decoder->facts.length);
     // The waveform's detail pass seeks before each block it reads. A seek to
     // where the decoder is would make the SDK drop the frame it decoded ahead
