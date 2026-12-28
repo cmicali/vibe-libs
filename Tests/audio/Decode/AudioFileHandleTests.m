@@ -124,6 +124,7 @@ static double VibeAmplitude(const float *samples, NSUInteger stride, NSUInteger 
 
 // An MP4 whose edit list was trimmed keeps its priming and leaves fewer frames
 // over at the end than Apple's decoder loses. Its length is still what decodes.
+// macOS 26's decoder ignores the edit list, and decodes the whole file.
 - (void)testATrimmedEAC3MP4StatesTheLengthItDecodes {
     NSMutableData *bytes = [[NSData dataWithContentsOfURL:VibeAC3Fixture(@"tones-eac3.mp4")] mutableCopy];
     uint8_t *at = bytes.mutableBytes;
@@ -141,7 +142,11 @@ static double VibeAmplitude(const float *samples, NSUInteger stride, NSUInteger 
         XCTAssertTrue([bytes writeToURL:url atomically:YES]);
         AudioFileHandle *file = [self open:url];
         XCTAssertEqual(file.leadingFrames, 256, @"%@ over", over);
-        XCTAssertEqual(file.length, stated - MAX(0, 288 - over.intValue), @"%@ over", over);
+        AVAudioFramePosition length = 24576 - 288;
+        if (@available(macOS 27.0, *)) {
+            length = stated - MAX(0, 288 - over.intValue);
+        }
+        XCTAssertEqual(file.length, length, @"%@ over", over);
         NSError *error = nil;
         AVAudioPCMBuffer *whole = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat frameCapacity:48000];
         XCTAssertTrue([file readIntoBuffer:whole error:&error], @"%@ over: %@", over, error);
