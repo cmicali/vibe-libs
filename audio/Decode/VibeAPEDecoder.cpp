@@ -448,8 +448,7 @@ extern "C" int64_t VibeAPEDecoderRead(VibeAPEDecoder *decoder, float *const *pla
         // The end of the file's frame this read was in.
         const int64_t frameEnd = position - position % perFrame + perFrame;
         if (code == APE_ERROR_INSUFFICIENT_MEMORY) {
-            // An allocation that failed is a failure, never damage. What the
-            // SDK retrieved is its own silence, not the file's audio.
+            // An allocation that failed is a failure, never damage.
             decoder->io->latchFailure();
             *failed = true;
         } else if (decoder->io->failed()) {

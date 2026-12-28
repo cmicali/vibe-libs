@@ -138,6 +138,12 @@ int CAPEDecompress::GetData(unsigned char * pBuffer, int64 nBlocks, int64 * pBlo
             pWorker->WaitUntilReady();
 
             nResult = pWorker->GetErrorState();
+            if (nResult == APE_ERROR_INSUFFICIENT_MEMORY)
+            {
+                // not damage, so no silence, and no wait for the next frame's bytes
+                pWorker->SetErrorState(APE_ERROR_SUCCESS);
+                break;
+            }
             if (nResult != APE_ERROR_SUCCESS)
             {
                 // output silence

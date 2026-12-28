@@ -256,15 +256,22 @@ int CAPEDecompressCore::DecodeFrame()
             // this is because for a while (from the addition of 32-bit to version 8.50) we would encode the file using int64 values instead of int32 values for a couple things
             if ((m_bInterimMode == false) && (m_pDecompress->GetInfo(IAPEDecompress::APE_INFO_BITS_PER_SAMPLE) == 24))
             {
+                // make every new one first, since an allocation that throws must leave all the old ones
+                APE_VERSION Version = m_Version;
+                Version.m_nFlags |= APE_VERSION_FLAG_INTERIM;
+                CSmartPtr<IPredictorDecompress> aryPredictor[APE_MAXIMUM_CHANNELS];
+                for (int z = 0; z < APE_MAXIMUM_CHANNELS; z++)
+                {
+                    if (m_aryPredictor[z] != APE_NULL)
+                        aryPredictor[z].Assign(new APE::CPredictorDecompressInterim(static_cast<int>(m_pAPEInfo->GetInfo(IAPEInfo::APE_INFO_COMPRESSION_LEVEL)), Version, static_cast<int>(m_pAPEInfo->GetInfo(IAPEInfo::APE_INFO_BITS_PER_SAMPLE))));
+                }
                 for (int z = 0; z < APE_MAXIMUM_CHANNELS; z++)
                 {
                     if (m_aryPredictor[z] != APE_NULL)
                     {
-                        // make the new one first, since an allocation that throws must leave the old one
-                        m_Version.m_nFlags |= APE_VERSION_FLAG_INTERIM;
-                        IPredictorDecompress * pPredictor = new APE::CPredictorDecompressInterim(static_cast<int>(m_pAPEInfo->GetInfo(IAPEInfo::APE_INFO_COMPRESSION_LEVEL)), m_Version, static_cast<int>(m_pAPEInfo->GetInfo(IAPEInfo::APE_INFO_BITS_PER_SAMPLE)));
                         delete m_aryPredictor[z];
-                        m_aryPredictor[z] = pPredictor;
+                        m_aryPredictor[z] = aryPredictor[z];
+                        aryPredictor[z].SetDelete(false);
                     }
                 }
                 m_bInterimMode = true;
