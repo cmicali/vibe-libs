@@ -27,9 +27,8 @@ static int CompareOccurrences(const void *a, const void *b) {
 }
 
 @implementation VibeLyricsBuilder {
-    // Each timed line's text and words, once, however often it repeats.
-    NSMutableArray<NSString *> *_texts;
-    NSMutableArray *_words;
+    // Each timed line once, with no time, however often it repeats.
+    NSMutableArray<VibeLyricsLine *> *_sources;
     NSMutableData *_occurrences;
     NSUInteger _wordTimeCount;
     NSMutableArray<NSString *> *_plain;
@@ -39,8 +38,7 @@ static int CompareOccurrences(const void *a, const void *b) {
     self = [super init];
     if (self) {
         _length = NAN;
-        _texts = [NSMutableArray array];
-        _words = [NSMutableArray array];
+        _sources = [NSMutableArray array];
         _occurrences = [NSMutableData data];
         _plain = [NSMutableArray array];
     }
@@ -49,17 +47,6 @@ static int CompareOccurrences(const void *a, const void *b) {
 
 - (NSUInteger)occurrenceCount {
     return _occurrences.length / sizeof(LyricsOccurrence);
-}
-
-static NSRange TrimmedRange(const unichar *text, NSUInteger length) {
-    NSUInteger start = 0, end = length;
-    while (start < end && VibeLyricsIsSpace(text[start])) {
-        start++;
-    }
-    while (end > start && VibeLyricsIsSpace(text[end - 1])) {
-        end--;
-    }
-    return NSMakeRange(start, end - start);
 }
 
 // YES for a line break of another kind than those that end a file's lines.
@@ -93,7 +80,7 @@ static NSString *ShownText(const unichar *text, NSRange range, NSUInteger *contr
      startCount:(NSUInteger)startCount
             end:(int64_t)end {
     _wordTimeCount += wordCount * startCount;
-    NSRange trimmed = TrimmedRange(text, length);
+    NSRange trimmed = VibeLyricsTrimmedRange(text, 0, length);
     if (self.occurrenceCount + startCount > VibeLyricsMaxLines || _wordTimeCount > VibeLyricsMaxWordTimes
         || trimmed.length > VibeLyricsMaxLineLength) {
         return NO;
@@ -127,9 +114,9 @@ static NSString *ShownText(const unichar *text, NSRange range, NSUInteger *contr
         }
         words = [[VibeLyricsWords alloc] initWithOffsets:wordOffset ranges:wordRange count:total closingOffset:closing];
     }
-    NSUInteger source = _texts.count;
-    [_texts addObject:ShownText(text, trimmed, &_controlCount)];
-    [_words addObject:words ?: NSNull.null];
+    NSUInteger source = _sources.count;
+    [_sources addObject:[[VibeLyricsLine alloc] initWithText:ShownText(text, trimmed, &_controlCount) time:NAN
+                                                       words:words]];
     for (NSUInteger index = 0; index < startCount; index++) {
         LyricsOccurrence occurrence = {starts[index], end, source};
         [_occurrences appendBytes:&occurrence length:sizeof occurrence];
@@ -138,7 +125,7 @@ static NSString *ShownText(const unichar *text, NSRange range, NSUInteger *contr
 }
 
 - (void)addPlainText:(const unichar *)text length:(NSUInteger)length {
-    [_plain addObject:ShownText(text, TrimmedRange(text, length), &_controlCount)];
+    [_plain addObject:ShownText(text, VibeLyricsTrimmedRange(text, 0, length), &_controlCount)];
 }
 
 - (VibeLyrics *)lyrics {
@@ -156,10 +143,9 @@ static NSString *ShownText(const unichar *text, NSRange range, NSUInteger *contr
             if (stopped != VibeLyricsNoEnd && start - stopped >= VibeLyricsGapMilliseconds) {
                 [lines addObject:[[VibeLyricsLine alloc] initWithText:@"" time:(stopped - _offset) / 1000.0 words:nil]];
             }
-            id words = _words[occurrence[index].source];
-            [lines addObject:[[VibeLyricsLine alloc] initWithText:_texts[occurrence[index].source]
-                                                             time:(start - _offset) / 1000.0
-                                                            words:words == NSNull.null ? nil : words]];
+            VibeLyricsLine *source = _sources[occurrence[index].source];
+            [lines addObject:[[VibeLyricsLine alloc] initWithText:source.text time:(start - _offset) / 1000.0
+                                                            words:source.words]];
             // An end before its own start is no end.
             stopped = end < start ? VibeLyricsNoEnd : MAX(stopped, end);
         }

@@ -19,23 +19,6 @@ const NSUInteger VibeLyricsMaxLineLength = 4096;
 const NSUInteger VibeLyricsMaxLines = 10000;
 const NSUInteger VibeLyricsMaxWordTimes = 100000;
 
-// How a line writes its times. All but LRC's are in milliseconds, and YRC, QRC,
-// and KRC open the line with [start,duration].
-typedef NS_ENUM(NSInteger, LyricsLineKind) {
-    // [mm:ss.xx]<mm:ss.xx>word, or [mm:ss.xx]word[mm:ss.xx]word.
-    LyricsLineKindLRC,
-    // (start,duration,0)word.
-    LyricsLineKindYRC,
-    // word(start,duration).
-    LyricsLineKindQRC,
-    // <start,duration,0>word, where start counts from the line's.
-    LyricsLineKindKRC,
-    // Lyricify Syllable: [property]word(start,duration).
-    LyricsLineKindLYS,
-    // Lyricify Lines: [start,end]text, in a file with its type tag.
-    LyricsLineKindLYL,
-};
-
 static NSString *StringOf(const unichar *c, NSUInteger start, NSUInteger end) {
     return [NSString stringWithCharacters:c + start length:end - start];
 }
@@ -47,13 +30,13 @@ static BOOL IsTagKeyCharacter(unichar c) {
 // mm:ss, mm:ss.f, or mm:ss:f at *pos, where mm is up to nine digits and f
 // is a fraction of a second, read to the millisecond. *pos moves past it.
 static BOOL ReadTime(const unichar *c, NSUInteger *pos, NSUInteger end, int64_t *milliseconds) {
-    NSUInteger p = *pos, digits = 0;
+    NSUInteger p = *pos;
     int64_t minutes = 0, seconds = 0, fraction = 0;
-    if (!VibeLyricsReadNumber(c, &p, end, 9, &minutes, &digits) || p >= end || c[p] != ':') {
+    if (!VibeLyricsReadNumber(c, &p, end, 9, &minutes) || p >= end || c[p] != ':') {
         return NO;
     }
     p++;
-    if (!VibeLyricsReadNumber(c, &p, end, 2, &seconds, &digits)) {
+    if (!VibeLyricsReadNumber(c, &p, end, 2, &seconds)) {
         return NO;
     }
     if (p + 1 < end && (c[p] == '.' || c[p] == ':') && VibeLyricsIsDigit(c[p + 1])) {
@@ -84,13 +67,13 @@ static BOOL ReadBracketedTime(const unichar *c, NSUInteger *pos, NSUInteger end,
 // last, between open and close at *pos. *pos moves past close.
 static BOOL ReadNumbers(const unichar *c, NSUInteger *pos, NSUInteger end, unichar open, unichar close,
                         int64_t *values, NSUInteger count) {
-    NSUInteger p = *pos, digits = 0;
+    NSUInteger p = *pos;
     if (p >= end || c[p] != open) {
         return NO;
     }
     p++;
     for (NSUInteger index = 0; index < count; index++) {
-        if (!VibeLyricsReadNumber(c, &p, end, 9, &values[index], &digits) || p >= end
+        if (!VibeLyricsReadNumber(c, &p, end, 9, &values[index]) || p >= end
             || c[p] != (index + 1 < count ? ',' : close)) {
             return NO;
         }
@@ -103,7 +86,7 @@ static BOOL ReadNumbers(const unichar *c, NSUInteger *pos, NSUInteger end, unich
 // A [start,duration] at *pos, and the kind its first word time tells. NO when
 // no word time follows, since [start,end] opens a line of another format.
 static BOOL ReadMillisecondLine(const unichar *c, NSUInteger *pos, NSUInteger end, int64_t *start, int64_t *stop,
-                                LyricsLineKind *kind) {
+                                VibeLyricsFormat *kind) {
     NSUInteger p = *pos;
     int64_t line[2], word[3];
     if (!ReadNumbers(c, &p, end, '[', ']', line, 2)) {
@@ -111,9 +94,9 @@ static BOOL ReadMillisecondLine(const unichar *c, NSUInteger *pos, NSUInteger en
     }
     NSUInteger first = p;
     if (ReadNumbers(c, &first, end, '(', ')', word, 3)) {
-        *kind = LyricsLineKindYRC;
+        *kind = VibeLyricsFormatYRC;
     } else if (ReadNumbers(c, &first, end, '<', '>', word, 3)) {
-        *kind = LyricsLineKindKRC;
+        *kind = VibeLyricsFormatKRC;
     } else {
         BOOL found = NO;
         while (first < end && !(found = ReadNumbers(c, &first, end, '(', ')', word, 2))) {
@@ -122,7 +105,7 @@ static BOOL ReadMillisecondLine(const unichar *c, NSUInteger *pos, NSUInteger en
         if (!found) {
             return NO;
         }
-        *kind = LyricsLineKindQRC;
+        *kind = VibeLyricsFormatQRC;
     }
     *pos = p;
     *start = line[0];
@@ -158,16 +141,7 @@ static BOOL IsLYLTag(const unichar *c, NSUInteger start, NSUInteger end) {
 // YES for a YRC credit line, {"t":0,"c":[{"tx":"Composer: "}]}.
 static BOOL IsYRCCredit(const unichar *c, NSUInteger start, NSUInteger end) {
     static const char opening[] = "{\"t\":";
-    NSUInteger length = sizeof opening - 1;
-    if (end - start <= length || c[end - 1] != '}') {
-        return NO;
-    }
-    for (NSUInteger index = 0; index < length; index++) {
-        if (c[start + index] != (unichar)opening[index]) {
-            return NO;
-        }
-    }
-    return YES;
+    return end - start > sizeof opening - 1 && c[end - 1] == '}' && VibeLyricsHasPrefix(c, start, end, opening);
 }
 
 // The text of a KRC file: "krc1", then zlib data under a repeating XOR. nil
@@ -230,13 +204,8 @@ static BOOL ReadTag(const unichar *c, NSUInteger start, NSUInteger end, VibeLyri
         return NO;
     }
     NSString *key = StringOf(c, start + 1, colon).lowercaseString;
-    NSUInteger valueStart = colon + 1, valueEnd = end - 1;
-    while (valueStart < valueEnd && VibeLyricsIsSpace(c[valueStart])) {
-        valueStart++;
-    }
-    while (valueEnd > valueStart && VibeLyricsIsSpace(c[valueEnd - 1])) {
-        valueEnd--;
-    }
+    NSRange trimmed = VibeLyricsTrimmedRange(c, colon + 1, end - 1);
+    NSUInteger valueStart = trimmed.location, valueEnd = NSMaxRange(trimmed);
     NSString *value = valueEnd > valueStart ? StringOf(c, valueStart, valueEnd) : nil;
     int64_t milliseconds = 0;
     if ([key isEqualToString:@"ti"]) {
@@ -251,69 +220,63 @@ static BOOL ReadTag(const unichar *c, NSUInteger start, NSUInteger end, VibeLyri
     } else if ([key isEqualToString:@"offset"]) {
         NSUInteger p = valueStart + (valueStart < valueEnd && (c[valueStart] == '+' || c[valueStart] == '-'));
         int64_t number = 0;
-        NSUInteger digits = 0;
-        if (VibeLyricsReadNumber(c, &p, valueEnd, 9, &number, &digits) && p == valueEnd) {
+        if (VibeLyricsReadNumber(c, &p, valueEnd, 9, &number) && p == valueEnd) {
             builder.offset = c[valueStart] == '-' ? -number : number;
         }
     }
     return YES;
 }
 
-// Reads the formats written a line at a time. NO over a limit. *format is the last word format met.
-static BOOL ReadLines(const unichar *c, NSUInteger length, VibeLyricsBuilder *builder, LyricsLineKind *format) {
+// Reads the formats written a line at a time. NO over a limit. *format is the
+// last one met, and LRC until another is.
+static BOOL ReadLines(const unichar *c, NSUInteger length, VibeLyricsBuilder *builder, VibeLyricsFormat *format) {
     NSMutableData *lineTimes = [NSMutableData data];
     NSMutableData *wordTimes = [NSMutableData data];
     NSMutableData *lineText = [NSMutableData data];
     // YES once a line opened with [start,duration] and had word times.
     BOOL inMilliseconds = NO;
+    *format = VibeLyricsFormatLRC;
 
     NSUInteger next = 0;
     while (next < length) {
-        NSUInteger start = next, end = next;
-        while (end < length && c[end] != '\n' && c[end] != '\r') {
-            end++;
-        }
-        next = end + ((end + 1 < length && c[end] == '\r' && c[end + 1] == '\n') ? 2 : 1);
-        while (start < end && VibeLyricsIsSpace(c[start])) {
-            start++;
-        }
-        while (end > start && VibeLyricsIsSpace(c[end - 1])) {
-            end--;
-        }
+        NSRange line = VibeLyricsNextLine(c, &next, length);
+        NSUInteger start = line.location, end = NSMaxRange(line), pos = start;
 
         lineTimes.length = 0;
-        NSUInteger pos = start;
         int64_t milliseconds = 0, lineEnd = VibeLyricsNoEnd;
-        LyricsLineKind kind = LyricsLineKindLRC;
-        int64_t bare[2];
+        // How this line writes its word times.
+        VibeLyricsFormat kind = VibeLyricsFormatLRC;
         BOOL background = NO;
         if (ReadMillisecondLine(c, &pos, end, &milliseconds, &lineEnd, &kind)) {
             inMilliseconds = YES;
-            *format = kind;
-            [lineTimes appendBytes:&milliseconds length:sizeof milliseconds];
+        } else if (ReadLYSLine(c, &pos, end, &milliseconds, &background)) {
+            kind = VibeLyricsFormatLYS;
         }
-        if (kind == LyricsLineKindLRC && ReadLYSLine(c, &pos, end, &milliseconds, &background)) {
-            kind = *format = LyricsLineKindLYS;
+        if (kind != VibeLyricsFormatLRC) {
+            *format = kind;
             if (background) {
                 continue;
             }
             [lineTimes appendBytes:&milliseconds length:sizeof milliseconds];
-        }
-        // In such a file, a line whose word times are missing still has its own.
-        // Every line of a Lyricify Lines file is one with an end.
-        BOOL isLYL = *format == LyricsLineKindLYL;
-        if ((inMilliseconds || isLYL) && kind == LyricsLineKindLRC && ReadNumbers(c, &pos, end, '[', ']', bare, 2)) {
-            lineEnd = isLYL ? bare[1] : bare[0] + bare[1];
-            [lineTimes appendBytes:&bare[0] length:sizeof bare[0]];
-        }
-        while (kind == LyricsLineKindLRC && ReadBracketedTime(c, &pos, end, '[', ']', &milliseconds)) {
-            [lineTimes appendBytes:&milliseconds length:sizeof milliseconds];
+        } else {
+            // After a line in milliseconds, one whose word times are missing
+            // still has its own. Every line of a Lyricify Lines file is one
+            // with an end.
+            BOOL isLYL = *format == VibeLyricsFormatLYL;
+            int64_t bare[2];
+            if ((inMilliseconds || isLYL) && ReadNumbers(c, &pos, end, '[', ']', bare, 2)) {
+                lineEnd = isLYL ? bare[1] : bare[0] + bare[1];
+                [lineTimes appendBytes:&bare[0] length:sizeof bare[0]];
+            }
+            while (ReadBracketedTime(c, &pos, end, '[', ']', &milliseconds)) {
+                [lineTimes appendBytes:&milliseconds length:sizeof milliseconds];
+            }
         }
         NSUInteger timeCount = lineTimes.length / sizeof(int64_t);
 
         if (timeCount == 0) {
             if (IsLYLTag(c, start, end)) {
-                *format = LyricsLineKindLYL;
+                *format = VibeLyricsFormatLYL;
             } else if (!IsYRCCredit(c, start, end) && !ReadTag(c, start, end, builder)) {
                 [builder addPlainText:c + start length:end - start];
             }
@@ -331,45 +294,47 @@ static BOOL ReadLines(const unichar *c, NSUInteger length, VibeLyricsBuilder *bu
             VibeLyricsWordTime word = {0, textLength};
             BOOL found = NO;
             switch (kind) {
-                case LyricsLineKindLRC:
-                case LyricsLineKindLYL:
-                    found = ReadBracketedTime(c, &pos, end, '<', '>', &word.milliseconds)
-                        || ReadBracketedTime(c, &pos, end, '[', ']', &word.milliseconds);
-                    break;
-                case LyricsLineKindYRC:
+                // (start,duration,0)word.
+                case VibeLyricsFormatYRC:
                     found = ReadNumbers(c, &pos, end, '(', ')', values, 3);
                     break;
-                case LyricsLineKindQRC:
-                case LyricsLineKindLYS:
+                // word(start,duration).
+                case VibeLyricsFormatQRC:
+                case VibeLyricsFormatLYS:
                     found = ReadNumbers(c, &pos, end, '(', ')', values, 2);
                     word.at = wordStart;
                     break;
-                case LyricsLineKindKRC:
+                // <start,duration,0>word, where start counts from the line's.
+                case VibeLyricsFormatKRC:
                     found = ReadNumbers(c, &pos, end, '<', '>', values, 3);
+                    break;
+                // <mm:ss.xx>word, or [mm:ss.xx]word.
+                default:
+                    found = ReadBracketedTime(c, &pos, end, '<', '>', &word.milliseconds)
+                        || ReadBracketedTime(c, &pos, end, '[', ']', &word.milliseconds);
                     break;
             }
             if (!found) {
                 t[textLength++] = c[pos++];
                 continue;
             }
-            if (kind != LyricsLineKindLRC) {
-                word.milliseconds = values[0] + (kind == LyricsLineKindKRC ? lineStart : 0);
-                // A pause after a word is a word with no text, as LRC writes one.
-                if (previousEnd < word.milliseconds) {
-                    VibeLyricsWordTime pause = {previousEnd, word.at};
-                    [wordTimes appendBytes:&pause length:sizeof pause];
-                }
+            if (kind != VibeLyricsFormatLRC) {
+                word.milliseconds = values[0] + (kind == VibeLyricsFormatKRC ? lineStart : 0);
+            }
+            VibeLyricsAppendWord(wordTimes, word, previousEnd);
+            if (kind != VibeLyricsFormatLRC) {
                 previousEnd = word.milliseconds + values[1];
                 wordEnd = MAX(wordEnd, previousEnd);
             }
-            [wordTimes appendBytes:&word length:sizeof word];
             wordStart = textLength;
         }
-        if (kind != LyricsLineKindLRC) {
+        if (kind != VibeLyricsFormatLRC) {
             // The last word's end is the line's closing time.
             VibeLyricsWordTime closing = {wordEnd, textLength};
             [wordTimes appendBytes:&closing length:sizeof closing];
-            lineEnd = kind == LyricsLineKindLYS ? wordEnd : lineEnd;
+            if (kind == VibeLyricsFormatLYS) {
+                lineEnd = wordEnd;
+            }
         }
         if (![builder addText:t length:textLength words:wordTimes.bytes
                     wordCount:wordTimes.length / sizeof(VibeLyricsWordTime) starts:lineTimes.bytes
@@ -470,27 +435,9 @@ NSString *VibeLyricsFormatName(VibeLyricsFormat format) {
         *format = VibeLyricsFormatCues;
         return VibeLyricsReadCues(c, length, builder) ? [builder lyrics] : nil;
     }
-    LyricsLineKind kind = LyricsLineKindLRC;
-    VibeLyrics *lyrics = ReadLines(c, length, builder, &kind) ? [builder lyrics] : nil;
-    switch (kind) {
-        case LyricsLineKindLRC:
-            *format = lyrics.synced ? VibeLyricsFormatLRC : lyrics ? VibeLyricsFormatPlain : VibeLyricsFormatNone;
-            break;
-        case LyricsLineKindYRC:
-            *format = VibeLyricsFormatYRC;
-            break;
-        case LyricsLineKindQRC:
-            *format = VibeLyricsFormatQRC;
-            break;
-        case LyricsLineKindKRC:
-            *format = VibeLyricsFormatKRC;
-            break;
-        case LyricsLineKindLYS:
-            *format = VibeLyricsFormatLYS;
-            break;
-        case LyricsLineKindLYL:
-            *format = VibeLyricsFormatLYL;
-            break;
+    VibeLyrics *lyrics = ReadLines(c, length, builder, format) ? [builder lyrics] : nil;
+    if (*format == VibeLyricsFormatLRC && !lyrics.synced) {
+        *format = lyrics ? VibeLyricsFormatPlain : VibeLyricsFormatNone;
     }
     return lyrics.synced || !LooksLikeData(lyrics, builder.controlCount) ? lyrics : nil;
 }

@@ -8,22 +8,6 @@
 #import "VibeLyricsBuilder.h"
 #import "VibeLyricsScan.h"
 
-// The next line at *next, trimmed. *next moves past its ending.
-static NSRange NextLine(const unichar *c, NSUInteger *next, NSUInteger length) {
-    NSUInteger start = *next, end = start;
-    while (end < length && c[end] != '\n' && c[end] != '\r') {
-        end++;
-    }
-    *next = MIN(length, end + ((end + 1 < length && c[end] == '\r' && c[end + 1] == '\n') ? 2 : 1));
-    while (start < end && VibeLyricsIsSpace(c[start])) {
-        start++;
-    }
-    while (end > start && VibeLyricsIsSpace(c[end - 1])) {
-        end--;
-    }
-    return NSMakeRange(start, end - start);
-}
-
 // A cue's time line, hh:mm:ss,fff --> hh:mm:ss,fff. What follows is WebVTT's
 // settings, or SRT's place on screen.
 static BOOL ReadCueTimes(const unichar *c, NSRange line, int64_t *start, int64_t *stop) {
@@ -44,23 +28,14 @@ static BOOL ReadCueTimes(const unichar *c, NSRange line, int64_t *start, int64_t
     return VibeLyricsReadClock(c, &p, end, stop, &parts) && parts >= 2;
 }
 
-static BOOL HasPrefix(const unichar *c, NSUInteger pos, NSUInteger end, const char *prefix) {
-    for (; *prefix; prefix++, pos++) {
-        if (pos >= end || c[pos] != (unichar)*prefix) {
-            return NO;
-        }
-    }
-    return YES;
-}
-
 BOOL VibeLyricsTextIsCues(const unichar *c, NSUInteger length) {
     NSUInteger next = 0;
     NSRange line = NSMakeRange(0, 0);
     while (next < length && line.length == 0) {
-        line = NextLine(c, &next, length);
+        line = VibeLyricsNextLine(c, &next, length);
     }
     int64_t start = 0, stop = 0;
-    if (HasPrefix(c, line.location, NSMaxRange(line), "WEBVTT") || ReadCueTimes(c, line, &start, &stop)) {
+    if (VibeLyricsHasPrefix(c, line.location, NSMaxRange(line), "WEBVTT") || ReadCueTimes(c, line, &start, &stop)) {
         return YES;
     }
     for (NSUInteger p = line.location; p < NSMaxRange(line); p++) {
@@ -68,7 +43,16 @@ BOOL VibeLyricsTextIsCues(const unichar *c, NSUInteger length) {
             return NO;
         }
     }
-    return next < length && ReadCueTimes(c, NextLine(c, &next, length), &start, &stop);
+    return next < length && ReadCueTimes(c, VibeLyricsNextLine(c, &next, length), &start, &stop);
+}
+
+// Where the line's last closer is, or its start for none.
+static NSUInteger LastCloser(const unichar *c, NSRange line, unichar closer) {
+    NSUInteger p = NSMaxRange(line);
+    while (p > line.location && c[p - 1] != closer) {
+        p--;
+    }
+    return p > line.location ? p - 1 : p;
 }
 
 // Appends a line of a cue's text, without its tags.
@@ -78,9 +62,9 @@ static void AppendCueText(const unichar *c, NSRange line, NSMutableData *text, N
         unichar character;
     } entities[] = {{"&amp;", '&'}, {"&lt;", '<'}, {"&gt;", '>'}, {"&nbsp;", ' '}, {"&lrm;", 0}, {"&rlm;", 0}};
     NSUInteger p = line.location, end = NSMaxRange(line);
-    // TRAP: once no > or } is ahead, none is looked for again. A line of a
+    // TRAP: a tag's closer is looked for only when one is ahead. A line of a
     // million unclosed tags took minutes.
-    BOOL angleCloses = YES, braceCloses = YES;
+    NSUInteger lastAngle = LastCloser(c, line, '>'), lastBrace = LastCloser(c, line, '}');
     while (p < end) {
         unichar character = c[p];
         if (character == '<') {
@@ -96,21 +80,16 @@ static void AppendCueText(const unichar *c, NSRange line, NSMutableData *text, N
         // <i>, </i>, <v Name>, and SRT's {\an8}. Any other < or { is text.
         unichar after = p + 1 < end ? c[p + 1] : 0;
         BOOL tag = character == '<' && (after == '/' || (after >= 'a' && after <= 'z') || (after >= 'A' && after <= 'Z'));
-        BOOL *closes = tag ? &angleCloses : &braceCloses;
-        if (*closes && (tag || (character == '{' && after == '\\'))) {
-            NSUInteger close = p;
-            while (close < end && c[close] != (tag ? '>' : '}')) {
-                close++;
+        if ((tag && lastAngle > p) || (character == '{' && after == '\\' && lastBrace > p)) {
+            while (c[p] != (tag ? '>' : '}')) {
+                p++;
             }
-            if (close < end) {
-                p = close + 1;
-                continue;
-            }
-            *closes = NO;
+            p++;
+            continue;
         }
         NSUInteger width = 1;
         for (size_t index = 0; character == '&' && index < sizeof entities / sizeof *entities; index++) {
-            if (HasPrefix(c, p, end, entities[index].name)) {
+            if (VibeLyricsHasPrefix(c, p, end, entities[index].name)) {
                 character = entities[index].character;
                 width = strlen(entities[index].name);
             }
@@ -128,14 +107,14 @@ BOOL VibeLyricsReadCues(const unichar *c, NSUInteger length, VibeLyricsBuilder *
     NSUInteger next = 0;
     while (next < length) {
         int64_t start = 0, stop = 0;
-        if (!ReadCueTimes(c, NextLine(c, &next, length), &start, &stop)) {
+        if (!ReadCueTimes(c, VibeLyricsNextLine(c, &next, length), &start, &stop)) {
             continue;
         }
         text.length = 0;
         words.length = 0;
         while (next < length) {
             NSUInteger after = next;
-            NSRange line = NextLine(c, &after, length);
+            NSRange line = VibeLyricsNextLine(c, &after, length);
             int64_t ignored = 0;
             // A blank line ends a cue. So does the next cue's time, in a file
             // that left the blank line out.

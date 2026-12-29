@@ -8,7 +8,7 @@
 
 #import <XCTest/XCTest.h>
 
-#import "AudioFileFixtures.h"
+#import "AudioTrackMetadataTagFixtures.h"
 #import "TagLibAudioFile.h"
 #import "VibeTagLyrics.h"
 
@@ -30,9 +30,7 @@ using TagLib::ID3v2::UnsynchronizedLyricsFrame;
 }
 
 - (void)setUp {
-    _dir = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]
-                      isDirectory:YES];
-    [NSFileManager.defaultManager createDirectoryAtURL:_dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    _dir = VibeTagFixtureDirectory();
 }
 
 - (void)tearDown {
@@ -41,27 +39,13 @@ using TagLib::ID3v2::UnsynchronizedLyricsFrame;
 
 - (NSString *)mp3 {
     NSURL *url = [_dir URLByAppendingPathComponent:@"song.mp3"];
-    NSMutableData *bytes = [NSMutableData dataWithLength:38 * 1044];
-    for (NSUInteger frame = 0; frame < 38; frame++) {
-        memcpy((uint8_t *)bytes.mutableBytes + frame * 1044, "\xFF\xFB\xE0\x00", 4);
-    }
-    XCTAssertTrue([bytes writeToURL:url atomically:YES]);
+    XCTAssertTrue([VibeMP3WithInfoFrame(38, NO) writeToURL:url atomically:YES]);
     return url.path;
 }
 
-// Silence as FLAC, or as AAC or ALAC in an M4A.
 - (NSString *)write:(NSString *)name codec:(AudioFormatID)codec {
     NSURL *url = [_dir URLByAppendingPathComponent:name];
-    NSMutableDictionary *settings = [@{AVFormatIDKey: @(codec), AVSampleRateKey: @44100, AVNumberOfChannelsKey: @2} mutableCopy];
-    if (codec != kAudioFormatMPEG4AAC) settings[AVEncoderBitDepthHintKey] = @16;
-    @autoreleasepool {
-        AVAudioFile *file = [[AVAudioFile alloc] initForWriting:url settings:settings commonFormat:AVAudioPCMFormatInt16
-                                                    interleaved:YES error:NULL];
-        AVAudioPCMBuffer *silence = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat frameCapacity:22050];
-        silence.frameLength = 22050;
-        memset(silence.int16ChannelData[0], 0, 22050 * 2 * sizeof(int16_t));
-        XCTAssertTrue([file writeFromBuffer:silence error:NULL]);
-    }
+    XCTAssertNotNil(VibeTagFixtureEncode(url, codec));
     return url.path;
 }
 
@@ -75,15 +59,11 @@ using TagLib::ID3v2::UnsynchronizedLyricsFrame;
     return texts;
 }
 
-static TagLib::String S(NSString *string) {
-    return TagLib::String(string.UTF8String, TagLib::String::UTF8);
-}
-
 - (void)save:(NSString *)path properties:(NSDictionary<NSString *, NSString *> *)fields {
     TagLibAudioFile ref(path.fileSystemRepresentation, false, nil, 0, true);
     TagLib::PropertyMap map;
     for (NSString *key in fields) {
-        map.insert(S(key), TagLib::StringList(S(fields[key])));
+        map.insert(VibeTagString(key), TagLib::StringList(VibeTagString(fields[key])));
     }
     ref.file()->setProperties(map);
     XCTAssertTrue(ref.file()->save());
@@ -112,7 +92,7 @@ static TagLib::String S(NSString *string) {
         auto *blank = new UnsynchronizedLyricsFrame(TagLib::String::UTF8);
         blank->setText(" \n");
         auto *unicode = new UnsynchronizedLyricsFrame(TagLib::String::UTF16);
-        unicode->setText(S(@"Come 春"));
+        unicode->setText(VibeTagString(@"Come 春"));
         file.ID3v2Tag(true)->addFrame(blank);
         file.ID3v2Tag()->addFrame(unicode);
         XCTAssertTrue(file.save());
@@ -143,7 +123,7 @@ static TagLib::String S(NSString *string) {
     frame->setDescription("d");
     SynchronizedLyricsFrame::SynchedTextList list;
     for (NSArray *entry in entries) {
-        list.append(SynchronizedLyricsFrame::SynchedText([entry[0] unsignedIntValue], S(entry[1])));
+        list.append(SynchronizedLyricsFrame::SynchedText([entry[0] unsignedIntValue], VibeTagString(entry[1])));
     }
     frame->setSynchedText(list);
     file.ID3v2Tag(true)->addFrame(frame);

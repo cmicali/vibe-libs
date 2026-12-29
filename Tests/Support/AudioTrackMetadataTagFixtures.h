@@ -375,13 +375,13 @@ static inline NSArray<NSArray<NSString *> *> *VibeAPEItems(const TagLib::Propert
     return items;
 }
 
-// AAC in M4A or FLAC through AVAudioFile, so the container is Apple's own.
+// AAC or ALAC in M4A, or FLAC, through AVAudioFile, so the container is Apple's own.
 static inline NSURL *VibeTagFixtureEncode(NSURL *url, AudioFormatID codec) {
     NSError *error = nil;
     @autoreleasepool {
         NSMutableDictionary *settings = [@{AVFormatIDKey: @(codec), AVSampleRateKey: @44100,
                                            AVNumberOfChannelsKey: @2} mutableCopy];
-        if (codec == kAudioFormatFLAC) settings[AVEncoderBitDepthHintKey] = @16;
+        if (codec != kAudioFormatMPEG4AAC) settings[AVEncoderBitDepthHintKey] = @16;
         AVAudioFile *file = [[AVAudioFile alloc] initForWriting:url settings:settings
                                                    commonFormat:AVAudioPCMFormatInt16
                                                     interleaved:YES error:&error];

@@ -52,11 +52,11 @@ static NSString *LocalName(NSString *name) {
 }
 
 @interface VibeLyricsTTMLReader : NSObject <NSXMLParserDelegate>
+@property (nonatomic, readonly) BOOL overLimit;
 @end
 
 @implementation VibeLyricsTTMLReader {
     VibeLyricsBuilder *_builder;
-    BOOL _overLimit;
     BOOL _inLine;
     // How many elements deep a left out span is, or 0.
     NSUInteger _skipped;
@@ -76,10 +76,6 @@ static NSString *LocalName(NSString *name) {
         _words = [NSMutableData data];
     }
     return self;
-}
-
-- (BOOL)overLimit {
-    return _overLimit;
 }
 
 static BOOL IsLeftOut(NSDictionary<NSString *, NSString *> *attributes) {
@@ -126,12 +122,7 @@ static BOOL IsLeftOut(NSDictionary<NSString *, NSString *> *attributes) {
         }
         VibeLyricsWordTime word = {0, _text.length / sizeof(unichar)};
         if (ReadTTMLTime(attributes[@"begin"], &word.milliseconds)) {
-            // A pause after a word is a word with no text, as LRC writes one.
-            if (_previousEnd < word.milliseconds) {
-                VibeLyricsWordTime pause = {_previousEnd, word.at};
-                [_words appendBytes:&pause length:sizeof pause];
-            }
-            [_words appendBytes:&word length:sizeof word];
+            VibeLyricsAppendWord(_words, word, _previousEnd);
             if (ReadTTMLTime(attributes[@"end"], &_previousEnd)) {
                 _wordEnd = MAX(_wordEnd, _previousEnd);
             } else {
@@ -209,8 +200,7 @@ static BOOL IsLeftOut(NSDictionary<NSString *, NSString *> *attributes) {
 BOOL VibeLyricsReadTTML(NSString *text, VibeLyricsBuilder *builder) {
     // The text is decoded already, so a declaration that names the file's
     // encoding would be wrong of the UTF-8 the parser gets.
-    NSRange opening = [text rangeOfString:@"<"];
-    NSString *body = opening.location == NSNotFound ? text : [text substringFromIndex:opening.location];
+    NSString *body = [text substringFromIndex:[text rangeOfString:@"<"].location];
     if ([body hasPrefix:@"<?xml"]) {
         NSRange close = [body rangeOfString:@"?>"];
         body = close.location == NSNotFound ? body : [body substringFromIndex:NSMaxRange(close)];

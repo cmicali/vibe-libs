@@ -21,6 +21,16 @@ typedef struct {
 // The end of a line whose format gives none.
 static const int64_t VibeLyricsNoEnd = -1;
 
+// Adds a word to words. previousEnd is when the word before it stops, or
+// INT64_MAX. A pause between them is a word with no text, as LRC writes one.
+static inline void VibeLyricsAppendWord(NSMutableData *words, VibeLyricsWordTime word, int64_t previousEnd) {
+    if (previousEnd < word.milliseconds) {
+        VibeLyricsWordTime pause = {previousEnd, word.at};
+        [words appendBytes:&pause length:sizeof pause];
+    }
+    [words appendBytes:&word length:sizeof word];
+}
+
 @interface VibeLyricsBuilder : NSObject
 
 @property (nonatomic, copy, nullable) NSString *title;

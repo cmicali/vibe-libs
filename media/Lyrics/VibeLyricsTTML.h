@@ -17,7 +17,8 @@ FOUNDATION_EXPORT BOOL VibeLyricsTextIsTTML(NSString *text);
 // Adds each p as a line, with each timed span in it as a word. Times count
 // from the song's start, as lyrics files write them. A span whose role is
 // background vocals, a translation, or a romanization is left out, and so is
-// ruby text. NO for broken XML, or over a limit. No entity outside the text
+// ruby text. A damaged file keeps the lines before the
+// damage. NO over a limit. No entity outside the text
 // is ever fetched.
 FOUNDATION_EXPORT BOOL VibeLyricsReadTTML(NSString *text, VibeLyricsBuilder *builder);
 
