@@ -62,6 +62,29 @@ static NSRange TrimmedRange(const unichar *text, NSUInteger length) {
     return NSMakeRange(start, end - start);
 }
 
+// YES for a line break of another kind than those that end a file's lines.
+static BOOL IsInnerBreak(unichar c) {
+    return c == '\v' || c == '\f' || c == 0x0085 || c == 0x2028 || c == 0x2029;
+}
+
+static BOOL IsControl(unichar c) {
+    return !IsInnerBreak(c) && ((c < 0x20 && c != '\t') || (c >= 0x7F && c < 0xA0));
+}
+
+// The text with a space for each of either, so every word stays in place.
+static NSString *ShownText(const unichar *text, NSRange range, NSUInteger *controls) {
+    NSMutableData *shown = [NSMutableData dataWithBytes:text + range.location length:range.length * sizeof(unichar)];
+    unichar *c = shown.mutableBytes;
+    for (NSUInteger index = 0; index < range.length; index++) {
+        BOOL control = IsControl(c[index]);
+        *controls += control;
+        if (control || IsInnerBreak(c[index])) {
+            c[index] = ' ';
+        }
+    }
+    return [NSString stringWithCharacters:c length:range.length];
+}
+
 - (BOOL)addText:(const unichar *)text
          length:(NSUInteger)length
           words:(const VibeLyricsWordTime *)w
@@ -105,7 +128,7 @@ static NSRange TrimmedRange(const unichar *text, NSUInteger length) {
         words = [[VibeLyricsWords alloc] initWithOffsets:wordOffset ranges:wordRange count:total closingOffset:closing];
     }
     NSUInteger source = _texts.count;
-    [_texts addObject:[NSString stringWithCharacters:text + trimmed.location length:trimmed.length]];
+    [_texts addObject:ShownText(text, trimmed, &_controlCount)];
     [_words addObject:words ?: NSNull.null];
     for (NSUInteger index = 0; index < startCount; index++) {
         LyricsOccurrence occurrence = {starts[index], end, source};
@@ -115,8 +138,7 @@ static NSRange TrimmedRange(const unichar *text, NSUInteger length) {
 }
 
 - (void)addPlainText:(const unichar *)text length:(NSUInteger)length {
-    NSRange trimmed = TrimmedRange(text, length);
-    [_plain addObject:[NSString stringWithCharacters:text + trimmed.location length:trimmed.length]];
+    [_plain addObject:ShownText(text, TrimmedRange(text, length), &_controlCount)];
 }
 
 - (VibeLyrics *)lyrics {

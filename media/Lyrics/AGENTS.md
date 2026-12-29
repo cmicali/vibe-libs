@@ -29,6 +29,8 @@ Lyrics read into lines, word times, and tags, and the rules of when each line an
 
 **Lyricify's own two formats are in the same guide.** LYS, its syllable format, is `[property]word(start,duration)`. The property is one digit, for the singer's side and background vocals. Lines marked as background, 6 to 8, are dropped, as TTML's are. LYL, its line format, opens with `[type:LyricifyLines]`, and each line is `[start,end]text`. Without that tag, `[start,end]` is text.
 
+**A control character, or a line break inside a line, is kept as a space.** U+2028 is one such break. The space holds each word's place in the text.
+
 **An encrypted QRC file, as QQ Music's cache holds, reads as nil.** Its cipher is a changed Triple DES, and is not read here.
 
 **Data is never shown as words.** Plain lines that open as XML, HTML, JSON, or RTF, hold control characters, or are one long run of hex digits read as nil.

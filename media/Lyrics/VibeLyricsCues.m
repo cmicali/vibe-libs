@@ -78,6 +78,9 @@ static void AppendCueText(const unichar *c, NSRange line, NSMutableData *text, N
         unichar character;
     } entities[] = {{"&amp;", '&'}, {"&lt;", '<'}, {"&gt;", '>'}, {"&nbsp;", ' '}, {"&lrm;", 0}, {"&rlm;", 0}};
     NSUInteger p = line.location, end = NSMaxRange(line);
+    // TRAP: once no > or } is ahead, none is looked for again. A line of a
+    // million unclosed tags took minutes.
+    BOOL angleCloses = YES, braceCloses = YES;
     while (p < end) {
         unichar character = c[p];
         if (character == '<') {
@@ -93,7 +96,8 @@ static void AppendCueText(const unichar *c, NSRange line, NSMutableData *text, N
         // <i>, </i>, <v Name>, and SRT's {\an8}. Any other < or { is text.
         unichar after = p + 1 < end ? c[p + 1] : 0;
         BOOL tag = character == '<' && (after == '/' || (after >= 'a' && after <= 'z') || (after >= 'A' && after <= 'Z'));
-        if (tag || (character == '{' && after == '\\')) {
+        BOOL *closes = tag ? &angleCloses : &braceCloses;
+        if (*closes && (tag || (character == '{' && after == '\\'))) {
             NSUInteger close = p;
             while (close < end && c[close] != (tag ? '>' : '}')) {
                 close++;
@@ -102,6 +106,7 @@ static void AppendCueText(const unichar *c, NSRange line, NSMutableData *text, N
                 p = close + 1;
                 continue;
             }
+            *closes = NO;
         }
         NSUInteger width = 1;
         for (size_t index = 0; character == '&' && index < sizeof entities / sizeof *entities; index++) {

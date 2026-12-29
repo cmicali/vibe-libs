@@ -30,6 +30,9 @@ static const int64_t VibeLyricsNoEnd = -1;
 @property (nonatomic) NSTimeInterval length;
 // In milliseconds. A positive one moves every line sooner.
 @property (nonatomic) int64_t offset;
+// How many control characters the lines held, each kept as a space. Line
+// breaks are not counted.
+@property (nonatomic, readonly) NSUInteger controlCount;
 
 // Adds one line at each of starts, with its text trimmed. Word times are in
 // the text's order, and the first of starts anchors them. Those with only

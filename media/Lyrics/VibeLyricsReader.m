@@ -259,8 +259,7 @@ static BOOL ReadTag(const unichar *c, NSUInteger start, NSUInteger end, VibeLyri
     return YES;
 }
 
-// Reads the formats written a line at a time. NO over
-// a limit. *format is the last word format met.
+// Reads the formats written a line at a time. NO over a limit. *format is the last word format met.
 static BOOL ReadLines(const unichar *c, NSUInteger length, VibeLyricsBuilder *builder, LyricsLineKind *format) {
     NSMutableData *lineTimes = [NSMutableData data];
     NSMutableData *wordTimes = [NSMutableData data];
@@ -383,7 +382,7 @@ static BOOL ReadLines(const unichar *c, NSUInteger length, VibeLyricsBuilder *bu
 
 // YES for plain lines that are data and not words to read: control characters,
 // a known markup, or one long run of hex digits, as an encrypted file is.
-static BOOL LooksLikeData(VibeLyrics *lyrics) {
+static BOOL LooksLikeData(VibeLyrics *lyrics, NSUInteger controls) {
     static const char *const openings[] = {"<?xml", "<!doctype", "<html", "<tt", "<qrcinfos", "{\\rtf", "{\"", "[{\"",
                                            "%pdf-"};
     NSString *text = [[lyrics.lines valueForKey:@"text"] componentsJoinedByString:@"\n"];
@@ -393,10 +392,9 @@ static BOOL LooksLikeData(VibeLyrics *lyrics) {
             return YES;
         }
     }
-    NSUInteger control = 0, letters = 0, digits = 0;
+    NSUInteger letters = 0, digits = 0;
     for (NSUInteger index = 0; index < text.length; index++) {
         unichar c = [text characterAtIndex:index];
-        control += (c < 0x20 && c != '\t' && c != '\n' && c != '\r' && c != '\f') || (c >= 0x7F && c < 0xA0);
         BOOL digit = VibeLyricsIsDigit(c), letter = (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f');
         digits = digit || letter ? digits + digit : 0;
         letters = digit || letter ? letters + letter : 0;
@@ -404,7 +402,7 @@ static BOOL LooksLikeData(VibeLyrics *lyrics) {
             return YES;
         }
     }
-    return control > 0 && control >= text.length / 100;
+    return controls > 0 && controls >= text.length / 100;
 }
 
 NSString *VibeLyricsFormatName(VibeLyricsFormat format) {
@@ -494,7 +492,7 @@ NSString *VibeLyricsFormatName(VibeLyricsFormat format) {
             *format = VibeLyricsFormatLYL;
             break;
     }
-    return lyrics.synced || !LooksLikeData(lyrics) ? lyrics : nil;
+    return lyrics.synced || !LooksLikeData(lyrics, builder.controlCount) ? lyrics : nil;
 }
 
 @end

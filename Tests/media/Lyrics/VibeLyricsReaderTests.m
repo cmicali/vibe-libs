@@ -414,6 +414,22 @@ static NSData *KRCFile(NSData *text) {
     XCTAssertNil([VibeLyricsReader lyricsFromData:KRCFile(text)]);
 }
 
+- (void)testUnclosedTagsInACueReadInLinearTime {
+    // Found by fuzzing. Each of these took minutes.
+    for (NSString *tag in @[@"<i", @"<c.", @"{\\a"]) {
+        NSString *tags = [@"" stringByPaddingToLength:1000000 withString:tag startingAtIndex:0];
+        NSDate *start = NSDate.date;
+        XCTAssertNil(Read([@"1\n00:00:01,000 --> 00:00:02,000\n" stringByAppendingString:tags]));
+        XCTAssertLessThan(-start.timeIntervalSinceNow, 10, @"%@", tag);
+    }
+    XCTAssertEqualObjects(Texts(Read(@"1\n00:00:01,000 --> 00:00:02,000\n<i>a</i> {\\an8}b <c {\\d\n")), @[@"a b <c {\\d"]);
+}
+
+- (void)testControlCharactersAndOtherLineBreaksShowAsSpaces {
+    XCTAssertEqualObjects(Texts(Read(@"[00:01.00]a\u2028b\u2029c\x01" "d\x7f" "e\tf\n")), @[@"a b c d e\tf"]);
+    XCTAssertEqualObjects(Texts(Read(@"one\u2028two\u2029three\n")), @[@"one two three"]);
+}
+
 - (void)testLyricifySyllableReads {
     AssertComeHome(Read(@"[ti:Song]\n[4]Come (1000,500)home(1500,1000)\n[7](Ooh)(1200,300)\n"), @"LYS, without its background line");
     XCTAssertEqualObjects(Texts(Read(@"[0]a(1000,500)\n[0]b(9000,500)\n")), (@[@"a", @"", @"b"]), @"a gap from the last word's end");
