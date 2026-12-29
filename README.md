@@ -4,6 +4,8 @@ A toolbox of small libraries for macOS and iOS apps. Each library is a piece an 
 
 The first pieces come from [Vibe](https://github.com/cmicali/vibe). Anything in Vibe that another app could use is a candidate. It moves when a second app needs it.
 
+[Recordset](https://recordset.app/) uses the same audio engine as Vibe and adds a music library with smart playlists and iCloud sync.
+
 ## The pieces
 
 **The first sixty-three pieces are here.** Each came from Vibe, but for `net/Pairing`, `net/LocalServer`, `net/LocalClient`, libwavpack, the Monkey's Audio SDK, `audio/LoudnessEqualizer`, `audio/Listening`, `audio/LoudnessCompensation`, `audio/Dither`, `audio/EQPresets`, `ui/EQEditor`, and `media/Lyrics`. The ten under `third_party/` are vendored libraries. The plan for the rest is [docs/plan.md](docs/plan.md).
