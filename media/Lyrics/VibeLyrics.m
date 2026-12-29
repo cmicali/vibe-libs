@@ -95,6 +95,15 @@
     return _starts.length / sizeof(double);
 }
 
+- (VibeLyricsTiming)timing {
+    for (NSUInteger index = 0; index < _lines.count; index++) {
+        if (_lines[index].words && [self lightsWordByWordAtIndex:index duration:0]) {
+            return VibeLyricsTimingWords;
+        }
+    }
+    return _synced ? VibeLyricsTimingLines : VibeLyricsTimingNone;
+}
+
 - (NSUInteger)lineIndexAtTime:(NSTimeInterval)time {
     return VibeLyricsLineIndexAtTime(self.starts, self.startCount, time);
 }

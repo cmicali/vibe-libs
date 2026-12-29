@@ -151,18 +151,30 @@ static NSData *FuzzSeedFile(VibeFuzzRandom *random) {
             @"[ti:A]\n[ar:B]\n[offset:+120]\n[00:01.00]one\n[00:02.50][00:40.00]<00:02.50>Come <00:03.00>home<00:03.50>\n[00:05]\n",
             @"[00:10][00:30]<00:10.00>Come <00:10.50>home<00:11.00>\r\n[00:20.000]x\r\n",
             @"Plain line\n\n[Chorus]\nAnother\n",
+            @"{\"t\":0,\"c\":[{\"tx\":\"A\"}]}\n[1000,1500](1000,500,0)Come (1500,1000,0)home\n[4000,900](4000,900,0)(Hey)\n",
+            @"[ti:A]\n[1000,1500]Come (1000,500)home(1500,1000)\n[9000,900]((9000,100)Hey(9100,300))(9400,500)\n",
+            @"<?xml version=\"1.0\"?><QrcInfos><Lyric_1 LyricContent=\"[1000,500]a &amp; b(1000,500)\n\"/></QrcInfos>",
+            @"[id:$0]\n[1000,1500]<0,500,0>Come <500,1000,0>home\n[9000,900]<0,900,0>x\n",
+            @"[4]Come (1000,500)home(1500,1000)\n[7](x)(1200,300)\n",
+            @"[type:LyricifyLines]\n[1000,2000]Come home\n[9000,9500]x\n",
+            @"1\n00:00:01,000 --> 00:00:02,000\n<i>Come</i> home\nstay\n\n2\n00:00:09,500 --> 00:00:10,000\n{\\an8}x &lt;\n",
+            @"WEBVTT\n\nNOTE a\n\n00:01.000 --> 00:02.000 align:start\n<v Ann>Come <00:01.500>home\n\n1:00:09.000 --> 1:00:10.000\ny\n",
+            @"<?xml version=\"1.0\" encoding=\"utf-8\"?><tt xmlns:ttm=\"m\"><body><div><p begin=\"1s\" end=\"2.5\">\n <span begin=\"1s\" end=\"00:01.5\">Come</span> <span begin=\"1500ms\">home</span><span ttm:role=\"x-bg\">(o)</span></p><p>z</p></div></body></tt>",
             @"[123:45:67]long<123:46:00>word\n[length:03:45]\n[00:00]<00:00>a<00:01>b<00:02>c<00:03>\n",
         ];
     });
     static const NSStringEncoding encodings[] = {NSUTF8StringEncoding, NSUTF16LittleEndianStringEncoding,
-                                                 NSUTF16StringEncoding};
+                                                 NSUTF16StringEncoding, NSUTF32StringEncoding,
+                                                 NSWindowsCP1252StringEncoding};
     NSString *file = files[VibeFuzzBelow(random, files.count)];
-    return [file dataUsingEncoding:encodings[VibeFuzzBelow(random, 3)]];
+    return [file dataUsingEncoding:encodings[VibeFuzzBelow(random, sizeof encodings / sizeof *encodings)]];
 }
 
 static NSData *FuzzMutated(NSData *data, VibeFuzzRandom *random) {
     static const char *const tokens[] = {"[", "]", "<", ">", ":", ".", "[00:00]", "<00:00.00>", "[offset:",
-                                         "999999999", "[99999999:59.999]", "\n", "\r", "\xC3", "\xFF\xFE", "[ti:",
+                                         "999999999", "[99999999:59.999]", "\n", "\r", "\xC3", "\xFF\xFE", "[ti:", "[1000,500]", "(1000,500,0)", ",", "(1000,500)", "<0,500,0>", "-->",
+                                         "00:00:01,000 --> 00:00:02,000\n", "WEBVTT", "<p begin=\"1s\">", "</p>", "<tt>", "&", ";", "\"",
+                                         "\x1B$B", "\xE0\xE5\xE8", "\x00",
                                          "-", "+"};
     NSMutableData *bytes = [data mutableCopy];
     NSUInteger edits = 1 + VibeFuzzBelow(random, 8);
@@ -203,7 +215,7 @@ static NSData *FuzzMutated(NSData *data, VibeFuzzRandom *random) {
 }
 
 - (void)testMutatedFilesKeepEveryProperty {
-    for (NSUInteger round = 0; round < 3000; round++) {
+    for (NSUInteger round = 0; round < 10000; round++) {
         @autoreleasepool {
             uint64_t seed = _baseSeed + round;
             VibeFuzzRandom random = {seed};
@@ -241,6 +253,29 @@ static NSData *FuzzMutated(NSData *data, VibeFuzzRandom *random) {
                     }
                 }
             }
+        }
+    }
+}
+
+// Bytes with no format at all, bare and inside each wrapper the reader opens.
+- (void)testRandomBytesNeverBreakTheReader {
+    static const char *const openings[] = {"", "krc1", "\xFF\xFE", "WEBVTT\n", "<tt>", "[1,2]", "\x1B$B",
+                                           "<QrcInfos LyricContent=\"", "<?xml encoding=\"big5\"?><tt "};
+    for (NSUInteger round = 0; round < 5000; round++) {
+        @autoreleasepool {
+            uint64_t seed = _baseSeed + round;
+            VibeFuzzRandom random = {seed};
+            const char *opening = openings[VibeFuzzBelow(&random, sizeof openings / sizeof *openings)];
+            NSMutableData *data = [NSMutableData dataWithBytes:opening length:strlen(opening)];
+            // Two zeros after UTF-16's mark make it UTF-32's.
+            [data increaseLengthBy:opening[0] == '\xFF' && round % 2 ? 2 : 0];
+            for (NSUInteger count = VibeFuzzBelow(&random, 300); count > 0; count--) {
+                uint8_t byte = (uint8_t)VibeFuzzBelow(&random, 256);
+                [data appendBytes:&byte length:1];
+            }
+            XCTAssertNotNil([VibeLyricsReader textFromData:data] ?: (data.length ? nil : @""), @"seed %llu", seed);
+            VibeLyrics *lyrics = [VibeLyricsReader lyricsFromData:data];
+            XCTAssertTrue(!lyrics || lyrics.lines.count > 0, @"seed %llu", seed);
         }
     }
 }

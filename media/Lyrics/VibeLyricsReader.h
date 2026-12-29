@@ -16,30 +16,47 @@ FOUNDATION_EXPORT const NSUInteger VibeLyricsMaxLineLength;      // UTF-16 units
 FOUNDATION_EXPORT const NSUInteger VibeLyricsMaxLines;
 FOUNDATION_EXPORT const NSUInteger VibeLyricsMaxWordTimes;       // every word time and closing time
 
-// Reads LRC lyrics. It logs nothing, reads no file, and keeps no state, so any
-// thread may call it.
+// What the bytes were read as. The names are for logs and debug output.
+typedef NS_ENUM(NSInteger, VibeLyricsFormat) {
+    // Empty, over a limit, or nothing the reader knows.
+    VibeLyricsFormatNone,
+    VibeLyricsFormatPlain,
+    VibeLyricsFormatLRC,
+    VibeLyricsFormatYRC,
+    VibeLyricsFormatQRC,
+    VibeLyricsFormatKRC,
+    // Lyricify Syllable, and Lyricify Lines.
+    VibeLyricsFormatLYS,
+    VibeLyricsFormatLYL,
+    // SRT or WebVTT.
+    VibeLyricsFormatCues,
+    VibeLyricsFormatTTML,
+};
+FOUNDATION_EXPORT NSString *VibeLyricsFormatName(VibeLyricsFormat format);
+
+// Reads lyrics as LRC, YRC, QRC, KRC, LYS, LYL, SRT, WebVTT, TTML, and plain
+// text. It logs nothing, reads no file, and keeps no state, so any thread may
+// call it.
 @interface VibeLyricsReader : NSObject
 
-// The lyrics in an LRC file's bytes, or nil when they are empty, over a
-// limit, or hold no line.
+// The lyrics in a file's bytes, or in a tag's, or nil when they are empty,
+// broken, over a limit, or hold no line. The bytes alone tell the format, so
+// a file's extension doesn't matter. AGENTS.md says what each format holds,
+// and what of it is kept.
 //
-// A line takes times as [mm:ss.xx], [mm:ss.xxx], [mm:ss], or [mm:ss:xx], with
-// minutes of up to nine digits. A fraction is read to the millisecond. Each
-// time before its text makes a line, and lines are sorted by time, in file
-// order for equal times. Word times are <mm:ss.xx> before each word. The
-// last of the times after the last word is its closing time. The first time written on a line anchors its word times, so each
-// repeat keeps their spacing. A time with no text marks a gap. [offset:] is
-// in milliseconds, and a positive one moves every line sooner. An ID tag is
-// [key:value] alone on a line, with a key of 1 to 10 ASCII letters, digits,
-// or #. The ti, ar, al, and length tags are kept. Any other bracketed line,
-// such as [Verse 1: Name], is text. A file with no line times keeps its text
-// lines as plain lyrics. In a synced file, a line with no time is dropped.
+// Lines are sorted by time, in file order for equal times. A positive
+// [offset:] moves every line sooner. Where a format gives its lines' ends, 5
+// seconds or more with nothing sung is marked as a gap. A file with no line
+// times keeps its text lines as plain lyrics. In a synced file, a line with no
+// time is dropped. Text that is data, such as XML, JSON, or an encrypted file,
+// is never answered as plain lyrics.
 + (nullable VibeLyrics *)lyricsFromData:(NSData *)data;
 
-// The bytes as text: core/Common's Unicode checks, then a guess among
-// GB18030, Shift-JIS, Big5, EUC-KR, and Windows-1252 that decodes the whole
-// file and encodes back to the same bytes, then core/Common's single-byte
-// fallbacks. nil only for empty data.
+// The same, with the format met, which is set for a file that gave nil too.
++ (nullable VibeLyrics *)lyricsFromData:(NSData *)data format:(nullable VibeLyricsFormat *)format;
+
+// The bytes as text, from Unicode or an older encoding (AGENTS.md, Text
+// decoding). nil only for empty data.
 + (nullable NSString *)textFromData:(NSData *)data;
 
 @end

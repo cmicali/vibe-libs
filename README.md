@@ -36,7 +36,7 @@ vibe-libs is a collection of audio libraries and UI controls for macOS and iOS. 
 | [media/Metadata](media/Metadata/) | Scans and caches track metadata, finds album art in files and folders, and generates thumbnails. |
 | [media/PlayQueue](media/PlayQueue/) | Manages playback order, shuffle, and repeat. |
 | [media/Playlists](media/Playlists/) | Reads CUE sheets and M3U playlists and writes M3U playlists. |
-| [media/Lyrics](media/Lyrics/) | Parses LRC files and determines which line or word to highlight during playback. |
+| [media/Lyrics](media/Lyrics/) | Parses LRC, YRC, QRC, KRC, LYS, LYL, SRT, WebVTT, TTML, and plain text lyrics, and determines which line or word to highlight during playback. |
 
 ### Waveforms
 

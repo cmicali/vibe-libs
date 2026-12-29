@@ -32,6 +32,13 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
+// How closely lyrics follow the song, from least to most.
+typedef NS_ENUM(NSInteger, VibeLyricsTiming) {
+    VibeLyricsTimingNone,
+    VibeLyricsTimingLines,
+    VibeLyricsTimingWords,
+};
+
 // One line on screen. A line with a time and no text marks a gap.
 @interface VibeLyricsLine : NSObject
 
@@ -63,6 +70,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, readonly) NSArray<VibeLyricsLine *> *lines;
 // YES when the lines have times.
 @property (nonatomic, readonly, getter=isSynced) BOOL synced;
+// Words when any line lights word by word, so an app can choose between two
+// texts of one song.
+@property (nonatomic, readonly) VibeLyricsTiming timing;
 
 // lines are all timed and sorted by time, or all untimed.
 - (instancetype)initWithLines:(NSArray<VibeLyricsLine *> *)lines
