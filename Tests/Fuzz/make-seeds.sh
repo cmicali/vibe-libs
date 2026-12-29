@@ -144,7 +144,7 @@ printf 'C:\\Music\\One.mp3\r\n.\\Two.flac\r\n\r\n..\\..\\Three.m4a\r\n' > "$seed
 iconv -f UTF-8 -t UTF-16 "$seeds/m3u/extended.m3u8" > "$seeds/m3u/utf16.m3u"
 
 # LRC: tags, repeats, word times, a gap, and an offset; plain lyrics; UTF-16;
-# and GB18030.
+# and GB18030. Then each other format the same reader takes, and KOI8-R.
 cat > "$seeds/lrc/synced.lrc" <<'LRC'
 [ti:Seed Song]
 [ar:Seed Artist]
@@ -160,6 +160,30 @@ LRC
 printf 'Plain line one\r\n\r\n[Chorus]\r\nPlain line two\r\n' > "$seeds/lrc/plain.lrc"
 iconv -f UTF-8 -t UTF-16 "$seeds/lrc/synced.lrc" > "$seeds/lrc/utf16.lrc"
 printf '[ti:\xe6\x98\xa5]\n[00:01.00]\xe6\x98\xa5\xe5\xa4\xa9\xe6\x9d\xa5\xe4\xba\x86\n' | iconv -f UTF-8 -t GB18030 > "$seeds/lrc/gb18030.lrc"
+cat > "$seeds/lrc/words.yrc" <<'YRC'
+{"t":0,"c":[{"tx":"Composer: "},{"tx":"Seed Artist"}]}
+[1000,1500](1000,500,0)Come (1500,1000,0)home
+[9000,900](9000,300,0)(Hey) (9300,600,0)you
+YRC
+printf '[ti:Seed]\n[1000,1500]Come (1000,500)home(1500,1000)\n[9000,900]((9000,100)Hey(9100,300))(9400,500)\n' > "$seeds/lrc/words.qrc"
+printf '[4]Come (1000,500)home(1500,1000)\n[7](Hey)(1200,300)\n' > "$seeds/lrc/words.lys"
+printf '[type:LyricifyLines]\n[1000,2000]Come home\n[9000,9500]Again\n' > "$seeds/lrc/lines.lyl"
+printf '<?xml version="1.0" encoding="utf-8"?>\n<QrcInfos><LyricInfo LyricCount="1"><Lyric_1 LyricType="1" LyricContent="[1000,500]a &amp; "b"(1000,500)\n"/></LyricInfo></QrcInfos>\n' > "$seeds/lrc/wrapped.qrc"
+python3 -I - "$seeds/lrc/words.krc" <<'PY'
+import sys, zlib
+key = bytes([64, 71, 97, 119, 94, 50, 116, 71, 81, 54, 49, 45, 206, 210, 110, 105])
+text = "\ufeff[id:$00000000]\r\n[1000,1500]<0,500,0>Come <500,1000,0>home\r\n".encode()
+open(sys.argv[1], "wb").write(b"krc1" + bytes(b ^ key[i % 16] for i, b in enumerate(zlib.compress(text))))
+PY
+printf '1\r\n00:00:01,000 --> 00:00:02,000\r\n<i>Come</i> home\r\n\r\n2\r\n00:00:09,500 --> 00:00:10,000\r\n{\\an8}Stay\r\n' > "$seeds/lrc/cues.srt"
+printf 'WEBVTT\n\nNOTE seed\n\n00:01.000 --> 00:02.000 align:start\n<v Ann>Come <00:01.500>home &amp; stay\n' > "$seeds/lrc/cues.vtt"
+cat > "$seeds/lrc/words.ttml" <<'TTML'
+<?xml version="1.0" encoding="utf-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div>
+<p begin="1.000" end="2.500"><span begin="1.000" end="1.500">Come</span> <span begin="1.5s" end="00:02.500">home</span><span ttm:role="x-bg"><span begin="2s">(home)</span></span></p>
+</div></body></tt>
+TTML
+printf '[00:01.00]\xf7\xc9\xc8\xcf\xd6\xd5 \xcf\xc4\xc9\xce \xd1 \xce\xc1 \xc4\xcf\xd2\xcf\xc7\xd5\n' > "$seeds/lrc/koi8.lrc"
 
 # DSF, which no encoder here writes, modulated by a script of its own.
 python3 -I "$here/make-dsf-seeds.py" "$seeds" "$work/cover.jpg"

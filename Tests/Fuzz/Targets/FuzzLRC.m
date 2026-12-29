@@ -1,4 +1,4 @@
-// An LRC file's bytes as an app reads a song's lyrics
+// A lyrics file's bytes, in any format, as an app reads a song's lyrics
 // (+[VibeLyricsReader lyricsFromData:]), then every time a view asks of each
 // line and word.
 

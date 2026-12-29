@@ -128,7 +128,7 @@ vibe-libs/
 │   ├── PlayQueue ●      play order, shuffle, repeat, and what follows a track's end, over
 │   │                    opaque entries of the app's own
 │   ├── Playlists ●      CUE sheets, also embedded in FLAC, and M3U, read and written as records
-│   ├── Lyrics           LRC lyrics read into lines, word times, and tags, and when each lights
+│   ├── Lyrics           lyrics in ten formats read into lines, word times, and tags, and when each lights
 │   └── FolderScan ●     walk folders and links into files and CUE rows, and scan a catalog
 │
 ├── waveform/

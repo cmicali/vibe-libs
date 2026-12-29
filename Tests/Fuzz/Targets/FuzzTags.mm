@@ -1,6 +1,7 @@
 // A scan's read of one file: media/Metadata's parse
 // (+[AudioTrackMetadata metadataWithURL:displayArtData:]), with its tags, its
-// fields, its CoreAudio and dr_flac fallbacks, and its thumbnail encode.
+// fields, its CoreAudio and dr_flac fallbacks, and its thumbnail encode. Then
+// the read of its lyrics.
 // Inputs whose last byte is odd also take the art loader's own read, which
 // opens without properties. Inputs whose byte before the last is odd also
 // take the tag writer: the audio's digest, a write of a field and a removal
@@ -13,6 +14,7 @@
 #import "AudioTrackMetadataInternal.h"
 #import "FuzzInput.h"
 #import "TagLibAudioFile.h"
+#import "VibeTagLyrics.h"
 #import "VibeTagWriter.h"
 
 #include <tdebuglistener.h>
@@ -37,6 +39,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *bytes, size_t size) {
         }
         NSData *display = nil;
         (void)[AudioTrackMetadata metadataWithURL:url displayArtData:&display];
+        (void)VibeTagLibReadLyrics(url.path, 1 << 20);
         if (size && (bytes[size - 1] & 1)) {
             NSData *art = nil;
             // The parse catches what TagLib throws, and so does this read.

@@ -408,8 +408,9 @@ targetTemplates:
       base:
         HEADER_SEARCH_PATHS: ["$(inherited)", "$(VIBE_LIBS_ROOT)/media/Playlists"]
 
-  # LRC lyrics read into lines, word times, and tags. It lists Common for the
-  # text decoding. Nothing here logs.
+  # Lyrics in LRC, YRC, QRC, KRC, LYS, LYL, SRT, WebVTT, TTML, or plain text
+  # read into lines, word times, and tags. It lists Common for the text decoding, and
+  # links libcompression for KRC. Nothing here logs.
   VibeLibsLyrics:
     templates: [VibeLibsCommon]
     sources:
@@ -418,6 +419,7 @@ targetTemplates:
     settings:
       base:
         HEADER_SEARCH_PATHS: ["$(inherited)", "$(VIBE_LIBS_ROOT)/media/Lyrics"]
+        OTHER_LDFLAGS: ["$(inherited)", "-lcompression"]
 
   # The folder walk: a file, a folder, or a playlist file into entries, with
   # CUE sheets beside the files and inside a large FLAC. It lists AudioTypes

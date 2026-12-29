@@ -2,7 +2,7 @@
 
 TagLib's fields and embedded art bytes, read and written. It depends on `third_party/taglib`, on `audio/AudioTypes` for the format names, and on `core/Common` for the log macros. It holds `TagLibAudioFile`, the TagLib wrapper, in Objective-C++, and `VibeTagWriter`, the in-place write of a file's fields and cover (Writing, below). `NSString+CPPStrings`, which `media/Metadata` shares, turns TagLib's UTF-8 into a string with its embedded NULs kept. It reads no app's settings, strings, or types.
 
-`media/Metadata`'s parse is its one reader. It reads the title, the artist, the audio properties, and every tag field from the wrapper's `TagLib::File` (`media/Metadata/AGENTS.md`, The tag fields). What it does with them, the cache, the scan, and the artwork, is `media/Metadata/AGENTS.md`.
+`media/Metadata`'s parse reads every field but the lyrics, which an app reads for itself (Lyrics, below). The parse reads the title, the artist, the audio properties, and every tag field from the wrapper's `TagLib::File` (`media/Metadata/AGENTS.md`, The tag fields). What it does with them, the cache, the scan, and the artwork, is `media/Metadata/AGENTS.md`.
 
 ## How an app uses it
 
@@ -37,6 +37,15 @@ Without `readProperties`, no audio properties are parsed. The art read never use
 `VibeRangedStream` fetches 64 KiB blocks, one request per run of missing blocks, and keeps them for the stream's life. The first read fetches up to 384 KiB, so nearby art costs no second request. Later requests follow the parser's reads. A tail read can therefore fetch the file's end alone. A server must honor ranges, or the reader the app passes must skip to the offset itself.
 
 **TRAP: a failed or short fetch throws.** The parse's `try` turns it into a failed parse. Returning short would let TagLib build a tag from bytes that were never read.
+
+## Lyrics
+
+**`VibeTagLibReadLyrics` answers the bytes of each lyrics text a file's tags hold**, for `media/Lyrics`' reader, which this piece does not take. A tag's text can hold LRC, or any other format, so the bytes are handed over unread. The list is empty when the file has none, and nil when no parser takes the file. A text over the caller's limit is left out. It reads a local file, and blocks.
+
+The order is `SYLT` frames, `SYNCEDLYRICS`, `USLT` frames or `LYRICS`, then `UNSYNCEDLYRICS`. An M4A's `©lyr` is TagLib's `LYRICS`. An app takes the first one with line times, or else the first that reads.
+
+- **A `SYLT` frame comes as LRC**, with a word time before each syllable. An entry's line break starts or ends a line. A frame with no line break has a line in each entry. Chords and other content types are left out, and so are times in MPEG frames.
+- **TRAP: a `USLT` frame marked Latin-1 often holds another encoding**, the writer's system's. TagLib's property would turn those bytes into Latin-1 letters. So such a frame's own bytes are answered, and the lyrics reader finds their encoding.
 
 ## The debug listener
 
