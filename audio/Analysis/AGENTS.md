@@ -30,7 +30,7 @@ The weights were fitted as a softmax over each track's candidates, on all seven 
 
 **Held out, the picker beat the old pick on five corpora of seven.** Each corpus was scored by a picker trained on the other six. GiantSteps lost one track, and Candombe lost 2 of 35. It replaced a Gaussian tempo prior and a grid normalization exponent, which were tuned on GiantSteps and read most music below 100 BPM at double.
 
-**The candidates bound the accuracy.** The true tempo is among them for 96.6% of GiantSteps, 85.6% of GTZAN, and 78.1% of Ballroom. Most of Ballroom's misses are quicksteps above 200 BPM and waltzes in 3/4.
+**The choice costs more than the candidates.** The true tempo is among them for 89.1% of GTZAN and 86.4% of Ballroom, and the picker finds 70.9% and 64.0%. Most of Ballroom's missing candidates are quicksteps above 200 BPM and waltzes in 3/4.
 
 The summation order and the double accumulators are **accuracy-bearing**. Changing them changes results.
 
@@ -54,7 +54,7 @@ Scored with Vibe's `validate-tempo-precision.py`, on generated tracks of 5 to 8 
 
 **`VibeBeatGridAnalyzer` streams like the others, and feeds an `AudioBPMAnalyzer` of its own.** So its tempo is exactly the tempo analyzer's for the same samples. An app that runs both runs the tempo twice, about a tenth of a decode. Beside it, the grid keeps two envelopes a millisecond apart: the energy from 2 to 8 kHz, through a high-pass and a low-pass in series, and below 150 Hz, through a fourth-order low-pass. Each sample runs the filters on its own, in order, so the block sizes never reach a result, though the grid runs behind no framer. The envelopes take two floats a millisecond, about 29 MB an hour, until `finish`.
 
-**At `finish` it fits one line through the high band's attacks at the tempo's beats.** An attack is the rise of the band's level in dB, over a 4 ms average, weighted by its loudness. Each beat's onset is its strongest attack near the line, to a fraction of a millisecond. The weakest 40% are left out, the line is fitted by weighted least squares, and onsets that miss it by more than four median misses and 2 ms are dropped. The first round searches 0.15 of a beat each way, within 20 s of the track's middle, where the tempo analyzer found its phase. The tempo analyzer can be 0.15 BPM off, and over six minutes that is most of a beat, so a first round over the whole track chases the wrong onsets. Then 60 s, then the whole track, a tenth of a beat each way.
+**At `finish` it fits one line through the high band's attacks at the tempo's beats.** An attack is the rise of the band's level in dB, over a 4 ms average, weighted by its loudness. Each beat's onset is its strongest attack near the line, to a fraction of a millisecond. The weakest 40% are left out, the line is fitted by weighted least squares, and onsets that miss it by more than four median misses and 2 ms are dropped. The first round searches 0.15 of a beat each way, within 20 s of the track's middle, where the tempo analyzer found its phase. Where the tempo analyzer's whole-track fit was refused, its tempo can be 0.15 BPM off. Over six minutes that is most of a beat, and a first round over the whole track chases the wrong onsets. Then 60 s, then the whole track, a tenth of a beat each way.
 
 **Then the low band decides beat or offbeat.** A line through a steady hat fits as well as one through the kick. So the grid compares the low band's attacks on its beats with those half a beat on, and moves half a beat when the other side is 1.5 times stronger. The kick's body peaks late, so each beat's window runs from an eighth of a beat before it to a quarter after. **At that margin it rarely fires on the corpora**: with it off, they score the same. It does put a click track with loud offbeat hats back on the kick. A rule over both bands and the tempo analyzer's offbeat cut the half-beat misses left on the corpora, and moved dance tracks onto their open hats, so it was left out (Measured worse).
 
@@ -120,17 +120,7 @@ The gain is in minor keys. GiantSteps' major keys went from 51.9 to 47.4, over 4
 
 **The fold is at the track's own tuning.** A detuned track's notes land between the semitones, where bins weigh little or nothing. `finish` finds the spectrum's peaks, which stand 1.5 times above the median around them. `tuningCents` is the weighted circular mean of their offsets from equal temperament. It is circular because 50 cents sharp of one semitone is 50 flat of the next. At 10 cents or more, `finish` moves every semitone by that much. Nearer than that, the track is read as in tune. When the peaks don't agree, `tuningCents` is 0. The settings were chosen on half of GiantSteps, by a hash of each file's name.
 
-| Detuned by | GiantSteps, held-out half: before | After | GTZAN: before | After |
-| --- | --- | --- | --- | --- |
-| 0 cents | 64.0 | 64.0 | 63.1 | 65.5 |
-| +20 | 61.1 | 64.9 | 52.9 | 61.3 |
-| −20 | 62.9 | 63.5 | 61.0 | 64.6 |
-| +30 | 52.5 | 64.4 | 41.6 | 57.7 |
-| −30 | 58.6 | 62.1 | 56.4 | 62.4 |
-| +45 | 19.7 | 58.3 | 18.4 | 42.7 |
-| −45 | 28.7 | 50.1 | 37.2 | 52.4 |
-
-These are weighted scores, from before the note weights. GTZAN's gain at 0 cents is 2.3 points, with a 95% interval of 0.9 to 3.9. About one track in six of GiantSteps is 10 cents off or more as released. Near ±50 cents a track that was already off crosses into the next key, which no correction can tell.
+Before the note weights were added, GiantSteps' held-out half played 30 cents sharp went from 52.5 to 64.4 weighted, and 30 flat from 58.6 to 62.1. At +45 it went from 19.7 to 58.3, and at −45 from 28.7 to 50.1. As released it stayed at 64.0. Near ±50 cents a track that was already off crosses into the next key, which no correction can tell.
 
 ## Cost
 
@@ -232,7 +222,7 @@ For key: narrowing the chroma band; restricting to spectral peaks, since the run
 
 **Key, spectral whitening.** Each frame's spectrum was divided by its own envelope before the fold, over windows of half an octave to two, at full and half strength. Held out, the full division lost 10 to 12 points on GiantSteps and GTZAN, and the half lost 4 and 7. With the note weights fitted on the whitened spectra, the best setting was still 1.4 points behind the weights alone. Whitening raises the noise between the notes along with them.
 
-**The mean offset of every bin can't measure tuning.** An earlier `tuningCents` averaged every voting bin, and never left ±7 cents over GiantSteps, even with the files played 45 cents sharp. Broadband energy sits evenly around each semitone and pulls that mean to 0. It led this doc to say that tuning correction was not worth building. Only the peaks show the tuning.
+**The mean offset of every bin can't measure tuning.** It never left ±7 cents over GiantSteps, even with the files played 45 cents sharp. Broadband energy sits evenly around each semitone and pulls that mean to 0. Only the peaks show the tuning.
 
 ## Tests
 

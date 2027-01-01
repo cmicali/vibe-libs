@@ -37,10 +37,6 @@ NS_ASSUME_NONNULL_BEGIN
 // tuning. finish corrects for it.
 @property (readonly) double tuningCents;
 
-// Valid after finish, for fitting the weights: each note's summed energy, six
-// octaves from A1, each from its C to its B by pitch class.
-@property (readonly) NSArray<NSNumber *> *noteEnergies;
-
 @end
 
 NS_ASSUME_NONNULL_END

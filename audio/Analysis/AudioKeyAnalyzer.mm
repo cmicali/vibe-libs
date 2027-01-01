@@ -16,7 +16,7 @@
 static const int kLowestNote = 33;  // A1, 55 Hz
 static const int kOctaves = 6;
 static const double kMinBandHz = 55.0;
-static const double kMaxBandHz = 3520.0;
+static const double kMaxBandHz = kMinBandHz * (1 << kOctaves);
 
 // A bin only votes when it sits within this many cents of a semitone center.
 // The complement is FFT leakage and inharmonic content, which would smear the
@@ -36,9 +36,9 @@ static const double kTuningMinAgreement = 0.2;
 // A track nearer than this to equal temperament is read as in tune.
 static const double kTuningMinCents = 10.0;
 
-// Half a semitone, as a ratio: how far the outermost notes reach past their
-// centers, and the most a track can be out of tune.
-static const double kHalfSemitone = 1.0293022366434921;
+// How far the band's edges reach past the outermost notes: half a semitone for
+// the note itself, and half for the most a track can be out of tune.
+static const double kSemitone = 1.0594630943592953;
 
 // Below this much accumulated audio the chroma is a handful of frames and one
 // sustained chord can pass for a key.
@@ -93,7 +93,8 @@ static double VibeChromaCorrelation(const double *chroma, const double *profile,
 // the mean note's. The same note is different evidence in the bass and two
 // octaves up, which one chroma for all octaves loses. The correlation weighs 1.
 // Fitted by Vibe's fit-key-weights.py on half of GiantSteps, half of GTZAN, and
-// plain chords (this piece's AGENTS.md).
+// plain chords (this piece's AGENTS.md). That script repeats the two profiles,
+// kHarmonicWeight, and kMinCorrelation. Change them in both, and fit again.
 static const double kNoteWeights[2][kOctaves][12] = {
     {
         {0.0727, -0.0380, 0.0059, -0.0077, 0.0196, 0.0158, -0.0062, 0.0184, -0.0029, -0.0358, -0.0215, -0.0203},
@@ -157,7 +158,6 @@ static double VibeNoteWeight(double hz, int *note) {
 
     // The band's spectrum, summed over the track, each frame scaled to one vote.
     std::vector<double> _spectrum;
-    double _tuningCents;
     double _notes[kOctaves][12];  // by octave from A1, and pitch class from C
     NSUInteger _framesAccumulated;
 }
@@ -189,11 +189,9 @@ static double VibeNoteWeight(double hz, int *note) {
 
         const double binHz = sampleRate / (double)_frameSize;
         // Keep absolute FFT bin indices, but omit the unused high frequencies.
-        // Both edges leave room for a track half a semitone out of tune.
-        const double reach = kHalfSemitone * kHalfSemitone;
         const NSUInteger end = (NSUInteger)std::min((double)(_frameSize / 2),
-                                                    std::ceil(kMaxBandHz * reach / binHz) + 1);
-        _bandFirst = std::max((NSUInteger)1, (NSUInteger)std::floor(kMinBandHz / reach / binHz));
+                                                    std::ceil(kMaxBandHz * kSemitone / binHz) + 1);
+        _bandFirst = std::max((NSUInteger)1, (NSUInteger)std::floor(kMinBandHz / kSemitone / binHz));
         if (end <= _bandFirst) {
             return self; // a rate too low to hold the band
         }
@@ -215,11 +213,8 @@ static double VibeNoteWeight(double hz, int *note) {
     }
 }
 
-- (double)tuningCents {
-    return _tuningCents;
-}
-
-- (NSArray<NSNumber *> *)noteEnergies {
+#if DEBUG
+- (NSArray<NSNumber *> *)debugNoteEnergies {
     NSMutableArray<NSNumber *> *energies = [NSMutableArray array];
     for (const auto &octave : _notes) {
         for (double energy : octave) {
@@ -228,6 +223,7 @@ static double VibeNoteWeight(double hz, int *note) {
     }
     return energies;
 }
+#endif
 
 - (void)appendMonoSamples:(const float *)samples frameCount:(NSUInteger)frameCount {
     if (!_dftSetup || _bandCount == 0 || frameCount == 0) {

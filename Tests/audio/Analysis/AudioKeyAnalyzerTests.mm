@@ -4,7 +4,7 @@
 //
 
 #import <XCTest/XCTest.h>
-#import "AudioKeyAnalyzer.h"
+#import "AudioKeyAnalyzer+Debug.h"
 #include <algorithm>
 #include <vector>
 #include <cmath>
@@ -27,15 +27,20 @@ static std::vector<float> VibeTestAMinorChord(double seconds) {
 }
 
 static VibeMusicalKey VibeTestAnalyzeKey(const std::vector<float> &audio,
-                                         const std::vector<size_t> &chunks) {
-    AudioKeyAnalyzer *analyzer = [[AudioKeyAnalyzer alloc] initWithSampleRate:kTestSampleRate];
+                                         const std::vector<size_t> &chunks,
+                                         double rate = kTestSampleRate, double *tuningCents = nullptr) {
+    AudioKeyAnalyzer *analyzer = [[AudioKeyAnalyzer alloc] initWithSampleRate:rate];
     size_t offset = 0, index = 0;
     while (offset < audio.size()) {
         size_t take = std::min(chunks[index++ % chunks.size()], audio.size() - offset);
         [analyzer appendMonoSamples:audio.data() + offset frameCount:take];
         offset += take;
     }
-    return [analyzer finish];
+    const VibeMusicalKey key = [analyzer finish];
+    if (tuningCents) {
+        *tuningCents = analyzer.tuningCents;
+    }
+    return key;
 }
 
 static std::vector<float> VibeTestChromaticFloor(double seconds) {
@@ -130,13 +135,10 @@ static std::vector<float> VibeTestChromaticFloor(double seconds) {
     }
     for (double cents : {-45.0, -30.0, -15.0, 0.0, 15.0, 30.0, 45.0}) {
         for (size_t chunk : {audio.size(), (size_t)4096, (size_t)32769, (size_t)7001}) {
-            AudioKeyAnalyzer *analyzer = [[AudioKeyAnalyzer alloc]
-                    initWithSampleRate:kTestSampleRate * std::exp2(cents / 1200)];
-            for (size_t at = 0; at < audio.size(); at += chunk) {
-                [analyzer appendMonoSamples:audio.data() + at frameCount:std::min(chunk, audio.size() - at)];
-            }
-            XCTAssertEqual([analyzer finish], VibeMusicalKeyMake(9, 1), @"%g cents, chunk %zu", cents, chunk);
-            XCTAssertEqualWithAccuracy(analyzer.tuningCents, cents, 2, @"chunk %zu", chunk);
+            double tuning = 0;
+            XCTAssertEqual(VibeTestAnalyzeKey(audio, {chunk}, kTestSampleRate * std::exp2(cents / 1200), &tuning),
+                           VibeMusicalKeyMake(9, 1), @"%g cents, chunk %zu", cents, chunk);
+            XCTAssertEqualWithAccuracy(tuning, cents, 2, @"chunk %zu", chunk);
         }
     }
 }
@@ -147,10 +149,21 @@ static std::vector<float> VibeTestChromaticFloor(double seconds) {
     for (float &sample : audio) {
         sample = 0.5 * (drand48() - 0.5);
     }
+    double tuning = 1;
+    VibeTestAnalyzeKey(audio, {audio.size()}, kTestSampleRate, &tuning);
+    XCTAssertEqual(tuning, 0);
+}
+
+// Vibe's fit-key-weights.py reads the notes in this order.
+- (void)testNoteEnergiesRunByOctaveFromA1ThenPitchClassFromC {
+    std::vector<float> audio = VibeTestAMinorChord(20.0);
     AudioKeyAnalyzer *analyzer = [[AudioKeyAnalyzer alloc] initWithSampleRate:kTestSampleRate];
     [analyzer appendMonoSamples:audio.data() frameCount:audio.size()];
     [analyzer finish];
-    XCTAssertEqual(analyzer.tuningCents, 0);
+    NSArray<NSNumber *> *energies = analyzer.debugNoteEnergies;
+    XCTAssertEqual(energies.count, 72u);
+    NSNumber *loudest = [energies valueForKeyPath:@"@max.self"];
+    XCTAssertEqual([energies indexOfObject:loudest], 2u * 12 + 9); // A3
 }
 
 - (void)testUnalignedInputMatchesAlignedInput {

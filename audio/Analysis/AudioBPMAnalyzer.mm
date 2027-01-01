@@ -153,7 +153,7 @@ struct VibeTempoLine {
 // Fits the line's lag and phase to the envelope within `reach` samples of its
 // middle. It leaves the line alone when the beats there don't keep to one tempo,
 // or when too few of them sound to tell.
-static bool VibeFitTempoLine(const std::vector<float> &env, double fps, double reach, VibeTempoLine *line) {
+static void VibeFitTempoLine(const std::vector<float> &env, double fps, double reach, VibeTempoLine *line) {
     const double middle = env.size() / 2.0;
     const double from = std::max(0.0, middle - reach), to = std::min((double)env.size() - 2, middle + reach);
     const double L = line->lag;
@@ -182,13 +182,15 @@ static bool VibeFitTempoLine(const std::vector<float> &env, double fps, double r
         // The center of the onset's own peak: the sums above half its height.
         double weight = 0, moment = 0;
         const double half = sums[best] / 2;
-        for (size_t i = best; i < sums.size() && sums[i] > half; i++) {
+        auto add = [&](size_t i) {
             weight += sums[i] - half;
             moment += (sums[i] - half) * i;
+        };
+        for (size_t i = best; i < sums.size() && sums[i] > half; i++) {
+            add(i);
         }
         for (size_t i = best; i-- > 0 && sums[i] > half;) {
-            weight += sums[i] - half;
-            moment += (sums[i] - half) * i;
+            add(i);
         }
         if (weight > 0) {
             groups.push_back({k + (kWidenGroupBeats - 1) / 2.0, (moment / weight - steps) * 0.25, sums[best]});
@@ -197,7 +199,7 @@ static bool VibeFitTempoLine(const std::vector<float> &env, double fps, double r
     std::sort(groups.begin(), groups.end(), [](const Group &a, const Group &b) { return a.strength > b.strength; });
     groups.resize((size_t)std::ceil(groups.size() * (1 - kWidenWeakestShare)));
     if (groups.size() < kWidenMinimumGroups) {
-        return false;
+        return;
     }
     double a = 0, b = 0;
     std::vector<double> misses;
@@ -209,7 +211,7 @@ static bool VibeFitTempoLine(const std::vector<float> &env, double fps, double r
         }
         const double spread = n * sxx - sx * sx;
         if (n < kWidenMinimumGroups || spread <= 0) {
-            return false;
+            return;
         }
         b = (n * sxy - sx * sy) / spread;
         a = (sy - b * sx) / n;
@@ -230,10 +232,20 @@ static bool VibeFitTempoLine(const std::vector<float> &env, double fps, double r
     const double tolerance = kWidenToleranceSeconds * fps;
     const size_t inPhase = std::count_if(misses.begin(), misses.end(), [&](double m) { return m <= tolerance; });
     if (inPhase < kWidenShareInPhase * misses.size()) {
-        return false;
+        return;
     }
     *line = {L + b, line->phase + a, to - from};
-    return true;
+}
+
+// The line fitted over each wider window in turn, up to the whole track.
+static VibeTempoLine VibeWidenedTempoLine(const std::vector<float> &env, double fps, VibeTempoLine line) {
+    for (double reach : kWidenReaches) {
+        VibeFitTempoLine(env, fps, reach * fps, &line);
+        if (reach * fps >= env.size() / 2.0) {
+            break;
+        }
+    }
+    return line;
 }
 
 // The whole or half BPM beside `bpm`, when the beats can't tell them apart over
@@ -598,13 +610,8 @@ static const double kRankedTempoSpacing = 0.04;
         double lag = [self refinedLag:candidate.lag withExactEnvelope:envExact winLength:winLen];
         double bpm = 60.0 * fps / lag;
         if (n > winLen) {
-            VibeTempoLine line = {lag, (double)((n - winLen) / 2 + candidate.phase), (double)winLen};
-            for (double reach : kWidenReaches) {
-                VibeFitTempoLine(detrended, fps, reach * fps, &line);
-                if (reach * fps >= n / 2.0) {
-                    break;
-                }
-            }
+            const VibeTempoLine line = VibeWidenedTempoLine(detrended, fps,
+                    {lag, (double)((n - winLen) / 2 + candidate.phase), (double)winLen});
             lag = line.lag;
             bpm = VibeSnappedBPM(60.0 * fps / lag, line.span / fps);
         }

@@ -29,8 +29,9 @@ static const size_t kSmoothingSteps = 4;
 // beat, as a share of the period. Each round reads the beats within a reach of
 // the track's middle, or every beat for a reach of 0.
 //
-// The tempo analyzer found its phase on the middle of the track, and its
-// tempo can be 0.15 BPM off. Carried over six minutes, that is most of a beat.
+// The tempo analyzer found its phase on the middle of the track. Where its own
+// whole-track fit was refused, its tempo can be 0.15 BPM off. Carried over six
+// minutes, that is most of a beat.
 // So the first round searches near the middle alone, where the phase holds.
 // Its tempo is then close enough to carry to the whole track. It searches
 // 0.15 of a beat each way, which covers the phase's error, and stops short of
