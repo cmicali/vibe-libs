@@ -59,6 +59,25 @@ static std::vector<float> VibeTestChromaticFloor(double seconds) {
     XCTAssertEqual(VibeTestAnalyzeKey(audio, {65536}), VibeMusicalKeyMake(9, 1)); // A minor
 }
 
+// The note weights are one set for every tonic, so each key must read alike.
+- (void)testEveryTriadReadsAsItsKey {
+    for (int tonic = 0; tonic < 12; tonic++) {
+        for (int minor = 0; minor <= 1; minor++) {
+            const double root = 130.81 * std::exp2(tonic / 12.0);
+            const double third = root * std::exp2((minor ? 3 : 4) / 12.0), fifth = root * std::exp2(7 / 12.0);
+            std::vector<float> audio((size_t)(kTestSampleRate * 8));
+            for (size_t i = 0; i < audio.size(); i++) {
+                const double t = 2 * M_PI * i / kTestSampleRate;
+                for (int harmonic = 1; harmonic <= 4; harmonic++) {
+                    audio[i] += 0.1 / harmonic * (std::sin(t * root * harmonic) + std::sin(t * third * harmonic)
+                                                  + std::sin(t * fifth * harmonic) + std::sin(t * root / 2 * harmonic));
+                }
+            }
+            XCTAssertEqual(VibeTestAnalyzeKey(audio, {65536}), VibeMusicalKeyMake(tonic, minor), @"%d %d", tonic, minor);
+        }
+    }
+}
+
 - (void)testMinorThirdAgainstTheRootsFifthHarmonic {
     // A weak A minor triad above a chromatic floor. The fifth harmonic
     // of the bass falls close to C sharp, the competing major third.

@@ -85,23 +85,28 @@ Each of the last three is a mean over the track's beats at each place, as a shar
 
 ## Key
 
-A chromagram over FFT frames of about 0.75 s folds each bin's magnitude onto its nearest semitone's pitch class, within 55–3520 Hz. Each frame is normalized to one vote. At the end it is correlated against the 24 rotations of Sha'ath's EDM-tuned major and minor profiles. Below a correlation gate it returns `VibeMusicalKeyNone`.
+Each FFT frame of about 0.75 s is normalized to one vote and summed into one spectrum of the track. Frames are **never log-compressed**. Compressing raw magnitudes squashes loud passages harder than quiet ones. At the end the spectrum is folded onto the 72 notes from A1 to G sharp 7, each bin onto its nearest semitone. A key's score has two parts:
 
-Three constants carry the accuracy, all swept on GiantSteps:
+- **The profile correlation**: the 12-bin chroma against the key's rotation of Sha'ath's EDM-tuned major or minor profile. `kHarmonicWeight` (0.5) credits each pitch class to the fundamentals it could be a *harmonic of*: the note a fifth below, its 3rd harmonic, and a major third below, its 5th. Without it every note makes its own major third, and the chroma drifts major.
+- **The note weights** (`kNoteWeights`): one for each note by mode, octave, and interval above the tonic, on the square root of the note's share of the energy. Correlation finds a *scale*, not its tonic, and the relative, dominant, and subdominant keys share most of a scale. The same note says different things in the bass and two octaves up.
 
-- **`kHarmonicWeight`** (0.5) is worth 8 MIREX points on its own. It credits each peak to the fundamentals it could be a *harmonic of*: the note a fifth below, its 3rd harmonic, and a major third below, its 5th. Without it every note makes its own major third, and the chroma drifts major.
-- **`kBassTonicWeight`** (0.15). A second chroma over the bass band (`kBassMaxHz`, 250 Hz) votes on which note the bassline treats as the root. It *supplements* the full-range chroma. Band-limiting the whole chroma measured far worse.
-- **`kModeThirdWeight`** (0.45) scores the minor third against the major third. In a bare 12-bin correlation, the interval that defines the mode is one bin among twelve.
+**The confidence gate stays on the correlation alone.** It answers whether the track is tonal at all, which the weights cannot. Below it the answer is `VibeMusicalKeyNone`.
 
-The last two exist because profile correlation finds a *scale*, not a tonal center. The relative, dominant, and subdominant keys share many scale notes. Those confusions dominated the errors. The scoring is additive over a correlation in [-1, 1]. **The confidence gate stays on the correlation alone.** It answers whether the track is tonal at all, which the other two terms cannot.
+**The weights are fitted by Vibe's `scripts/analysis/fit-key-weights.py`**, on half of GiantSteps and half of GTZAN. They took the place of three hand-set terms: the bass chroma's vote for the tonic, the balance of the thirds, and a correction for weak patterns that leaned major. With the weights fitted, none of the three added anything. Three choices in the fit matter:
 
-**A weak, steady pitch pattern leans major, and one correction answers it.** On tracks with a nearly flat chroma, the scoring answered major too often. Contrast is the distance of the track's mean chroma from flat. Below `kLowContrastLimit` (0.07), a major key gives up score in proportion to its tonic's share of the pattern, up to `kMajorTonicWeight` (0.2) at zero contrast. The correction stays out when the frames spread `kSteadyFramesLimit` (0.07) or more around their mean, because chords that move also average flat, and there the major answer is sound. It runs only when the first answer is major, and it never turns an answer into no answer. The limits were chosen on development splits of GiantSteps and GTZAN. Nearby values score about the same.
+- **Both corpora.** Fitted on GiantSteps alone, GTZAN lost 2.9 points. Fitted on GTZAN alone, GiantSteps lost 4.1.
+- **Half-balanced modes.** Both corpora lean minor. Left alone, the weights learned that and took 6 points off GTZAN's major keys.
+- **Plain chords take a tenth of the fit.** Music never puts all its energy in a few notes. Without them, 64 of 216 bare triads came out wrong, where the old scoring read every one.
 
-**The correction costs some major keys.** Over 837 GTZAN clips it fixes 16 answers and breaks 5. All 5 are major, and 15 of the 16 are minor. It can still take a major key for its relative or parallel minor.
+| Held out | Files | Before | After | Change, with its 95% interval |
+| --- | --- | --- | --- | --- |
+| GiantSteps, weighted | 313 | 64.0 | 66.4 | +2.4, −1.0 to +5.9 |
+| GTZAN, weighted | 394 | 62.6 | 66.0 | +3.4, +0.2 to +6.5 |
+| Both | 707 | 63.2 | 66.2 | +3.0, +0.6 to +5.3 |
 
-Frames are normalized to one vote and **never log-compressed**. Compressing raw magnitudes squashes loud passages harder than quiet ones.
+The gain is in minor keys. GiantSteps' major keys went from 51.9 to 47.4, over 43 files, and GTZAN's from 68.8 to 66.5, over 164.
 
-**A track out of tune is folded again at its own tuning.** A detuned track's notes land between the semitones, where bins weigh little or nothing. The analyzer keeps one running spectrum of the band, and one of the bass, each frame scaled by the vote its chroma cast. `finish` finds the spectrum's peaks, which stand 1.5 times above the median around them. `tuningCents` is the weighted circular mean of their offsets from equal temperament. It is circular because 50 cents sharp of one semitone is 50 flat of the next. At 10 cents or more, `finish` folds the running spectra onto the chroma again at that tuning. Nearer than that, or when the peaks don't agree, it reads 0 or is left alone, and the answer is exactly the streamed chroma's. The settings were chosen on half of GiantSteps, by a hash of each file's name.
+**The fold is at the track's own tuning.** A detuned track's notes land between the semitones, where bins weigh little or nothing. `finish` finds the spectrum's peaks, which stand 1.5 times above the median around them. `tuningCents` is the weighted circular mean of their offsets from equal temperament. It is circular because 50 cents sharp of one semitone is 50 flat of the next. At 10 cents or more, `finish` moves every semitone by that much. Nearer than that, the track is read as in tune. When the peaks don't agree, `tuningCents` is 0. The settings were chosen on half of GiantSteps, by a hash of each file's name.
 
 | Detuned by | GiantSteps, held-out half: before | After | GTZAN: before | After |
 | --- | --- | --- | --- | --- |
@@ -113,7 +118,7 @@ Frames are normalized to one vote and **never log-compressed**. Compressing raw 
 | +45 | 19.7 | 58.3 | 18.4 | 42.7 |
 | −45 | 28.7 | 50.1 | 37.2 | 52.4 |
 
-These are weighted scores. GTZAN's gain at 0 cents is 2.3 points, with a 95% interval of 0.9 to 3.9. About one track in six of GiantSteps is 10 cents off or more as released. Near ±50 cents a track that was already off crosses into the next key, which no correction can tell.
+These are weighted scores, from before the note weights. GTZAN's gain at 0 cents is 2.3 points, with a 95% interval of 0.9 to 3.9. About one track in six of GiantSteps is 10 cents off or more as released. Near ±50 cents a track that was already off crosses into the next key, which no correction can tell.
 
 ## Cost
 
@@ -121,11 +126,12 @@ Both analyzers together run at roughly 6,000x realtime in Release, about a fifth
 
 At 44.1 kHz, the FFT rates are about 86 1024-point transforms per second for tempo and 2.7 32768-point transforms for key. Cheaper means fewer or smaller frames. **The tempo analyzer decimates a file at 88.2 kHz or more by a power of two first.** It runs a windowed-sinc FIR through `vDSP_desamp` and carries its history across appends, since its frame and hop are in samples. At 96 kHz that halves its cost with Accuracy1 unchanged. 44.1 and 48 kHz files take no filter and no copy.
 
-Four measured rules hold the current floor:
+Five measured rules hold the current floor:
 
 - **The spectral reductions go through vDSP.** A per-sample branch does not predict, and a single accumulator serializes on float-add latency.
-- **Touch only the band that votes.** The key's chroma band is a sixth of its spectrum, and the magnitude and fold passes run over it alone.
-- **A scatter becomes a run.** Within the band each semitone's bins are contiguous, so the chroma fold is one reduction per semitone. The phase comb is swept **a beat at a time rather than a phase at a time**. One vDSP add per beat scores every phase at once.
+- **Touch only the band that votes.** The key's band is a sixth of its spectrum, and every pass after the FFT runs over it alone.
+- **The key folds its spectrum once, at the end.** A frame costs one dot product for its vote and one sum into the track's spectrum.
+- **A scatter becomes a run.** The phase comb is swept **a beat at a time rather than a phase at a time**. One vDSP add per beat scores every phase at once.
 - **`vDSP_DFT` is not a drop-in win over `vDSP_fft_zrip`.** It takes a third off the key's 32768-point frames and *loses* on tempo's 1024-point ones. Microbenchmarks mislead here. Measure a real decode.
 
 **Decimating for the key analyzer would not make it cheaper**, despite its 3520 Hz ceiling. Even a short FIR runs on every sample. It would cost more than the whole analyzer, which pays for its big FFT only 2.7 times a second.
@@ -156,7 +162,7 @@ Tempo scores the MIREX metrics: Accuracy1 within 4%, and Accuracy2, which forgiv
 | GuitarSet | 360 | 70.3% | 83.3% |
 | Candombe | 35 | 97.1% | 100.0% |
 
-These are scored on the corpora the picker was fitted on. Held out, the same fit scored 84.4% on GiantSteps, 69.7% on GTZAN, 80.3% on Groove, 62.6% on Ballroom, 90.3% on BRID, 66.1% on GuitarSet, and 97.1% on Candombe. The key baseline is **64.3% weighted and 57.9% exact** over GiantSteps' 604 files. `validate-key.py --detune` scores it with every file played sharp or flat.
+These are scored on the corpora the picker was fitted on. Held out, the same fit scored 84.4% on GiantSteps, 69.7% on GTZAN, 80.3% on Groove, 62.6% on Ballroom, 90.3% on BRID, 66.1% on GuitarSet, and 97.1% on Candombe. The key baseline is **67.5% weighted and 61.3% exact** over GiantSteps' 604 files, and 69.2% and 63.2% over the 837 GTZAN clips with a key. Half of each fitted the note weights, and `--half score` scores the other half. `validate-key.py --detune` scores it with every file played sharp or flat.
 
 **The beat grid is scored with Vibe's `scripts/analysis/validate-beats.py`**, on the five corpora with marked beats. Of the three grids, it scores the one within 4% of the marked beats' tempo. A file with none that close is an octave miss, which is the tempo's error, not the grid's. Each file is on the beat, a quarter off, or half off, by the median distance of its marked beats from the grid's. The F-measure pairs beats within 70 ms, and keeps the first 5 s, which the field's usual score drops. The bias is the median offset of the files on the beat, marked minus grid. Groove's beats are its drummers' click, so its bias and spread are exact. The others were tapped, and good to 10 or 20 ms.
 
@@ -207,6 +213,8 @@ For the envelope: a 512-sample frame lost 5 points on Ballroom and 10 on BRID. A
 For the picker: lowering `kMinConfidence` to 1.15 or to nothing gained 0.1 points. Weighting each corpus equally in the fit cost GiantSteps 7 points held out. Every feature times tempo gained less than the four kept. A picker with one hidden layer of 8 units scored 4 points worse held out, averaged over the corpora. A kick test gained too little. It took the power below 110 Hz per hop, and gave the picker the share of each grid's beats and half-beats where that power rises 7 dB and dips again. Held out, it gained 12 tracks of 3,212, most of them on Groove, and lost 3 on GTZAN. That does not pay for a second envelope and three thresholds.
 
 For key: narrowing the chroma band; restricting to spectral peaks, since the run-at-a-time fold cannot express a per-bin test; log-compressing the chroma at any strength; the Krumhansl-Kessler, Temperley, and flat-diatonic profile pairs; and a vote of short windows that blocked a tonic change, which decided one answer in 1,439 files and cost 2% more instructions.
+
+**Key, spectral whitening.** Each frame's spectrum was divided by its own envelope before the fold, over windows of half an octave to two, at full and half strength. Held out, the full division lost 10 to 12 points on GiantSteps and GTZAN, and the half lost 4 and 7. With the note weights fitted on the whitened spectra, the best setting was still 1.4 points behind the weights alone. Whitening raises the noise between the notes along with them.
 
 **The mean offset of every bin can't measure tuning.** An earlier `tuningCents` averaged every voting bin, and never left ±7 cents over GiantSteps, even with the files played 45 cents sharp. Broadband energy sits evenly around each semitone and pulls that mean to 0. It led this doc to say that tuning correction was not worth building. Only the peaks show the tuning.
 
