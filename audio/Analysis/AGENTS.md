@@ -14,7 +14,7 @@ Tempo, musical key, and the beat grid from mono PCM. It depends on `audio/AudioT
 
 ## Tempo
 
-While streaming it builds a power-spectrum spectral-flux onset envelope over 1024-sample frames at a 512 hop. At the end it runs autocorrelation and a harmonic comb over 60–200 BPM. A time-domain phase comb finds the best-aligned grid of each top candidate and its metrical relatives, over a window of at most 40 seconds. A learned picker chooses among those grids. An interpolated fine pass then polishes the winner's period. Below `kMinConfidence` it returns 0. Noise, speech, and rubato land there.
+While streaming it builds a power-spectrum spectral-flux onset envelope over 1024-sample frames at a 512 hop. At the end it runs autocorrelation and a harmonic comb over 60–200 BPM. A time-domain phase comb finds the best-aligned grid of each top candidate and its metrical relatives, over a window of at most 40 seconds. A learned picker chooses among those grids. An interpolated fine pass then polishes the winner's period. A track longer than 40 seconds has its period fitted again over 80 s, 160 s, and the whole track. Below `kMinConfidence` it returns 0. Noise, speech, and rubato land there.
 
 **`finishRanked` answers every tempo the picker weighed, likeliest first.** An app offers the rest when the first is wrong. Each one gets the fine pass, so an alternative is as precise as the winner. A tempo within 4% of a likelier one is left out, and at most five are kept. The first is what `finish` answers.
 
@@ -33,6 +33,18 @@ The weights were fitted as a softmax over each track's candidates, on all seven 
 **The candidates bound the accuracy.** The true tempo is among them for 96.6% of GiantSteps, 85.6% of GTZAN, and 78.1% of Ballroom. Most of Ballroom's misses are quicksteps above 200 BPM and waltzes in 3/4.
 
 The summation order and the double accumulators are **accuracy-bearing**. Changing them changes results.
+
+**The wider fits are what make a long track's tempo exact.** Over the comb's 40 s, a tempo 0.05 BPM off moves the beats too little to see. Over six minutes it moves them most of a beat. Each fit measures where every eight beats land against the grid so far, to a fraction of an envelope sample, and draws a line through those offsets. It is the beat grid's whole-track fit, over the envelope this analyzer already holds. A fit counts only when 90% of the groups that sound land within 10 ms of its line. A tempo that drifts or steps fails that, and keeps the narrower answer. A failed window does not end the pass, since a longer one averages over a change of drums. A clip of 40 s or less takes no wider fit, so its answer is the comb's.
+
+**A tempo moves to a whole or half BPM only when its beats can't tell the two apart.** It must be within 0.012 BPM, over a fit of at least 150 s, with the beats within 25 ms to both ends of it. A true 130.03 stays 130.03.
+
+Scored with Vibe's `validate-tempo-precision.py`, on generated tracks of 5 to 8 minutes, and on real tracks with a whole-number BPM tag. The held-out seeds and the real tracks here chose nothing:
+
+| Tracks | Within 0.01 BPM before | After |
+| --- | --- | --- |
+| 49 steady, generated, held out | 33% | 96% |
+| 21 of a changing tempo, generated, held out | 10% | 38% |
+| 190 real, against the tag | 29% | 83% |
 
 **`firstBeatTime` keeps the winner's phase**, which the phase comb finds. It is the winning grid's first beat, carried back from the window to within one beat of 0. An envelope sample is timed at its frame's center, and a decimated file adds the filter's center. On the middle 40 s, where the comb looked, it is good to about two hops, 23 ms at 44.1 kHz. A click track put it 18 ms late. Away from there it drifts by the tempo's error. The beat grid starts from it on the middle. It changes no sum, so it never moves a tempo.
 
@@ -207,6 +219,8 @@ For the beat grid, each scored on Groove and Ballroom:
 - **Three beats a bar.** A grid could hold one, but the check that finds about half the waltzes also calls one four-beat bar in a hundred a waltz. On dance music a wrong meter is worse than a guess, so the check only marks the bar a guess.
 
 For tempo: a phase comb weighted across per-band onset envelopes. Five bands were tried, with edges at 150, 500, 2500, and 6000 Hz. In every band, the in-between beats of a true slow tempo carried about as much energy as those of a true fast one. Hats are not what doubles a slow track. Tuned on half of each corpus and scored on the other half, the bands gained about two GTZAN points over retuning the constants alone. That does not pay for a second envelope and its constants. Given to the learned picker as ten more features, the bands gained nothing held out.
+
+For the wider fits: a first fit over the comb's own 40 s made 7 of 237 real tracks over 0.02 BPM worse. Their drums change partway, and a short fit read the few ms between two drums' attacks as a slope. Stopping at the first window that failed left 66% of those tracks within 0.01 BPM of the tag, against 76% when it carries on. A 25 ms tolerance let a slow ramp through, and moved 3 of 21 changing tracks off.
 
 For the envelope: a 512-sample frame lost 5 points on Ballroom and 10 on BRID. A 256 hop, the one before 512, cost twice the FFTs. Against the 512 hop it scored 7.5 points better on BRID, 1.7 worse on Ballroom, and about even elsewhere.
 
