@@ -297,12 +297,18 @@ static double VibeNoteWeight(double hz, int *note) {
         if (here <= before || here < after) {
             continue;
         }
+        // Counting tells whether the peak clears the median. Most don't, and
+        // finding the median itself costs far more.
+        size_t below = 0;
+        for (size_t i = k - reach; i <= k + reach; i++) {
+            below += kTuningPeakRatio * _spectrum[i] < here;
+        }
+        if (below <= reach || before <= 0 || after <= 0) {
+            continue;
+        }
         std::copy(_spectrum.begin() + (k - reach), _spectrum.begin() + (k + reach + 1), around.begin());
         std::nth_element(around.begin(), around.begin() + reach, around.end());
         const double median = around[reach];
-        if (here <= kTuningPeakRatio * median || before <= 0 || after <= 0) {
-            continue;
-        }
         // A Hann window's peak is close to a parabola in log magnitude.
         const double a = std::log(before), b = std::log(here), c = std::log(after);
         const double offset = 0.5 * (a - c) / (a - 2 * b + c);

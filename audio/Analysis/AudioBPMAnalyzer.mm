@@ -165,11 +165,16 @@ static bool VibeFitTempoLine(const std::vector<float> &env, double fps, double r
     for (long k = firstBeat; k + kWidenGroupBeats - 1 <= lastBeat; k += kWidenGroupBeats) {
         std::fill(sums.begin(), sums.end(), 0.0);
         for (long b = k; b < k + kWidenGroupBeats; b++) {
-            for (int i = -steps; i <= steps; i++) {
-                const double at = line->phase + b * L + i * 0.25;
-                const long j = (long)std::floor(at);
-                if (j >= 0 && (size_t)j + 1 < env.size()) {
-                    sums[i + steps] += env[j] + (at - j) * (env[j + 1] - env[j]);
+            // Every fourth quarter sample sits at the same fraction between two.
+            for (int quarter = 0; quarter < 4; quarter++) {
+                const double at = line->phase + b * L + (quarter - steps) * 0.25;
+                const long first = (long)std::floor(at);
+                const double fraction = at - first;
+                const long skipped = std::max(0L, -first);
+                const long count = std::min((2 * steps - quarter) / 4 + 1L, (long)env.size() - 1 - first);
+                const float *here = env.data() + first;
+                for (long i = skipped; i < count; i++) {
+                    sums[quarter + 4 * i] += here[i] + fraction * (here[i + 1] - here[i]);
                 }
             }
         }
