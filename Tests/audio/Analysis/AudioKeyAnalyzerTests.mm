@@ -101,6 +101,39 @@ static std::vector<float> VibeTestChromaticFloor(double seconds) {
     }
 }
 
+// Telling the analyzer a rate scaled by the detuning plays the audio sharp or
+// flat with no resampler in the way.
+- (void)testADetunedChordKeepsItsKey {
+    std::vector<float> audio = VibeTestAMinorChord(20.0);
+    srand48(1);
+    for (float &sample : audio) {
+        sample += 0.05 * (drand48() - 0.5);
+    }
+    for (double cents : {-45.0, -30.0, -15.0, 0.0, 15.0, 30.0, 45.0}) {
+        for (size_t chunk : {audio.size(), (size_t)4096, (size_t)32769, (size_t)7001}) {
+            AudioKeyAnalyzer *analyzer = [[AudioKeyAnalyzer alloc]
+                    initWithSampleRate:kTestSampleRate * std::exp2(cents / 1200)];
+            for (size_t at = 0; at < audio.size(); at += chunk) {
+                [analyzer appendMonoSamples:audio.data() + at frameCount:std::min(chunk, audio.size() - at)];
+            }
+            XCTAssertEqual([analyzer finish], VibeMusicalKeyMake(9, 1), @"%g cents, chunk %zu", cents, chunk);
+            XCTAssertEqualWithAccuracy(analyzer.tuningCents, cents, 2, @"chunk %zu", chunk);
+        }
+    }
+}
+
+- (void)testNoiseReportsNoTuning {
+    std::vector<float> audio((size_t)(kTestSampleRate * 20));
+    srand48(1);
+    for (float &sample : audio) {
+        sample = 0.5 * (drand48() - 0.5);
+    }
+    AudioKeyAnalyzer *analyzer = [[AudioKeyAnalyzer alloc] initWithSampleRate:kTestSampleRate];
+    [analyzer appendMonoSamples:audio.data() frameCount:audio.size()];
+    [analyzer finish];
+    XCTAssertEqual(analyzer.tuningCents, 0);
+}
+
 - (void)testUnalignedInputMatchesAlignedInput {
     std::vector<float> audio = VibeTestAMinorChord(10.0);
     std::vector<float> shifted(audio.size() + 1);

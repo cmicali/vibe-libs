@@ -101,7 +101,19 @@ The last two exist because profile correlation finds a *scale*, not a tonal cent
 
 Frames are normalized to one vote and **never log-compressed**. Compressing raw magnitudes squashes loud passages harder than quiet ones.
 
-`tuningCents` is a diagnostic, valid after `finish`. It is the mean distance of the analyzed content from equal temperament.
+**A track out of tune is folded again at its own tuning.** A detuned track's notes land between the semitones, where bins weigh little or nothing. The analyzer keeps one running spectrum of the band, and one of the bass, each frame scaled by the vote its chroma cast. `finish` finds the spectrum's peaks, which stand 1.5 times above the median around them. `tuningCents` is the weighted circular mean of their offsets from equal temperament. It is circular because 50 cents sharp of one semitone is 50 flat of the next. At 10 cents or more, `finish` folds the running spectra onto the chroma again at that tuning. Nearer than that, or when the peaks don't agree, it reads 0 or is left alone, and the answer is exactly the streamed chroma's. The settings were chosen on half of GiantSteps, by a hash of each file's name.
+
+| Detuned by | GiantSteps, held-out half: before | After | GTZAN: before | After |
+| --- | --- | --- | --- | --- |
+| 0 cents | 64.0 | 64.0 | 63.1 | 65.5 |
+| +20 | 61.1 | 64.9 | 52.9 | 61.3 |
+| −20 | 62.9 | 63.5 | 61.0 | 64.6 |
+| +30 | 52.5 | 64.4 | 41.6 | 57.7 |
+| −30 | 58.6 | 62.1 | 56.4 | 62.4 |
+| +45 | 19.7 | 58.3 | 18.4 | 42.7 |
+| −45 | 28.7 | 50.1 | 37.2 | 52.4 |
+
+These are weighted scores. GTZAN's gain at 0 cents is 2.3 points, with a 95% interval of 0.9 to 3.9. About one track in six of GiantSteps is 10 cents off or more as released. Near ±50 cents a track that was already off crosses into the next key, which no correction can tell.
 
 ## Cost
 
@@ -144,7 +156,7 @@ Tempo scores the MIREX metrics: Accuracy1 within 4%, and Accuracy2, which forgiv
 | GuitarSet | 360 | 70.3% | 83.3% |
 | Candombe | 35 | 97.1% | 100.0% |
 
-These are scored on the corpora the picker was fitted on. Held out, the same fit scored 84.4% on GiantSteps, 69.7% on GTZAN, 80.3% on Groove, 62.6% on Ballroom, 90.3% on BRID, 66.1% on GuitarSet, and 97.1% on Candombe. The key baseline is **63.6% weighted and 57.6% exact** over 602 files.
+These are scored on the corpora the picker was fitted on. Held out, the same fit scored 84.4% on GiantSteps, 69.7% on GTZAN, 80.3% on Groove, 62.6% on Ballroom, 90.3% on BRID, 66.1% on GuitarSet, and 97.1% on Candombe. The key baseline is **64.3% weighted and 57.9% exact** over GiantSteps' 604 files. `validate-key.py --detune` scores it with every file played sharp or flat.
 
 **The beat grid is scored with Vibe's `scripts/analysis/validate-beats.py`**, on the five corpora with marked beats. Of the three grids, it scores the one within 4% of the marked beats' tempo. A file with none that close is an octave miss, which is the tempo's error, not the grid's. Each file is on the beat, a quarter off, or half off, by the median distance of its marked beats from the grid's. The F-measure pairs beats within 70 ms, and keeps the first 5 s, which the field's usual score drops. The bias is the median offset of the files on the beat, marked minus grid. Groove's beats are its drummers' click, so its bias and spread are exact. The others were tapped, and good to 10 or 20 ms.
 
@@ -196,7 +208,7 @@ For the picker: lowering `kMinConfidence` to 1.15 or to nothing gained 0.1 point
 
 For key: narrowing the chroma band; restricting to spectral peaks, since the run-at-a-time fold cannot express a per-bin test; log-compressing the chroma at any strength; the Krumhansl-Kessler, Temperley, and flat-diatonic profile pairs; and a vote of short windows that blocked a tonic change, which decided one answer in 1,439 files and cost 2% more instructions.
 
-**Tuning correction is not worth building.** The mean offset from equal temperament is −0.2 cents median over the corpus and never exceeds ±1.8. It cannot see gross detuning. A track more than `kMaxCentsFromSemitone` (35) off has every bin rejected and shows no key.
+**The mean offset of every bin can't measure tuning.** An earlier `tuningCents` averaged every voting bin, and never left ±7 cents over GiantSteps, even with the files played 45 cents sharp. Broadband energy sits evenly around each semitone and pulls that mean to 0. It led this doc to say that tuning correction was not worth building. Only the peaks show the tuning.
 
 ## Tests
 

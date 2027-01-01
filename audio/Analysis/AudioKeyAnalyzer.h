@@ -10,7 +10,8 @@
 //  The method: a chromagram accumulates during streaming — a vDSP FFT over
 //  ~0.75-second Hann frames at a half-frame hop, each bin's magnitude folded
 //  onto the pitch class of its nearest semitone within the 55–3520 Hz band,
-//  each frame normalized to one vote. finish() correlates the accumulated 12-bin
+//  each frame normalized to one vote. A track out of tune has its chroma folded
+//  again at its own tuning. finish() correlates the accumulated 12-bin
 //  chroma against the 24 rotations of a major and a minor key profile
 //  (Sha'ath's EDM-tuned revision of the Krumhansl-Schmuckler profiles) and
 //  adds bass-tonic and major/minor-third support to choose a key. A weak,
@@ -35,12 +36,9 @@ NS_ASSUME_NONNULL_BEGIN
 // after every sample has been fed in.
 - (VibeMusicalKey)finish;
 
-// Diagnostic, valid after finish: the magnitude-weighted mean distance of the
-// analyzed content from equal temperament, in cents. A track produced at
-// A=440 sits near 0; a large offset means the chroma is being folded onto the
-// wrong semitones and the key estimate is unreliable. Measured before
-// deciding whether per-track tuning correction is worth building — see this
-// piece's AGENTS.md.
+// Valid after finish: how far the track sits from equal temperament at A 440,
+// in cents, from -50 to 50. It is 0 when the track's pitches don't agree on a
+// tuning. finish corrects for it.
 @property (readonly) double tuningCents;
 
 @end

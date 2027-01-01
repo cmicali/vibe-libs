@@ -21,6 +21,23 @@ static const double kMaxChromaHz = 3520.0;  // A7
 // chroma floor upward and dilute the profile correlation.
 static const double kMaxCentsFromSemitone = 35.0;
 
+// The tuning estimate. A peak of the track's mean spectrum counts when it
+// stands this many times above the median of the bins around it. Broadband
+// energy has no such peaks, and a mean over every bin reads it as in tune.
+static const double kTuningPeakRatio = 1.5;
+static const size_t kTuningMedianReach = 25;
+static const double kTuningMinHz = 110.0;
+static const size_t kTuningMinPeaks = 3;
+// The peaks' agreement, from 0 for none to 1 for all. Below it the track is
+// read as in tune.
+static const double kTuningMinAgreement = 0.2;
+// A track nearer than this to equal temperament keeps the chroma as streamed.
+static const double kTuningMinCents = 10.0;
+
+// How far past the band's edges the magnitudes reach, as a ratio: half a
+// semitone, the most a track can be out of tune.
+static const double kTuningReach = 1.0293022366434921;
+
 // Below this much accumulated audio the chroma is a handful of frames and one
 // sustained chord can pass for a key.
 static const double kMinAnalysisSeconds = 3.0;
@@ -147,6 +164,17 @@ static VibeMusicalKey VibeChromaKey(const double *chroma, const double *bass,
     return bestCorrelation >= kMinCorrelation ? best : VibeMusicalKeyNone;
 }
 
+// Each pitch class's energy, with its share credited to the notes it could be
+// a harmonic of: a fifth below is pc - 7, and a major third below pc - 4,
+// both mod 12. Spreading a pitch class's whole energy at once is the same sum
+// as spreading each bin's.
+static void VibeCreditHarmonics(const double *raw, double *chroma) {
+    for (int pc = 0; pc < 12; pc++) {
+        chroma[pc] = raw[pc] + kHarmonicWeight * raw[(pc + 7) % 12]
+                + kHarmonicWeight * kHarmonicWeight * raw[(pc + 4) % 12];
+    }
+}
+
 // One semitone's run of voting bins. Within the band the bins that vote for a
 // semitone are contiguous — they are the ones inside kMaxCentsFromSemitone of
 // its center — and the bins between semitones weigh 0 and separate one run
@@ -172,6 +200,7 @@ struct VibeChromaRun {
     std::vector<float> _pending;
     // Scratch, reused across frames.
     std::vector<float> _window;      // Hann coefficients
+    std::vector<float> _magnitudes;  // the band's magnitudes
     std::vector<float> _weighted;    // magnitudes scaled by their bin weights
     std::vector<float> _splitReal;
     std::vector<float> _splitImag;
@@ -182,15 +211,16 @@ struct VibeChromaRun {
     NSUInteger _bandFirst;
     NSUInteger _bandCount;
     std::vector<float> _binWeight;  // 0 outside the band and between semitones
-    std::vector<float> _binCents;   // signed distance from the semitone center
 
     double _chroma[12];
     double _bassChroma[12];
+    // Every voting frame's magnitudes, each frame scaled as its chroma vote and
+    // its bass vote were. finish can fold them again at another tuning.
+    std::vector<double> _spectrum;
+    std::vector<double> _bassSpectrum;
     // The frames' summed squared distance from a flat chroma, for their spread.
     double _frameEnergy;
-    // Magnitude-weighted accumulators for the mean signed cent deviation.
-    double _tuningWeightedCents;
-    double _tuningWeight;
+    double _tuningCents;
     NSUInteger _framesAccumulated;
 }
 
@@ -222,12 +252,14 @@ struct VibeChromaRun {
         const double binHz = sampleRate / (double)_frameSize;
         // Keep absolute FFT bin indices, but omit the unused high frequencies.
         const NSUInteger end = (NSUInteger)std::min((double)(_frameSize / 2),
-                                                    std::ceil(kMaxChromaHz / binHz) + 1);
+                                                    std::ceil(kMaxChromaHz * kTuningReach / binHz) + 1);
         _weighted.resize(end);
+        _magnitudes.assign(end, 0.0f);
+        _spectrum.assign(end, 0.0);
+        _bassSpectrum.assign((NSUInteger)std::min((double)end, std::ceil(kBassMaxHz * kTuningReach / binHz) + 1), 0.0);
         std::vector<int> binPitchClass(end, 0);
         std::vector<uint8_t> binIsBass(end, 0);
         _binWeight.assign(end, 0.0f);
-        _binCents.assign(end, 0.0f);
         for (NSUInteger k = 1; k < end; k++) {
             double f = k * binHz;
             if (f < kMinChromaHz || f > kMaxChromaHz) {
@@ -235,15 +267,13 @@ struct VibeChromaRun {
             }
             double midi = 69.0 + 12.0 * std::log2(f / 440.0);
             double nearest = std::round(midi);
-            double signedCents = (midi - nearest) * 100.0;
-            double cents = std::fabs(signedCents);
+            double cents = std::fabs(midi - nearest) * 100.0;
             if (cents > kMaxCentsFromSemitone) {
                 continue;
             }
             binPitchClass[k] = (int)(((long)nearest % 12) + 12) % 12;
             _binWeight[k] = (float)(1.0 - cents / 50.0);
             binIsBass[k] = f <= kBassMaxHz;
-            _binCents[k] = (float)signedCents;
         }
         for (NSUInteger k = 1; k < end;) {
             if (_binWeight[k] <= 0) {
@@ -262,8 +292,8 @@ struct VibeChromaRun {
                                    (uint32_t)bassCount, binPitchClass[start]});
         }
         if (!_chromaRuns.empty()) {
-            _bandFirst = _chromaRuns.front().start;
-            _bandCount = _chromaRuns.back().start + _chromaRuns.back().count - _bandFirst;
+            _bandFirst = std::max((NSUInteger)1, (NSUInteger)std::floor(kMinChromaHz / kTuningReach / binHz));
+            _bandCount = end - _bandFirst;
         }
         memset(_chroma, 0, sizeof(_chroma));
         memset(_bassChroma, 0, sizeof(_bassChroma));
@@ -278,7 +308,7 @@ struct VibeChromaRun {
 }
 
 - (double)tuningCents {
-    return _tuningWeight > 0 ? _tuningWeightedCents / _tuningWeight : 0;
+    return _tuningCents;
 }
 
 - (void)appendMonoSamples:(const float *)samples frameCount:(NSUInteger)frameCount {
@@ -315,7 +345,7 @@ struct VibeChromaRun {
     // spectrum, so the square root runs over that slice alone. Bin 0, where DC
     // and Nyquist arrive packed together, is below the band and never voted.
     DSPSplitComplex band = { split.realp + _bandFirst, split.imagp + _bandFirst };
-    vDSP_zvabs(&band, 1, _weighted.data() + _bandFirst, 1, _bandCount);
+    vDSP_zvabs(&band, 1, _magnitudes.data() + _bandFirst, 1, _bandCount);
 
     // Fold the spectrum onto the frame's chroma. The per-frame normalization
     // at the accumulate below is what keeps one loud passage from
@@ -327,7 +357,7 @@ struct VibeChromaRun {
     double frameChroma[12] = {0};
     double frameBass[12] = {0};
     double rawChroma[12] = {0};
-    vDSP_vmul(_weighted.data() + _bandFirst, 1, _binWeight.data() + _bandFirst, 1,
+    vDSP_vmul(_magnitudes.data() + _bandFirst, 1, _binWeight.data() + _bandFirst, 1,
               _weighted.data() + _bandFirst, 1, _bandCount);
     for (const VibeChromaRun &run : _chromaRuns) {
         float sum = 0;
@@ -342,22 +372,7 @@ struct VibeChromaRun {
             frameBass[run.pitchClass] += bass;
         }
     }
-    for (int pc = 0; pc < 12; pc++) {
-        frameChroma[pc] += rawChroma[pc];
-        if (kHarmonicWeight > 0) {
-            // A fifth below is pc - 7, a major third below pc - 4, both mod 12.
-            // Spreading a pitch class's whole energy at once is the same sum as
-            // spreading each bin's, twelve operations instead of two per bin.
-            frameChroma[(pc + 5) % 12] += rawChroma[pc] * kHarmonicWeight;
-            frameChroma[(pc + 8) % 12] += rawChroma[pc] * kHarmonicWeight * kHarmonicWeight;
-        }
-    }
-    float weightSum = 0, centsSum = 0;
-    vDSP_sve(_weighted.data() + _bandFirst, 1, &weightSum, _bandCount);
-    vDSP_dotpr(_weighted.data() + _bandFirst, 1, _binCents.data() + _bandFirst, 1,
-               &centsSum, _bandCount);
-    _tuningWeightedCents += centsSum;
-    _tuningWeight += weightSum;
+    VibeCreditHarmonics(rawChroma, frameChroma);
 
     double total = 0;
     for (int i = 0; i < 12; i++) {
@@ -377,6 +392,10 @@ struct VibeChromaRun {
         double centered = frameChroma[i] - 1.0 / 12;
         _frameEnergy += centered * centered;
     }
+    const double vote = 1 / total;
+    for (size_t k = _bandFirst; k < _spectrum.size(); k++) {
+        _spectrum[k] += _magnitudes[k] * vote;
+    }
     // The bass band votes on its own schedule: a frame can carry a bassline
     // while the full-range chroma is dominated by something else, and a frame
     // with no bass at all simply does not vote here.
@@ -388,8 +407,89 @@ struct VibeChromaRun {
         for (int i = 0; i < 12; i++) {
             _bassChroma[i] += frameBass[i] / bassTotal;
         }
+        const double bassVote = 1 / bassTotal;
+        for (size_t k = _bandFirst; k < _bassSpectrum.size(); k++) {
+            _bassSpectrum[k] += _magnitudes[k] * bassVote;
+        }
     }
     _framesAccumulated++;
+}
+
+// How far the track sits from equal temperament at A 440, in cents, or 0 when
+// its peaks don't agree. The mean is circular, since 50 cents sharp of one
+// semitone is 50 flat of the next.
+- (double)estimatedTuningCents {
+    const double binHz = _sampleRate / (double)_frameSize;
+    const size_t reach = kTuningMedianReach;
+    const size_t first = std::max((size_t)_bandFirst + reach, (size_t)(kTuningMinHz / binHz));
+    double x = 0, y = 0, weight = 0;
+    size_t peaks = 0;
+    std::vector<double> around(2 * reach + 1);
+    for (size_t k = first; k + reach < _spectrum.size(); k++) {
+        const double before = _spectrum[k - 1], here = _spectrum[k], after = _spectrum[k + 1];
+        if (here <= before || here < after) {
+            continue;
+        }
+        std::copy(_spectrum.begin() + (k - reach), _spectrum.begin() + (k + reach + 1), around.begin());
+        std::nth_element(around.begin(), around.begin() + reach, around.end());
+        const double median = around[reach];
+        if (here <= kTuningPeakRatio * median || before <= 0 || after <= 0) {
+            continue;
+        }
+        // A Hann window's peak is close to a parabola in log magnitude.
+        const double a = std::log(before), b = std::log(here), c = std::log(after);
+        const double offset = 0.5 * (a - c) / (a - 2 * b + c);
+        const double semitones = 12 * std::log2((k + offset) * binHz / 440.0);
+        const double angle = 2 * M_PI * semitones;
+        x += (here - median) * std::cos(angle);
+        y += (here - median) * std::sin(angle);
+        weight += here - median;
+        peaks++;
+    }
+    if (peaks < kTuningMinPeaks || std::hypot(x, y) < kTuningMinAgreement * weight) {
+        return 0;
+    }
+    return std::atan2(y, x) * 100.0 / (2 * M_PI);
+}
+
+// Folds the accumulated spectra onto the chroma again, with every semitone's
+// center and the band's edges moved by `cents`. It is the streamed fold, at
+// another tuning.
+- (void)refoldChromaAtCents:(double)cents {
+    const double binHz = _sampleRate / (double)_frameSize / std::exp2(cents / 1200.0);
+    double raw[12] = {0};
+    memset(_bassChroma, 0, sizeof(_bassChroma));
+    for (size_t k = _bandFirst; k < _spectrum.size(); k++) {
+        const double f = k * binHz;
+        if (f < kMinChromaHz || f > kMaxChromaHz) {
+            continue;
+        }
+        const double midi = 69.0 + 12.0 * std::log2(f / 440.0);
+        const double nearest = std::round(midi);
+        const double distance = std::fabs(midi - nearest) * 100.0;
+        if (distance > kMaxCentsFromSemitone) {
+            continue;
+        }
+        const int pitchClass = (int)nearest % 12;
+        const double weight = 1.0 - distance / 50.0;
+        raw[pitchClass] += _spectrum[k] * weight;
+        if (f <= kBassMaxHz && k < _bassSpectrum.size()) {
+            _bassChroma[pitchClass] += _bassSpectrum[k] * weight;
+        }
+    }
+    // Scaled back to one vote a frame, which the contrast below assumes.
+    double total = 0;
+    for (double value : raw) {
+        total += value;
+    }
+    if (total <= 0) {
+        return;
+    }
+    const double harmonics = 1 + kHarmonicWeight + kHarmonicWeight * kHarmonicWeight;
+    for (double &value : raw) {
+        value *= (double)_framesAccumulated / (total * harmonics);
+    }
+    VibeCreditHarmonics(raw, _chroma);
 }
 
 - (VibeMusicalKey)finish {
@@ -399,6 +499,11 @@ struct VibeChromaRun {
     double seconds = (double)_framesAccumulated * (double)_hopSize / _sampleRate;
     if (seconds < kMinAnalysisSeconds) {
         return VibeMusicalKeyNone;
+    }
+
+    _tuningCents = [self estimatedTuningCents];
+    if (std::fabs(_tuningCents) >= kTuningMinCents) {
+        [self refoldChromaAtCents:_tuningCents];
     }
 
     VibeMusicalKey original = VibeChromaKey(_chroma, _bassChroma);
