@@ -401,17 +401,15 @@ static std::vector<double> VibeSectionLevels(const std::vector<float> &energy, d
 // rounding, and its shares would be as large as a new part's. So the share is
 // taken of the mean and a small change, which nearly all music is well over.
 //
-// Near the track's start the window before is shorter, down to a beat. Else
-// music that comes in during the first bar has no change at its own place, and
-// the next bar's start takes the credit.
+// Windows that reach back before the music comes in, at sixteenth `heard`, are
+// left out. That step is the entrance's own cue. Read here, an entrance in the
+// first bar gave its credit to the next bar's start.
 static const double kSmallChange = 1.0 / kSixteenthsPerBar;
-static std::vector<double> VibeSectionChanges(const std::vector<double> &levels, size_t span) {
+static std::vector<double> VibeSectionChanges(const std::vector<double> &levels, size_t span, size_t heard) {
     std::vector<double> change(kSixteenthsPerBar, 0.0);
     double total = 0, count = 0;
-    for (size_t i = kSixteenthsPerBar / 4; i + span < levels.size(); i++) {
-        const size_t before = std::min(i, span);
-        const double scale = (double)span / (double)before;
-        const double difference = levels[i + span] - levels[i] - scale * (levels[i] - levels[i - before]);
+    for (size_t i = heard + span; i + span < levels.size(); i++) {
+        const double difference = levels[i + span] - 2 * levels[i] + levels[i - span];
         const double square = difference * difference;
         change[i % kSixteenthsPerBar] += square * square;
         total += square * square;
@@ -429,28 +427,28 @@ static std::vector<double> VibeSectionChanges(const std::vector<double> &levels,
 // is over in a few ms, and one with a low thump rings in the low band's filter
 // for about 20. So 30 of the next 100 steps must stay within 10 dB of that
 // share. They need not be in a row, since a faint bass entrance wavers at the
-// share. A silent band's mean is 0, and its steps never pass it.
+// share. A silent band's mean is 0, and its steps never pass it. Infinity for
+// none, as in a click track.
 static const size_t kEntryHoldSteps = 100;
 static const double kEntryHoldPart = 0.3;
 static const double kEntryHoldShare = 0.1;
-static size_t VibeEnergyEntry(const VibeGridEnergy &bands, double fraction) {
+static double VibeEnergyEntry(const VibeGridEnergy &bands, double fraction) {
     const auto &[high, low, treble, bass] = bands;
     const size_t n = low.size();
     const double held = kEntryHoldShare * fraction;
-    for (size_t start = 0; start < n; start++) {
+    for (size_t start = 0; start + kEntryHoldSteps <= n; start++) {
         if (low[start] <= bass * fraction && high[start] <= treble * fraction) {
             continue;
         }
-        const size_t end = std::min(n, start + kEntryHoldSteps);
         size_t sounding = 0;
-        for (size_t m = start; m < end; m++) {
+        for (size_t m = start; m < start + kEntryHoldSteps; m++) {
             sounding += low[m] > bass * held || high[m] > treble * held;
         }
-        if ((double)sounding >= kEntryHoldPart * (double)(end - start)) {
-            return start;
+        if ((double)sounding >= kEntryHoldPart * (double)kEntryHoldSteps) {
+            return (double)start;
         }
     }
-    return n;
+    return INFINITY;
 }
 
 // A track this long gets its line from the whole track at once.
@@ -476,15 +474,17 @@ struct VibeAttackPeak {
     double weight;
 };
 
-// The strongest local maxima, in order of time, each to a fraction of a step.
-static std::vector<VibeAttackPeak> VibeAttackPeaks(const std::vector<float> &env) {
+// The strongest local maxima between two times, in order of time, each to a
+// fraction of a step. Times are from `middle`.
+static std::vector<VibeAttackPeak> VibeAttackPeaks(const std::vector<float> &env, double middle, double reach) {
     std::vector<size_t> steps;
-    for (size_t m = 1; m + 1 < env.size(); m++) {
+    const size_t end = std::min(env.size(), (size_t)VibeStepOfTime(middle + reach));
+    for (size_t m = std::max((size_t)1, (size_t)VibeStepOfTime(middle - reach)); m + 1 < end; m++) {
         if (env[m] > env[m - 1] && env[m] >= env[m + 1]) {
             steps.push_back(m);
         }
     }
-    const size_t most = (size_t)(kLineAttacksPerSecond * VibeEnvelopeSeconds(env));
+    const size_t most = (size_t)(kLineAttacksPerSecond * 2 * reach);
     if (steps.size() > most) {
         std::nth_element(steps.begin(), steps.begin() + most, steps.end(),
                          [&env](size_t a, size_t b) { return env[a] != env[b] ? env[a] > env[b] : a < b; });
@@ -494,7 +494,7 @@ static std::vector<VibeAttackPeak> VibeAttackPeaks(const std::vector<float> &env
     std::vector<VibeAttackPeak> peaks;
     peaks.reserve(steps.size());
     for (size_t m : steps) {
-        peaks.push_back({VibePeakTime(env, m), env[m]});
+        peaks.push_back({VibePeakTime(env, m) - middle, env[m]});
     }
     return peaks;
 }
@@ -516,19 +516,13 @@ static void VibeRefineLine(const std::vector<VibeAttackPeak> &peaks, double reac
 }
 
 static bool VibeWholeTrackLine(const std::vector<float> &attacks, double tempoPeriod, VibeGridLine *line) {
-    std::vector<VibeAttackPeak> peaks = VibeAttackPeaks(attacks);
-    if (peaks.size() < kFitMinimumBeats) {
-        return false;
-    }
-    const double middle = peaks.back().time / 2;
+    const double middle = VibeEnvelopeSeconds(attacks) / 2;
     const double reach = std::min(middle, kLineSearchSeconds / 2);
     const double step = kLineStepSeconds * tempoPeriod / (2 * reach);
-    std::vector<VibeAttackPeak> searched;
-    for (VibeAttackPeak &peak : peaks) {
-        peak.time -= middle;
-        if (std::fabs(peak.time) <= reach) {
-            searched.push_back(peak);
-        }
+    // The strongest of the stretch alone. It can be much quieter than the rest.
+    const std::vector<VibeAttackPeak> searched = VibeAttackPeaks(attacks, middle, reach);
+    if (searched.size() < kFitMinimumBeats) {
+        return false;
     }
     VibeGridLine best = {0, tempoPeriod};
     double most = -1;
@@ -552,6 +546,7 @@ static bool VibeWholeTrackLine(const std::vector<float> &attacks, double tempoPe
             }
         }
     }
+    const std::vector<VibeAttackPeak> peaks = reach < middle ? VibeAttackPeaks(attacks, middle, middle) : searched;
     double within = reach;
     do {
         VibeRefineLine(peaks, within, 0.008, &best);
@@ -578,9 +573,10 @@ static const struct {
     double high, low;
 } kChangeWeights[] = {{kSixteenthsPerBar / 4, 0.2071, 0.3277}, {kSixteenthsPerBar, 0.1258, 0.4416}};
 // Where the music comes in, by the share of the track's mean it is read at.
+static const double kFaintEntry = 0.001;
 static const struct {
     double share, weight;
-} kEntryWeights[] = {{0.001, 1.5221}, {0.1, 0.6898}};
+} kEntryWeights[] = {{kFaintEntry, 1.5221}, {0.1, 0.6898}};
 // How near the entrance counts as on a sixteenth, in sixteenths.
 static const double kEntryWidth = 0.4;
 // Each band's level this many sixteenths after the bar's start: the kick is
@@ -590,6 +586,12 @@ static const struct {
     long ahead;
     double high, low;
 } kLevelWeights[] = {{0, 0.3041, 0.9195}, {2, 0, -0.2747}, {4, 0.1961, -0.2997}, {8, -0.5362, 0.4061}, {12, 0.4442, 0.3166}};
+// How much sounds on all four beats of the bar that starts there, as the mean
+// log of the two bands' levels together. One kick off the beat can win every other cue, and
+// this is what keeps a long track's beats from following it. Set by hand, since
+// the fit's sets hold few such tracks.
+static const double kBeatsWeight = 4;
+static const double kBeatsFloor = 0.05;
 
 // Moves the line's start to a bar's first beat, and answers how sure that is:
 // the softmax's share for the best place. Every `stride`th sixteenth can start
@@ -613,12 +615,15 @@ static double VibeFindBar(const VibeGridEnergy &bands, const std::vector<float> 
     std::vector<double> highMeans, lowMeans;
     const std::vector<double> upper = VibeSectionLevels(high, treble, start, step, &highMeans);
     const std::vector<double> lower = VibeSectionLevels(low, bass, start, step, &lowMeans);
-    for (const auto &weights : kChangeWeights) {
-        add(weights.high, VibeSectionChanges(upper, weights.span));
-        add(weights.low, VibeSectionChanges(lower, weights.span));
-    }
+    size_t heard = 0;
     for (const auto &[share, weight] : kEntryWeights) {
-        const double entry = ((double)VibeEnergyEntry(bands, share) - start) / step;
+        const double entry = (VibeEnergyEntry(bands, share) - start) / step;
+        if (!std::isfinite(entry)) {
+            continue;
+        }
+        if (share == kFaintEntry) {
+            heard = (size_t)std::max(0.0, std::round(entry));
+        }
         std::vector<double> near(kSixteenthsPerBar);
         for (long p = 0; p < kSixteenthsPerBar; p++) {
             const double miss = std::remainder((double)p - entry, (double)kSixteenthsPerBar) / kEntryWidth;
@@ -626,11 +631,22 @@ static double VibeFindBar(const VibeGridEnergy &bands, const std::vector<float> 
         }
         add(weight, near);
     }
+    for (const auto &weights : kChangeWeights) {
+        add(weights.high, VibeSectionChanges(upper, weights.span, heard));
+        add(weights.low, VibeSectionChanges(lower, weights.span, heard));
+    }
     const std::vector<double> highLevels = VibeShares(VibePlaceMeans(highMeans, 0, kSixteenthsPerBar));
     const std::vector<double> lowLevels = VibeShares(VibePlaceMeans(lowMeans, 0, kSixteenthsPerBar));
     for (const auto &weights : kLevelWeights) {
         add(weights.high, highLevels, weights.ahead);
         add(weights.low, lowLevels, weights.ahead);
+    }
+    std::vector<double> sounding(kSixteenthsPerBar);
+    for (size_t p = 0; p < sounding.size(); p++) {
+        sounding[p] = std::log(2 + highLevels[p] + lowLevels[p] + kBeatsFloor);
+    }
+    for (long beat = 0; beat < kBeatsPerBar; beat++) {
+        add(kBeatsWeight / kBeatsPerBar, sounding, beat * kSixteenthsPerBar / kBeatsPerBar);
     }
 
     long best = 0;
@@ -664,6 +680,20 @@ static void VibeFitShortTrack(const std::vector<float> &highAttack, const std::v
         VibeFitLine(highAttack, line, kRefitRounds, std::size(kRefitRounds));
     }
 }
+
+// The attack weight on a line's beats, within a tenth of a beat.
+static double VibeAttacksOnBeats(const std::vector<float> &env, const VibeGridLine &line) {
+    double sum = 0;
+    for (const VibeBeatOnset &o : VibeOnsetsNearLine(env, line, 0.1)) {
+        sum += o.strength;
+    }
+    return sum;
+}
+
+// The whole-track line holds the longest stretch of one tempo, and a track
+// whose tempo drifts leaves it. The short fit then follows more of the track,
+// by more than this.
+static const double kDriftMargin = 1.05;
 
 // Anchor the fitted line on its first beat at or after zero. Its bars
 // start on the line's beat at barTime, a time when a bar starts, so the three
@@ -794,11 +824,13 @@ static inline double VibeFilterInput(float sample) {
     const std::vector<float> low = VibeAttackEnvelope(_lowEnergy, &bands.bass);
 
     const double tempoPeriod = 60.0 / (double)_tempo;
-    VibeGridLine line = {seed, tempoPeriod};
+    VibeGridLine line = {seed, tempoPeriod}, whole;
+    VibeFitShortTrack(high, low, &line);
     const bool isLong = VibeEnvelopeSeconds(high) >= kLongTrackBars * kBeatsPerBar * tempoPeriod &&
-                        bands.treble > 0 && bands.bass > 0 && VibeWholeTrackLine(high, tempoPeriod, &line);
-    if (!isLong) {
-        VibeFitShortTrack(high, low, &line);
+                        bands.treble > 0 && bands.bass > 0 && VibeWholeTrackLine(high, tempoPeriod, &whole) &&
+                        VibeAttacksOnBeats(high, line) <= kDriftMargin * VibeAttacksOnBeats(high, whole);
+    if (isLong) {
+        line = whole;
     }
     const double barConfidence = VibeFindBar(bands, low, isLong ? 1 : kSixteenthsPerBar / kBeatsPerBar, &line);
 

@@ -64,19 +64,24 @@ Scored with Vibe's `validate-tempo-precision.py`, on generated tracks of 5 to 8 
 
 ### The line of a track of 96 bars or more
 
-**The line comes from every strong attack at once.** The short fit starts from the tempo analyzer's phase, and a start on the wrong attacks can pull a long track off by its ends. So `VibeWholeTrackLine` takes the strongest attacks, about 12 a second, from the middle 10 minutes. It scores every period within 1% of the tempo analyzer's, at every phase, and keeps the line that the most attack weight falls on. Then it refits by least squares over a doubling reach, out to the whole track. A period near the best one is off by many beats at the ends, so length makes the right one stand out. A short track has no such length, and there this line is worse (Measured worse). The tempo the analyzer answers stays unchanged.
+**The line comes from every strong attack at once.** The short fit starts from the tempo analyzer's phase, and a start on the wrong attacks can pull a long track off by its ends. So `VibeWholeTrackLine` takes the strongest attacks, about 12 a second, from the middle 10 minutes. It scores every period within 1% of the tempo analyzer's, at every phase, and keeps the line that the most attack weight falls on. Then it refits by least squares over a doubling reach, out to the whole track. A period near the best one is off by many beats at the ends, so length makes the right one stand out. A short track has no such length, and there this line is worse (Measured worse). **A tempo that drifts has no one line, and this one holds only its longest steady stretch.** So the short fit runs too, and stays when it covers 5% more of the attacks' weight. On the 422 tuning tracks it cost none its bar. `testASlowDriftKeepsEveryBeatClose` catches it. The tempo the analyzer answers stays unchanged.
 
 ### The bar
 
 **One weighted sum scores every place the bar could start, and the best wins.** `VibeFindBar` reads its cues at the bar's 16 sixteenths:
 
-- **Where the level changes**, in each band, over one beat and over one bar on each side. Differences count to the fourth power, so a new part outweighs a fill. Near the track's start the window before is shorter, down to a beat. Without that, music that came in during the first bar gave its credit to the next bar's start. `testAnEntranceInTheFirstBarsStartsTheBar` catches it.
+- **Where the level changes**, in each band, over one beat and over one bar on each side. Differences count to the fourth power, so a new part outweighs a fill. A window that reaches back before the music comes in is left out, since the entrance has its own cue.
 - **Where the music comes in**, at a faint sound and at a clear one.
 - **Each band's level** at the place and 4, 8, and 12 sixteenths after it. The kick is strongest on the first beat, and the snare and the hats on the second and the fourth. The low band is also read 2 sixteenths after it.
+- **How much sounds on all four beats** of the bar that would start there, in either band. Only a long track can hear it, since a short one's beats are fixed.
 
 **A long track's bar can start on any of the 16, and a short track's only on its line's four beats.** A long track's line can run through a hat or a sixteenth, so one choice settles its beat, its offbeat, and its bar. A short track's line is already on the beat. Let loose on all 16, an earlier fit of the score moved 213 of GTZAN's 998 clips off it.
 
-**The 15 weights are one softmax over both, fitted on five sets that count alike**: the tuning half of a dance library's full tracks, excerpts of other tracks in it, Groove, GTZAN, and Ballroom (Measuring). `barConfidence` is the best place's share of that softmax. Under eight beats, the bar is a guess.
+**TRAP: the level's changes must not read a shorter window near the start.** One beat against a bar looks like a new part. It put a plain rock loop's bar on its third beat, at a confidence of 0.97. `testALoopFromTheFirstSampleStartsItsBarThere` catches it, and `testAnEntranceInTheFirstBarsStartsTheBar` catches the opposite mistake.
+
+**The weight on all four beats is set by hand.** Without it, a kick just before the second beat could pull a long track's whole grid a sixteenth off. The fitted sets hold almost no such tracks. On the tuning tracks it fixed one and broke one. In `testSyncopatedKicksDontMoveALongTracksBeats` it keeps the beats, and the bar is then a marked guess.
+
+**The other 15 weights are one softmax over both, fitted on five sets that count alike**: the tuning half of a dance library's full tracks, excerpts of other tracks in it, Groove, GTZAN, and Ballroom (Measuring). `barConfidence` is the best place's share of that softmax. Under eight beats, the bar is a guess.
 
 **A track that never changes has no say in where its level changes.** What is left there is rounding, and as a share of itself it outvoted the entrance. So the share is taken of the mean change and a small one, which nearly all music is well over. `testALateFirstKickLeavesANearbyBeatInPlace` catches it.
 

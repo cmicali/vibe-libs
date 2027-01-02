@@ -524,6 +524,120 @@ static VibeTestDrums VibeTestBackbeat(long barFrom) {
     }
 }
 
+// A bar's pattern from the track's first sample. The level's changes must not
+// read the first beats as a new part.
+- (void)testALoopFromTheFirstSampleStartsItsBarThere {
+    VibeTestDrums drums;
+    drums.bpm = 110;
+    drums.seconds = 35;
+    std::vector<float> audio((size_t)(drums.rate * drums.seconds), 0.0f);
+    const double sixteenth = drums.period() / 4;
+    for (long i = 0; (double)i * sixteenth < drums.seconds; i++) {
+        const double at = (double)i * sixteenth;
+        const long place = i % 16;
+        if (place == 0 || place == 8 || place == 10) {
+            drums.add(audio, at, 0.8, 55, 0.08);
+            drums.add(audio, at, 0.3, 4000, 0.004);
+        }
+        if (place == 4 || place == 12) {
+            drums.addNoise(audio, at, 0.5, 0.04);
+            drums.add(audio, at, 0.4, 200, 0.03);
+        }
+        if (i % 2 == 0) {
+            drums.addNoise(audio, at, 0.15, 0.01);
+        }
+    }
+    VibeBeatGrid *grid = VibeTestGrids(audio, {65536}).firstObject;
+    const NSInteger fourth = (NSInteger)std::lround([grid beatAtTime:4 * drums.period()]);
+    XCTAssertEqualWithAccuracy([grid timeOfBeat:fourth], 4 * drums.period(), 0.01);
+    XCTAssertEqual([grid barBeatOfBeat:fourth], 0);
+}
+
+// Kicks a sixteenth before the second and after the third beat, on a long
+// track, where any sixteenth can start the bar. The beats stay under the
+// drums.
+- (void)testSyncopatedKicksDontMoveALongTracksBeats {
+    VibeTestDrums drums;
+    drums.bpm = 140;
+    drums.first = 0.2;
+    drums.seconds = 190;
+    std::vector<float> audio((size_t)(drums.rate * drums.seconds), 0.0f);
+    const double sixteenth = drums.period() / 4;
+    for (long i = 0; drums.first + (double)i * sixteenth < drums.seconds; i++) {
+        const double at = drums.first + (double)i * sixteenth;
+        const long place = i % 16;
+        if (place == 0 || place == 7 || place == 10) {
+            drums.add(audio, at, 0.8, 55, 0.08);
+            drums.add(audio, at, 0.3, 4000, 0.004);
+        }
+        if (place == 8) {
+            drums.addNoise(audio, at, 0.5, 0.04);
+            drums.add(audio, at, 0.4, 200, 0.03);
+        }
+        if (i % 2 == 0) {
+            drums.addNoise(audio, at, 0.15, 0.01);
+        }
+    }
+    VibeBeatGrid *grid = VibeTestGrids(audio, {65536}).firstObject;
+    XCTAssertLessThan(VibeTestMiss([grid timeOfBeat:100], drums.first, drums.period()), 0.01);
+}
+
+// The middle 10 minutes, where the whole-track line is searched, are 60 dB
+// down. The noise around them has more attacks than the line reads.
+- (void)testAQuietMiddleKeepsTheTempo {
+    VibeTestDrums drums;
+    drums.bpm = 120;
+    drums.seconds = 900;
+    drums.rate = 22050;
+    std::vector<float> audio = drums.render();
+    for (double at = 0; at < drums.seconds; at += 0.02) {
+        drums.addNoise(audio, at, 0.05, 0.003);
+    }
+    for (size_t i = (size_t)(140 * drums.rate); i < (size_t)(760 * drums.rate); i++) {
+        audio[i] *= 0.001f;
+    }
+    VibeBeatGrid *grid = VibeTestGrids(audio, {65536}, drums.rate).firstObject;
+    XCTAssertEqualWithAccuracy(grid.finalTempo, drums.bpm, 0.005);
+    XCTAssertLessThan(VibeTestMiss([grid timeOfBeat:1700], drums.first, drums.period()), 0.01);
+}
+
+// A live drummer's tempo, 0.06 BPM either way over five minutes. No one line
+// holds every beat to a few ms. The grid must still keep them all close.
+- (void)testASlowDriftKeepsEveryBeatClose {
+    VibeTestDrums drums;
+    std::vector<float> audio((size_t)(drums.rate * 300), 0.0f);
+    std::vector<double> beats = {0.1};
+    while (beats.size() < 595) {
+        beats.push_back(beats.back() + 0.5 * (1 + 0.0005 * std::sin(2 * M_PI * (double)beats.size() / 595)));
+    }
+    for (double beat : beats) {
+        drums.add(audio, beat, 0.8, 60, 0.08);
+        drums.add(audio, beat, 0.5, 5000, 0.004);
+    }
+    VibeBeatGrid *grid = VibeTestGrids(audio, {65536}).firstObject;
+    double worst = 0;
+    for (double beat : beats) {
+        worst = std::max(worst, VibeTestMiss(beat, [grid timeOfBeat:0], 60 / grid.finalTempo));
+    }
+    XCTAssertLessThan(worst, 0.05);
+}
+
+// Clicks of a few ms never sound like music coming in, so there is no
+// entrance to read. The last one is 5 ms from the file's end, which must not
+// stand in for it. Every click is the same, so the bar is a guess.
+- (void)testClicksAloneHaveNoEntrance {
+    VibeTestDrums drums;
+    drums.bpm = 100;
+    drums.seconds = 29.505;
+    std::vector<float> audio((size_t)(drums.rate * drums.seconds), 0.0f);
+    for (double at = 0.1; at < drums.seconds; at += drums.period()) {
+        drums.add(audio, at, 0.5, 3000, 0.0005);
+    }
+    VibeBeatGrid *grid = VibeTestGrids(audio, {65536}).firstObject;
+    XCTAssertNotNil(grid);
+    XCTAssertLessThan(grid.barConfidence, 0.5);
+}
+
 // The half and double grids start their bars where the grid at the tempo
 // does, so a switch between them never moves the bar.
 - (void)testTheThreeGridsStartTheirBarsTogether {
