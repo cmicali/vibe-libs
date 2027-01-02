@@ -5,6 +5,7 @@
 
 #import "AudioBPMAnalyzer.h"
 #import "AnalysisFramerMath.h"
+#import "AnalysisLineMath.h"
 #import <Accelerate/Accelerate.h>
 #import <os/lock.h>
 #include <vector>
@@ -112,6 +113,121 @@ static double VibeCombPhaseBestInterpolated(const double *env, size_t winLen, do
     double best = 0;
     vDSP_maxvD(acc.data(), 1, &best, phases);
     return best;
+}
+
+// The widening pass. The phase comb's window is 40 s at most, and its fine pass
+// leaves a tempo good to a few hundredths of a BPM. Over a longer span the same
+// misfit moves the beats further, so each wider window fixes the tempo closer.
+// The reaches are half-windows in seconds, and the last is the whole track.
+//
+// TRAP: a fit over the comb's own 40 s made some tempos worse. Where the drums
+// change partway, their attacks sit a few ms apart, and a short fit reads that
+// as a slope. For the same reason, a window that fails does not end the pass:
+// the next one averages over more of the track.
+static const double kWidenReaches[] = {40, 80, INFINITY};
+// One measured offset per this many beats.
+static const long kWidenGroupBeats = 8;
+// How far from its predicted place a group is looked for, as a share of a beat.
+static const double kWidenSearch = 0.15;
+// What VibeFitOnsets allows a group beyond the median misses.
+static const double kWidenOutlierFloorSeconds = 0.002;
+// A wider window counts only when this share of its groups lands this near the
+// line. A tempo that drifts or steps misses it, and keeps the narrower answer.
+static const double kWidenToleranceSeconds = 0.01;
+static const double kWidenShareInPhase = 0.9;
+static const size_t kWidenMinimumGroups = 5;
+// The reported tempo moves to a whole or half BPM only when it is this near,
+// over a window at least this long, and only when its beats stay this close to
+// the line's to both ends of the window that was checked.
+static const double kSnapBPM = 0.012;
+static const double kSnapToleranceSeconds = 0.025;
+static const double kSnapMinimumSeconds = 150;
+
+// A grid over the envelope: the beat at `phase`, one every `lag` samples, and
+// the span of samples it was checked over.
+struct VibeTempoLine {
+    double lag;
+    double phase;
+    double span;
+};
+
+// Fits the line's lag and phase to the envelope within `reach` samples of its
+// middle. It leaves the line alone when the beats there don't keep to one tempo,
+// or when too few of them sound to tell.
+static void VibeFitTempoLine(const std::vector<float> &env, double fps, double reach, VibeTempoLine *line) {
+    const double middle = env.size() / 2.0;
+    const double from = std::max(0.0, middle - reach), to = std::min((double)env.size() - 2, middle + reach);
+    const double L = line->lag;
+    const long firstBeat = (long)std::ceil((from - line->phase) / L), lastBeat = (long)std::floor((to - line->phase) / L);
+    const int steps = (int)std::ceil(kWidenSearch * L * 4); // quarter samples each way
+    std::vector<VibeBeatOnset> groups;
+    std::vector<double> sums(2 * steps + 1);
+    for (long k = firstBeat; k + kWidenGroupBeats - 1 <= lastBeat; k += kWidenGroupBeats) {
+        std::fill(sums.begin(), sums.end(), 0.0);
+        for (long b = k; b < k + kWidenGroupBeats; b++) {
+            // Every fourth quarter sample sits at the same fraction between two.
+            for (int quarter = 0; quarter < 4; quarter++) {
+                const double at = line->phase + b * L + (quarter - steps) * 0.25;
+                const long first = (long)std::floor(at);
+                const double fraction = at - first;
+                const long skipped = std::max(0L, -first);
+                const long count = std::min((2 * steps - quarter) / 4 + 1L, (long)env.size() - 1 - first);
+                const float *here = env.data() + first;
+                for (long i = skipped; i < count; i++) {
+                    sums[quarter + 4 * i] += here[i] + fraction * (here[i + 1] - here[i]);
+                }
+            }
+        }
+        const size_t best = std::max_element(sums.begin(), sums.end()) - sums.begin();
+        // The center of the onset's own peak: the sums above half its height.
+        double weight = 0, moment = 0;
+        const double half = sums[best] / 2;
+        auto add = [&](size_t i) {
+            weight += sums[i] - half;
+            moment += (sums[i] - half) * i;
+        };
+        for (size_t i = best; i < sums.size() && sums[i] > half; i++) {
+            add(i);
+        }
+        for (size_t i = best; i-- > 0 && sums[i] > half;) {
+            add(i);
+        }
+        if (weight > 0) {
+            const double beat = k + (kWidenGroupBeats - 1) / 2.0;
+            groups.push_back({beat, line->phase + beat * L + (moment / weight - steps) * 0.25, sums[best]});
+        }
+    }
+    VibeGridLine fit;
+    if (!VibeFitOnsets(groups, kWidenMinimumGroups, kWidenOutlierFloorSeconds * fps, &fit)) {
+        return;
+    }
+    const double tolerance = kWidenToleranceSeconds * fps;
+    const size_t inPhase = std::count_if(groups.begin(), groups.end(),
+                                         [&](const VibeBeatOnset &g) { return fit.missOf(g) <= tolerance; });
+    if (inPhase < kWidenShareInPhase * groups.size()) {
+        return;
+    }
+    *line = {fit.period, fit.start, to - from};
+}
+
+// The line fitted over each wider window in turn, up to the whole track.
+static VibeTempoLine VibeWidenedTempoLine(const std::vector<float> &env, double fps, VibeTempoLine line) {
+    for (double reach : kWidenReaches) {
+        VibeFitTempoLine(env, fps, reach * fps, &line);
+        if (reach * fps >= env.size() / 2.0) {
+            break;
+        }
+    }
+    return line;
+}
+
+// The whole or half BPM beside `bpm`, when the beats can't tell them apart over
+// the `seconds` they were checked. Most dance music is made at one.
+static double VibeSnappedBPM(double bpm, double seconds) {
+    const double round = std::round(bpm * 2) / 2;
+    const double drift = std::fabs(round / bpm - 1) * seconds / 2;
+    return seconds >= kSnapMinimumSeconds && std::fabs(round - bpm) <= kSnapBPM && drift <= kSnapToleranceSeconds
+            ? round : bpm;
 }
 
 // The envelope at a grid position, rounded as the phase sweep rounds it. Like
@@ -389,11 +505,12 @@ static const double kRankedTempoSpacing = 0.04;
     std::swap(_magnitudes, _prevMagnitudes);
 }
 
-// Tempo, in five passes, each its own method below and each named for what it
+// Tempo, in six passes, each its own method below and each named for what it
 // answers. In order: flatten the envelope to onset spikes, find the lags whose
 // harmonics line up, list that lag's whole metrical family, ask which family
-// member's grid actually lands on the onsets, and refine that period against
-// the envelope without a tolerance window.
+// member's grid actually lands on the onsets, refine that period against the
+// envelope without a tolerance window, and then, on a track longer than the
+// comb's window, against more of the track (VibeFitTempoLine).
 //
 // Every early return is a refusal to guess. No tempo at all beats a wrong one,
 // because an app may act on the tempo, as with skips by the bar.
@@ -464,7 +581,14 @@ static const double kRankedTempoSpacing = 0.04;
         }
         kept.push_back(candidate.lag);
         double lag = [self refinedLag:candidate.lag withExactEnvelope:envExact winLength:winLen];
-        [ranked addObject:@((float)(60.0 * fps / lag))];
+        double bpm = 60.0 * fps / lag;
+        if (n > winLen) {
+            const VibeTempoLine line = VibeWidenedTempoLine(detrended, fps,
+                    {lag, (double)((n - winLen) / 2 + candidate.phase), (double)winLen});
+            lag = line.lag;
+            bpm = VibeSnappedBPM(60.0 * fps / lag, line.span / fps);
+        }
+        [ranked addObject:@((float)bpm)];
         if (kept.size() == 1) {
             _firstBeatTime = [self firstBeatTimeOfPhase:(n - winLen) / 2 + candidate.phase lag:lag];
         }

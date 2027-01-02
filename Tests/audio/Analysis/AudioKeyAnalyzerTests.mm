@@ -4,7 +4,7 @@
 //
 
 #import <XCTest/XCTest.h>
-#import "AudioKeyAnalyzer.h"
+#import "AudioKeyAnalyzer+Debug.h"
 #include <algorithm>
 #include <vector>
 #include <cmath>
@@ -27,15 +27,20 @@ static std::vector<float> VibeTestAMinorChord(double seconds) {
 }
 
 static VibeMusicalKey VibeTestAnalyzeKey(const std::vector<float> &audio,
-                                         const std::vector<size_t> &chunks) {
-    AudioKeyAnalyzer *analyzer = [[AudioKeyAnalyzer alloc] initWithSampleRate:kTestSampleRate];
+                                         const std::vector<size_t> &chunks,
+                                         double rate = kTestSampleRate, double *tuningCents = nullptr) {
+    AudioKeyAnalyzer *analyzer = [[AudioKeyAnalyzer alloc] initWithSampleRate:rate];
     size_t offset = 0, index = 0;
     while (offset < audio.size()) {
         size_t take = std::min(chunks[index++ % chunks.size()], audio.size() - offset);
         [analyzer appendMonoSamples:audio.data() + offset frameCount:take];
         offset += take;
     }
-    return [analyzer finish];
+    const VibeMusicalKey key = [analyzer finish];
+    if (tuningCents) {
+        *tuningCents = analyzer.tuningCents;
+    }
+    return key;
 }
 
 static std::vector<float> VibeTestChromaticFloor(double seconds) {
@@ -57,6 +62,25 @@ static std::vector<float> VibeTestChromaticFloor(double seconds) {
 - (void)testDetectsASustainedMinorTriad {
     std::vector<float> audio = VibeTestAMinorChord(20.0);
     XCTAssertEqual(VibeTestAnalyzeKey(audio, {65536}), VibeMusicalKeyMake(9, 1)); // A minor
+}
+
+// The note weights are one set for every tonic, so each key must read alike.
+- (void)testEveryTriadReadsAsItsKey {
+    for (int tonic = 0; tonic < 12; tonic++) {
+        for (int minor = 0; minor <= 1; minor++) {
+            const double root = 130.81 * std::exp2(tonic / 12.0);
+            const double third = root * std::exp2((minor ? 3 : 4) / 12.0), fifth = root * std::exp2(7 / 12.0);
+            std::vector<float> audio((size_t)(kTestSampleRate * 8));
+            for (size_t i = 0; i < audio.size(); i++) {
+                const double t = 2 * M_PI * i / kTestSampleRate;
+                for (int harmonic = 1; harmonic <= 4; harmonic++) {
+                    audio[i] += 0.1 / harmonic * (std::sin(t * root * harmonic) + std::sin(t * third * harmonic)
+                                                  + std::sin(t * fifth * harmonic) + std::sin(t * root / 2 * harmonic));
+                }
+            }
+            XCTAssertEqual(VibeTestAnalyzeKey(audio, {65536}), VibeMusicalKeyMake(tonic, minor), @"%d %d", tonic, minor);
+        }
+    }
 }
 
 - (void)testMinorThirdAgainstTheRootsFifthHarmonic {
@@ -99,6 +123,47 @@ static std::vector<float> VibeTestChromaticFloor(double seconds) {
         XCTAssertEqual(VibeTestAnalyzeKey(audio, chunks), reference,
                        @"first chunk size %zu", chunks.front());
     }
+}
+
+// Telling the analyzer a rate scaled by the detuning plays the audio sharp or
+// flat with no resampler in the way.
+- (void)testADetunedChordKeepsItsKey {
+    std::vector<float> audio = VibeTestAMinorChord(20.0);
+    srand48(1);
+    for (float &sample : audio) {
+        sample += 0.05 * (drand48() - 0.5);
+    }
+    for (double cents : {-45.0, -30.0, -15.0, 0.0, 15.0, 30.0, 45.0}) {
+        for (size_t chunk : {audio.size(), (size_t)4096, (size_t)32769, (size_t)7001}) {
+            double tuning = 0;
+            XCTAssertEqual(VibeTestAnalyzeKey(audio, {chunk}, kTestSampleRate * std::exp2(cents / 1200), &tuning),
+                           VibeMusicalKeyMake(9, 1), @"%g cents, chunk %zu", cents, chunk);
+            XCTAssertEqualWithAccuracy(tuning, cents, 2, @"chunk %zu", chunk);
+        }
+    }
+}
+
+- (void)testNoiseReportsNoTuning {
+    std::vector<float> audio((size_t)(kTestSampleRate * 20));
+    srand48(1);
+    for (float &sample : audio) {
+        sample = 0.5 * (drand48() - 0.5);
+    }
+    double tuning = 1;
+    VibeTestAnalyzeKey(audio, {audio.size()}, kTestSampleRate, &tuning);
+    XCTAssertEqual(tuning, 0);
+}
+
+// Vibe's fit-key-weights.py reads the notes in this order.
+- (void)testNoteEnergiesRunByOctaveFromA1ThenPitchClassFromC {
+    std::vector<float> audio = VibeTestAMinorChord(20.0);
+    AudioKeyAnalyzer *analyzer = [[AudioKeyAnalyzer alloc] initWithSampleRate:kTestSampleRate];
+    [analyzer appendMonoSamples:audio.data() frameCount:audio.size()];
+    [analyzer finish];
+    NSArray<NSNumber *> *energies = analyzer.debugNoteEnergies;
+    XCTAssertEqual(energies.count, 72u);
+    NSNumber *loudest = [energies valueForKeyPath:@"@max.self"];
+    XCTAssertEqual([energies indexOfObject:loudest], 2u * 12 + 9); // A3
 }
 
 - (void)testUnalignedInputMatchesAlignedInput {

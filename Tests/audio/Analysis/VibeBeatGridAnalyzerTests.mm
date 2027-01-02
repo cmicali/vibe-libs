@@ -6,6 +6,7 @@
 #import <XCTest/XCTest.h>
 #import "VibeBeatGridAnalyzer.h"
 #import "AudioBPMAnalyzer.h"
+#import "AnalysisLineMath.h"
 #include <vector>
 #include <cmath>
 
@@ -509,6 +510,20 @@ static VibeTestDrums VibeTestBackbeat(long barFrom) {
     XCTAssertLessThan(grid.barConfidence, 0.5);
 }
 
+// The bar starts where the music comes in, even within the track's first bar,
+// where less than a bar of silence comes before it.
+- (void)testAnEntranceInTheFirstBarsStartsTheBar {
+    for (long beats = 0; beats < 8; beats++) {
+        VibeTestDrums drums;
+        drums.first = 0.09375;
+        drums.silentUntil = drums.timeOfBeat(beats) - 0.01;
+        VibeBeatGrid *grid = VibeTestGrids(drums.render(), {65536}).firstObject;
+        const NSInteger entry = (NSInteger)std::lround([grid beatAtTime:drums.timeOfBeat(beats)]);
+        XCTAssertEqual([grid barBeatOfBeat:entry], 0, @"%ld beats in", beats);
+        XCTAssertGreaterThanOrEqual(grid.barConfidence, 0.7, @"%ld beats in", beats);
+    }
+}
+
 // The half and double grids start their bars where the grid at the tempo
 // does, so a switch between them never moves the bar.
 - (void)testTheThreeGridsStartTheirBarsTogether {
@@ -597,6 +612,27 @@ static VibeTestDrums VibeTestBackbeat(long barFrom) {
     XCTAssertLessThan(bpm.firstBeatTime, 0.0);
     VibeBeatGridAnalyzer *empty = [[VibeBeatGridAnalyzer alloc] initWithSampleRate:kTestRate];
     XCTAssertEqual([empty finish].count, 0u);
+}
+
+#pragma mark - The line through the onsets
+
+// A beat every half second from 0.25 s. Each fifth onset is weak and far off,
+// and two strong ones miss. None of them moves the line.
+- (void)testTheLineLeavesOutWeakAndStrayOnsets {
+    std::vector<VibeBeatOnset> onsets;
+    for (int k = 0; k < 100; k++) {
+        const bool weak = k % 5 == 0;
+        onsets.push_back({(double)k, 0.25 + 0.5 * k + (weak ? 0.1 : 0), weak ? 0.1 : 1.0});
+    }
+    onsets[41].time += 0.05;
+    onsets[98].time -= 0.05;
+    VibeGridLine line;
+    XCTAssertTrue(VibeFitOnsets(onsets, 8, 0.002, &line));
+    XCTAssertEqualWithAccuracy(line.start, 0.25, 1e-9);
+    XCTAssertEqualWithAccuracy(line.period, 0.5, 1e-9);
+    XCTAssertEqual(onsets.size(), 80u);
+    std::vector<VibeBeatOnset> few(onsets.begin(), onsets.begin() + 8);
+    XCTAssertFalse(VibeFitOnsets(few, 8, 0.002, &line));
 }
 
 #pragma mark - The tempo analyzer's phase
