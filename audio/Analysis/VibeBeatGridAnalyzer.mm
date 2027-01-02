@@ -235,9 +235,6 @@ static void VibeFitLine(const std::vector<float> &env, VibeGridLine *line, const
     for (size_t round = 0; round < roundCount; round++) {
         std::vector<VibeBeatOnset> onsets =
             VibeOnsetsNearLine(env, fitted, rounds[round].span, rounds[round].reachSeconds);
-        if (onsets.size() < kFitMinimumBeats) {
-            return;
-        }
         if (!VibeFitOnsets(onsets, kFitMinimumBeats, kFitOutlierFloorSeconds, &fitted)) {
             return;
         }
@@ -291,12 +288,11 @@ static double VibeShareOnLine(const std::vector<float> &env, const VibeGridLine 
     return all > 0 ? hit / all : 0.0;
 }
 
-// The mean of a value at each place of a cycle of `length` beats, where the
-// first value is beat `firstBeat`'s.
-static std::vector<double> VibePlaceMeans(const std::vector<double> &values, long firstBeat, long length) {
-    std::vector<double> sum((size_t)length, 0.0), count((size_t)length, 0.0);
+// The mean of a value at each place of a cycle of `length` values.
+static std::vector<double> VibePlaceMeans(const std::vector<double> &values, size_t length) {
+    std::vector<double> sum(length, 0.0), count(length, 0.0);
     for (size_t i = 0; i < values.size(); i++) {
-        const size_t place = (size_t)VibeModulo(firstBeat + (long)i, length);
+        const size_t place = i % length;
         sum[place] += values[i];
         count[place] += 1;
     }
@@ -333,28 +329,19 @@ static double VibeSpread(const std::vector<double> &values) {
 // explains: the spread of its means at each place of the cycle, over its own.
 // Values that barely vary, such as a track with nothing in the low band,
 // have no cycle, so rounding can't make one.
-static double VibeCycleShare(const std::vector<double> &values, long firstBeat, long length) {
+static double VibeCycleShare(const std::vector<double> &values, size_t length) {
     const double spread = VibeSpread(values);
-    return spread > 1e-6 ? VibeSpread(VibePlaceMeans(values, firstBeat, length)) / spread : 0.0;
+    return spread > 1e-6 ? VibeSpread(VibePlaceMeans(values, length)) / spread : 0.0;
 }
 
-// The low band's strongest attack on each of a line's beats from `first`.
-static std::vector<double> VibeLowAttacks(const std::vector<float> &low, const VibeGridLine &line, long first,
-                                          size_t beats) {
+// Whether the low band's attacks on a line's beats from `first` fit a
+// three-beat bar, which the grid can't hold.
+static bool VibeBarOfThree(const std::vector<float> &low, const VibeGridLine &line, long first, size_t beats) {
     std::vector<double> attacks(beats);
     for (size_t i = 0; i < beats; i++) {
-        attacks[i] = VibeLowAttackAt(low, line, (double)(first + (long)i));
+        attacks[i] = std::log(VibeLowAttackAt(low, line, (double)(first + (long)i)) + 1e-3);
     }
-    return attacks;
-}
-
-// Whether the low band's attacks fit a three-beat bar, which the grid can't
-// hold.
-static bool VibeBarOfThree(std::vector<double> lowAttacks) {
-    for (double &attack : lowAttacks) {
-        attack = std::log(attack + 1e-3);
-    }
-    return VibeCycleShare(lowAttacks, 0, 3) - VibeCycleShare(lowAttacks, 0, 4) > kTripleLimit;
+    return VibeCycleShare(attacks, 3) - VibeCycleShare(attacks, 4) > kTripleLimit;
 }
 
 struct VibeGridEnergy {
@@ -368,10 +355,10 @@ struct VibeGridEnergy {
 static const long kSixteenthsPerBar = 4 * kBeatsPerBar;
 
 // A band's level at each sixteenth from step `first`, as prefix sums, and its
-// mean energy there in `means` when given.
+// mean energy there in `means`. The sums let each pair of windows take three
+// reads.
 static std::vector<double> VibeSectionLevels(const std::vector<float> &energy, double mean, double first, double step,
-                                             std::vector<double> *means = nullptr) {
-    // Prefix sums of log energy let each pair of windows take three reads.
+                                             std::vector<double> *means) {
     // The offset keeps levels below a tenth of the mean near zero.
     std::vector<double> levels = {0};
     size_t from = (size_t)std::lround(first);
@@ -384,13 +371,10 @@ static std::vector<double> VibeSectionLevels(const std::vector<float> &energy, d
         for (size_t j = from; j < to; j++) {
             sum += energy[j];
         }
-        if (means) {
-            means->push_back(sum / (double)(to - from));
-        }
+        means->push_back(sum / (double)(to - from));
         levels.push_back(levels.back() + (mean > 0 ? std::log1p(10 * sum / (step * mean)) : 0.0));
         from = to;
     }
-
     return levels;
 }
 
@@ -430,7 +414,7 @@ static std::vector<double> VibeSectionChanges(const std::vector<double> &levels,
 // share. A silent band's mean is 0, and its steps never pass it. Infinity for
 // none, as in a click track.
 static const size_t kEntryHoldSteps = 100;
-static const double kEntryHoldPart = 0.3;
+static const size_t kEntryHoldSounding = 30;
 static const double kEntryHoldShare = 0.1;
 static double VibeEnergyEntry(const VibeGridEnergy &bands, double fraction) {
     const auto &[high, low, treble, bass] = bands;
@@ -444,7 +428,7 @@ static double VibeEnergyEntry(const VibeGridEnergy &bands, double fraction) {
         for (size_t m = start; m < start + kEntryHoldSteps; m++) {
             sounding += low[m] > bass * held || high[m] > treble * held;
         }
-        if ((double)sounding >= kEntryHoldPart * (double)kEntryHoldSteps) {
+        if (sounding >= kEntryHoldSounding) {
             return (double)start;
         }
     }
@@ -506,10 +490,10 @@ static void VibeRefineLine(const std::vector<VibeAttackPeak> &peaks, double reac
                            VibeGridLine *line) {
     std::vector<VibeBeatOnset> onsets;
     for (const VibeAttackPeak &peak : peaks) {
-        const long k = std::lround((peak.time - line->start) / line->period);
-        if (std::fabs(peak.time) <= reach &&
-            std::fabs(peak.time - line->start - (double)k * line->period) < tolerance) {
-            onsets.push_back({(double)k, peak.time, peak.weight});
+        const double beat = std::round((peak.time - line->start) / line->period);
+        const VibeBeatOnset onset = {beat, peak.time, peak.weight};
+        if (std::fabs(peak.time) <= reach && line->missOf(onset) < tolerance) {
+            onsets.push_back(onset);
         }
     }
     VibeLineThroughOnsets(onsets, kFitMinimumBeats, line);
@@ -572,11 +556,11 @@ static const struct {
     size_t span;
     double high, low;
 } kChangeWeights[] = {{kSixteenthsPerBar / 4, 0.2071, 0.3277}, {kSixteenthsPerBar, 0.1258, 0.4416}};
-// Where the music comes in, by the share of the track's mean it is read at.
-static const double kFaintEntry = 0.001;
+// Where the music comes in, by the share of the track's mean it is read at,
+// the faintest first.
 static const struct {
     double share, weight;
-} kEntryWeights[] = {{kFaintEntry, 1.5221}, {0.1, 0.6898}};
+} kEntryWeights[] = {{0.001, 1.5221}, {0.1, 0.6898}};
 // How near the entrance counts as on a sixteenth, in sixteenths.
 static const double kEntryWidth = 0.4;
 // Each band's level this many sixteenths after the bar's start: the kick is
@@ -615,14 +599,10 @@ static double VibeFindBar(const VibeGridEnergy &bands, const std::vector<float> 
     std::vector<double> highMeans, lowMeans;
     const std::vector<double> upper = VibeSectionLevels(high, treble, start, step, &highMeans);
     const std::vector<double> lower = VibeSectionLevels(low, bass, start, step, &lowMeans);
-    size_t heard = 0;
     for (const auto &[share, weight] : kEntryWeights) {
         const double entry = (VibeEnergyEntry(bands, share) - start) / step;
         if (!std::isfinite(entry)) {
             continue;
-        }
-        if (share == kFaintEntry) {
-            heard = (size_t)std::max(0.0, std::round(entry));
         }
         std::vector<double> near(kSixteenthsPerBar);
         for (long p = 0; p < kSixteenthsPerBar; p++) {
@@ -631,12 +611,14 @@ static double VibeFindBar(const VibeGridEnergy &bands, const std::vector<float> 
         }
         add(weight, near);
     }
+    const double faint = (VibeEnergyEntry(bands, kEntryWeights[0].share) - start) / step;
+    const size_t heard = std::isfinite(faint) ? (size_t)std::max(0.0, std::round(faint)) : 0;
     for (const auto &weights : kChangeWeights) {
         add(weights.high, VibeSectionChanges(upper, weights.span, heard));
         add(weights.low, VibeSectionChanges(lower, weights.span, heard));
     }
-    const std::vector<double> highLevels = VibeShares(VibePlaceMeans(highMeans, 0, kSixteenthsPerBar));
-    const std::vector<double> lowLevels = VibeShares(VibePlaceMeans(lowMeans, 0, kSixteenthsPerBar));
+    const std::vector<double> highLevels = VibeShares(VibePlaceMeans(highMeans, kSixteenthsPerBar));
+    const std::vector<double> lowLevels = VibeShares(VibePlaceMeans(lowMeans, kSixteenthsPerBar));
     for (const auto &weights : kLevelWeights) {
         add(weights.high, highLevels, weights.ahead);
         add(weights.low, lowLevels, weights.ahead);
@@ -664,7 +646,7 @@ static double VibeFindBar(const VibeGridEnergy &bands, const std::vector<float> 
     const long first = VibeFirstBeat(*line);
     const double beats = std::max(0.0, (VibeEnvelopeSeconds(low) - line->start) / line->period - (double)first);
     const bool guess = beats < (double)kBarMinimumBeats ||
-                       VibeBarOfThree(VibeLowAttacks(lowAttack, *line, first, (size_t)beats));
+                       VibeBarOfThree(lowAttack, *line, first, (size_t)beats);
     return guess ? std::min(1.0 / total, kGuessedBarConfidence) : 1.0 / total;
 }
 
@@ -681,10 +663,10 @@ static void VibeFitShortTrack(const std::vector<float> &highAttack, const std::v
     }
 }
 
-// The attack weight on a line's beats, within a tenth of a beat.
+// The attack weight on a line's beats, within kConfidenceSpan of them.
 static double VibeAttacksOnBeats(const std::vector<float> &env, const VibeGridLine &line) {
     double sum = 0;
-    for (const VibeBeatOnset &o : VibeOnsetsNearLine(env, line, 0.1)) {
+    for (const VibeBeatOnset &o : VibeOnsetsNearLine(env, line, kConfidenceSpan)) {
         sum += o.strength;
     }
     return sum;

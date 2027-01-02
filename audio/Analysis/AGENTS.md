@@ -54,7 +54,7 @@ Scored with Vibe's `validate-tempo-precision.py`, on generated tracks of 5 to 8 
 
 **`VibeBeatGridAnalyzer` streams like the others, and feeds an `AudioBPMAnalyzer` of its own.** So its tempo is exactly the tempo analyzer's for the same samples. An app that runs both runs the tempo twice, about a tenth of a decode. Beside it, the grid keeps two envelopes a millisecond apart: the energy from 2 to 8 kHz, through a high-pass and a low-pass in series, and below 150 Hz, through a fourth-order low-pass. Each sample runs the filters on its own, in order, so the block sizes never reach a result, though the grid runs behind no framer. The envelopes take two floats a millisecond, about 29 MB an hour, until `finish`.
 
-**`finish` fits the line by the track's length, and then finds every track's bar the same way.** A track under 96 bars is fitted outward from the middle. A longer one is fitted whole. A long track silent in either band is fitted as a short one.
+**`finish` fits the line by the track's length, and then finds every track's bar the same way.** A track under 96 bars is fitted outward from the middle. A longer one is fitted whole. A long track silent in either band, or whose tempo drifts, is fitted as a short one.
 
 ### The line of a track under 96 bars
 
@@ -176,11 +176,11 @@ These are scored on the corpora the picker was fitted on. Held out, the same fit
 
 | Corpus | Files | On the beat | A quarter off | Half off | Octave or none | F-measure, mean | Bias | Spread, median | Bar right |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Groove | 375 | 81.1% | 6.1% | 7.7% | 5.1% | 0.862 | +16.0 ms | 2.9 ms | 84.9% |
+| Groove | 375 | 80.5% | 6.4% | 8.0% | 5.1% | 0.856 | +15.8 ms | 2.8 ms | 85.1% |
 | GTZAN | 999 | 76.2% | 8.2% | 4.4% | 11.2% | 0.848 | +9.8 ms | 7.4 ms | 56.6% |
-| Ballroom | 698 | 73.4% | 6.6% | 4.4% | 15.6% | 0.879 | −5.4 ms | 7.5 ms | 82.4% |
+| Ballroom | 698 | 73.4% | 6.6% | 4.4% | 15.6% | 0.879 | −5.4 ms | 7.5 ms | 80.6% |
 | BRID | 93 | 84.9% | 10.8% | 2.2% | 2.2% | 0.797 | −3.2 ms | 12.2 ms | no bars |
-| Candombe | 35 | 2.9% | 91.4% | 0% | 5.7% | 0.316 | | | |
+| Candombe | 35 | 2.9% | 94.3% | 0% | 2.9% | 0.324 | | | |
 
 **Candombe's performances speed up over several minutes**, and one tempo can't follow them. A grid with an anchor where the tempo bends can, and finding those is later work.
 
@@ -188,13 +188,13 @@ These are scored on the corpora the picker was fitted on. Held out, the same fit
 
 | Corpus | The first beat alone, score half | Four cues, score half | One score, fit half | One score, score half |
 | --- | --- | --- | --- | --- |
-| Groove | 22.4% | 78.3% | 89.3% | 80.5% |
-| GTZAN | 26.8% | 45.8% | 55.6% | 57.5% |
-| Ballroom | 54.8% | 73.0% | 81.1% | 83.9% |
+| Groove | 22.4% | 78.3% | 90.6% | 79.7% |
+| GTZAN | 26.8% | 45.8% | 54.5% | 58.6% |
+| Ballroom | 54.8% | 73.0% | 77.8% | 83.9% |
 
-"The first beat alone" was the first beat where the music comes in, as the grid first shipped. "Four cues" was a score of the short path's own, by beats. The one score replaced it. GTZAN's clips are cut from the middle of songs, so where the music comes in says nothing there. Where `barConfidence` is 0.5 or more, the bar is right on 83% of Groove's score half, 65% of GTZAN's, and 91% of Ballroom's.
+"The first beat alone" was the first beat where the music comes in, as the grid first shipped. "Four cues" was a score of the short path's own, by beats. The one score replaced it. GTZAN's clips are cut from the middle of songs, so where the music comes in says nothing there. Where `barConfidence` is 0.5 or more, the bar is right on 82% of Groove's score half, 65% of GTZAN's, and 90% of Ballroom's.
 
-**Excerpts of dance tracks are scored too, on 849 tracks the analyzer had not seen.** Each is 30 to 170 s long, from the track's start or from its middle, and analyzed alone. Half tuned the weights. On the 427 held out, the bar is right at both ends on 76.6%, against 54.8% with the four cues. From the track's start it is 81.7% against 77.5%, and from the middle 71.3% against 31.1%. It fixed 101 and broke 8.
+**Excerpts of dance tracks are scored too, on 849 tracks the analyzer had not seen.** Each is 30 to 170 s long, from the track's start or from its middle, and analyzed alone. Half tuned the weights. On the 427 held out, the bar is right at both ends on 76.6%, against 54.8% with the four cues. From the track's start it is 81.2% against 77.5%, and from the middle 71.8% against 31.1%. It fixed 103 and broke 10.
 
 **Tracks of 96 bars or more are scored against a DJ app's grids, on 1,699 full tracks.** The corpora's clips are nearly all shorter, so they say little about the long path. Most of those grids are the other app's own guesses, unchecked by a person, so the score is agreement, not truth. Its MP3 times are offset by the file's encoder header, and the score corrects for that. A hash of the file's name keeps 805 tracks for tuning and 894 held out. A track counts when the bar starts within 25 ms at its first bar and still does at its last beat. Earlier forms of the score were also run on the held-out tracks.
 
@@ -203,7 +203,7 @@ These are scored on the corpora the picker was fitted on. Held out, the same fit
 | Bar start right at the first bar | 85.5% | 87.8% |
 | Right at the first bar and the last beat | 84.9% | 87.4% |
 
-The table predates the weights shared with short tracks and the tempo's whole-track fit. With both, the recovery rules are right on 84.1% of the 849 new tracks, and the one score on 87.9%. On the 894, it fixed 37 tracks and broke 15. `barConfidence` under 0.5 was right on 38%, from 0.5 to 0.9 on 82%, and from 0.9 on 92%. It also holds up better on damaged openings. On 400 of the held-out tracks, an 8 s fade-in left 77.0% of bar starts right, against 59.8%. A cut of the first 100 ms left 76.2%, against 70.0%.
+The table predates the weights shared with short tracks and the tempo's whole-track fit. With both, the recovery rules are right on 84.1% of the 849 new tracks, and the one score on 87.6%. On the 894, it fixed 37 tracks and broke 15. `barConfidence` under 0.5 was right on 38%, from 0.5 to 0.9 on 82%, and from 0.9 on 92%. It also holds up better on damaged openings. On 400 of the held-out tracks, an 8 s fade-in left 77.0% of bar starts right, against 59.8%. A cut of the first 100 ms left 76.2%, against 70.0%.
 
 **No set here has full songs of other music.** The long path's choice among 16 sixteenths is tested on dance tracks and on Groove's long takes alone.
 

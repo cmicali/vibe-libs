@@ -7,6 +7,7 @@
 #import "VibeBeatGridAnalyzer.h"
 #import "AudioBPMAnalyzer.h"
 #import "AnalysisLineMath.h"
+#include <set>
 #include <vector>
 #include <cmath>
 
@@ -62,6 +63,30 @@ struct VibeTestDrums {
             }
             add(out, beat, click, 5000.0, 0.004);
             add(out, beat + p / 2, hat, 7000.0, 0.004);
+        }
+        return out;
+    }
+
+    // A kick and a snare on these sixteenths of each bar, and a hat on every
+    // other one.
+    std::vector<float> renderSixteenths(const std::set<long> &kicks, const std::set<long> &snares) const {
+        std::vector<float> out((size_t)(rate * seconds), 0.0f);
+        for (long i = 0;; i++) {
+            const double at = first + (double)i * period() / 4;
+            if (at >= seconds) {
+                break;
+            }
+            if (kicks.count(i % 16)) {
+                add(out, at, 0.8, 55, 0.08);
+                add(out, at, 0.3, 4000, 0.004);
+            }
+            if (snares.count(i % 16)) {
+                addNoise(out, at, 0.5, 0.04);
+                add(out, at, 0.4, 200, 0.03);
+            }
+            if (i % 2 == 0) {
+                addNoise(out, at, 0.15, 0.01);
+            }
         }
         return out;
     }
@@ -397,23 +422,6 @@ static double VibeTestMiss(double time, double first, double period) {
     }
 }
 
-// Where every beat sounds the same, the bar's first beat is where the music
-// comes in, after silence. The step out of silence is the change a new part
-// makes, so the bar is sure.
-- (void)testTheBarStartsWhereTheMusicComesIn {
-    VibeTestDrums drums;
-    drums.first = 0.09375;
-    drums.silentUntil = 1.5;
-    VibeBeatGrid *grid = VibeTestGrids(drums.render(), {65536}).firstObject;
-    XCTAssertNotNil(grid);
-    const NSInteger entry = (NSInteger)std::lround([grid beatAtTime:1.5]);
-    XCTAssertEqualWithAccuracy([grid timeOfBeat:entry], 1.5, 0.002);
-    XCTAssertEqual([grid barBeatOfBeat:entry], 0);
-    XCTAssertEqual([grid barBeatOfBeat:entry + 4], 0);
-    XCTAssertEqual([grid barBeatOfBeat:entry + 1], 1);
-    XCTAssertGreaterThanOrEqual(grid.barConfidence, 0.5);
-}
-
 static VibeTestDrums VibeTestBackbeat(long barFrom) {
     VibeTestDrums drums;
     drums.kick = 0.4;
@@ -519,6 +527,7 @@ static VibeTestDrums VibeTestBackbeat(long barFrom) {
         drums.silentUntil = drums.timeOfBeat(beats) - 0.01;
         VibeBeatGrid *grid = VibeTestGrids(drums.render(), {65536}).firstObject;
         const NSInteger entry = (NSInteger)std::lround([grid beatAtTime:drums.timeOfBeat(beats)]);
+        XCTAssertEqualWithAccuracy([grid timeOfBeat:entry], drums.timeOfBeat(beats), 0.002, @"%ld beats in", beats);
         XCTAssertEqual([grid barBeatOfBeat:entry], 0, @"%ld beats in", beats);
         XCTAssertGreaterThanOrEqual(grid.barConfidence, 0.7, @"%ld beats in", beats);
     }
@@ -530,23 +539,8 @@ static VibeTestDrums VibeTestBackbeat(long barFrom) {
     VibeTestDrums drums;
     drums.bpm = 110;
     drums.seconds = 35;
-    std::vector<float> audio((size_t)(drums.rate * drums.seconds), 0.0f);
-    const double sixteenth = drums.period() / 4;
-    for (long i = 0; (double)i * sixteenth < drums.seconds; i++) {
-        const double at = (double)i * sixteenth;
-        const long place = i % 16;
-        if (place == 0 || place == 8 || place == 10) {
-            drums.add(audio, at, 0.8, 55, 0.08);
-            drums.add(audio, at, 0.3, 4000, 0.004);
-        }
-        if (place == 4 || place == 12) {
-            drums.addNoise(audio, at, 0.5, 0.04);
-            drums.add(audio, at, 0.4, 200, 0.03);
-        }
-        if (i % 2 == 0) {
-            drums.addNoise(audio, at, 0.15, 0.01);
-        }
-    }
+    drums.first = 0;
+    const std::vector<float> audio = drums.renderSixteenths({0, 8, 10}, {4, 12});
     VibeBeatGrid *grid = VibeTestGrids(audio, {65536}).firstObject;
     const NSInteger fourth = (NSInteger)std::lround([grid beatAtTime:4 * drums.period()]);
     XCTAssertEqualWithAccuracy([grid timeOfBeat:fourth], 4 * drums.period(), 0.01);
@@ -561,23 +555,7 @@ static VibeTestDrums VibeTestBackbeat(long barFrom) {
     drums.bpm = 140;
     drums.first = 0.2;
     drums.seconds = 190;
-    std::vector<float> audio((size_t)(drums.rate * drums.seconds), 0.0f);
-    const double sixteenth = drums.period() / 4;
-    for (long i = 0; drums.first + (double)i * sixteenth < drums.seconds; i++) {
-        const double at = drums.first + (double)i * sixteenth;
-        const long place = i % 16;
-        if (place == 0 || place == 7 || place == 10) {
-            drums.add(audio, at, 0.8, 55, 0.08);
-            drums.add(audio, at, 0.3, 4000, 0.004);
-        }
-        if (place == 8) {
-            drums.addNoise(audio, at, 0.5, 0.04);
-            drums.add(audio, at, 0.4, 200, 0.03);
-        }
-        if (i % 2 == 0) {
-            drums.addNoise(audio, at, 0.15, 0.01);
-        }
-    }
+    const std::vector<float> audio = drums.renderSixteenths({0, 7, 10}, {8});
     VibeBeatGrid *grid = VibeTestGrids(audio, {65536}).firstObject;
     XCTAssertLessThan(VibeTestMiss([grid timeOfBeat:100], drums.first, drums.period()), 0.01);
 }
