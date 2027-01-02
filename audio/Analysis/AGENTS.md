@@ -54,7 +54,7 @@ Scored with Vibe's `validate-tempo-precision.py`, on generated tracks of 5 to 8 
 
 **`VibeBeatGridAnalyzer` streams like the others, and feeds an `AudioBPMAnalyzer` of its own.** So its tempo is exactly the tempo analyzer's for the same samples. An app that runs both runs the tempo twice, about a tenth of a decode. Beside it, the grid keeps two envelopes a millisecond apart: the energy from 2 to 8 kHz, through a high-pass and a low-pass in series, and below 150 Hz, through a fourth-order low-pass. Each sample runs the filters on its own, in order, so the block sizes never reach a result, though the grid runs behind no framer. The envelopes take two floats a millisecond, about 29 MB an hour, until `finish`.
 
-**At `finish` it fits one line through the high band's attacks at the tempo's beats.** An attack is the rise of the band's level in dB, over a 4 ms average, weighted by its loudness. Each beat's onset is its strongest attack near the line, to a fraction of a millisecond. The weakest 40% are left out, the line is fitted by weighted least squares, and onsets that miss it by more than four median misses and 2 ms are dropped. The first round searches 0.15 of a beat each way, within 20 s of the track's middle, where the tempo analyzer found its phase. Where the tempo analyzer's whole-track fit was refused, its tempo can be 0.15 BPM off. Over six minutes that is most of a beat, and a first round over the whole track chases the wrong onsets. Then 60 s, then the whole track, a tenth of a beat each way.
+**At `finish` it fits one line through the high band's attacks at the tempo's beats.** An attack is the rise of the band's level in dB, over a 4 ms average, weighted by its loudness. Each beat's onset is its strongest attack near the line, to a fraction of a millisecond. The weakest fifth are left out, a line is fitted, and onsets that miss it by more than four median misses and 2 ms are dropped. The tempo's whole-track fit draws its line the same way (`AnalysisLineMath.h`). The first round searches 0.15 of a beat each way, within 20 s of the track's middle, where the tempo analyzer found its phase. Where the tempo analyzer's whole-track fit was refused, its tempo can be 0.15 BPM off. Over six minutes that is most of a beat, and a first round over the whole track chases the wrong onsets. Then 60 s, then the whole track, a tenth of a beat each way.
 
 **Then the low band decides beat or offbeat.** A line through a steady hat fits as well as one through the kick. So the grid compares the low band's attacks on its beats with those half a beat on, and moves half a beat when the other side is 1.5 times stronger. The kick's body peaks late, so each beat's window runs from an eighth of a beat before it to a quarter after. **At that margin it rarely fires on the corpora**: with it off, they score the same. It does put a click track with loud offbeat hats back on the kick. A rule over both bands and the tempo analyzer's offbeat cut the half-beat misses left on the corpora, and moved dance tracks onto their open hats, so it was left out (Measured worse).
 
@@ -170,23 +170,23 @@ These are scored on the corpora the picker was fitted on. Held out, the same fit
 
 | Corpus | Files | On the beat | A quarter off | Half off | Octave or none | F-measure, mean | Bias | Spread, median | Bar right |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Groove | 375 | 80.3% | 6.1% | 8.5% | 5.1% | 0.852 | +16.1 ms | 2.9 ms | 81.1% |
-| GTZAN | 998 | 75.5% | 8.9% | 4.5% | 11.1% | 0.839 | +11.0 ms | 7.8 ms | 46.9% |
-| Ballroom | 698 | 72.8% | 7.2% | 4.4% | 15.6% | 0.870 | −4.2 ms | 7.6 ms | 71.1% |
-| BRID | 93 | 84.9% | 10.8% | 2.2% | 2.2% | 0.796 | −0.5 ms | 12.0 ms | no bars |
-| Candombe | 35 | 0% | 97.1% | 0% | 2.9% | 0.300 | | | |
+| Groove | 375 | 80.3% | 6.4% | 8.3% | 5.1% | 0.854 | +16.0 ms | 2.7 ms | 81.1% |
+| GTZAN | 998 | 76.3% | 8.2% | 4.4% | 11.1% | 0.848 | +9.8 ms | 7.4 ms | 46.6% |
+| Ballroom | 698 | 73.4% | 6.6% | 4.4% | 15.6% | 0.879 | −5.4 ms | 7.5 ms | 70.9% |
+| BRID | 93 | 84.9% | 10.8% | 2.2% | 2.2% | 0.797 | −3.2 ms | 12.2 ms | no bars |
+| Candombe | 35 | 2.9% | 94.3% | 0% | 2.9% | 0.309 | | | |
 
 **Candombe's performances speed up over several minutes**, and one tempo can't follow them. A grid with an anchor where the tempo bends can, and finding those is later work.
 
-**The bar is scored only where the beat is right, and by the marked bar's length.** "Bar right" is on four-beat bars: most of a file's marked bars start on the grid's. A three-beat bar is never right, since a grid holds four: GTZAN has 25 on the beat, and Ballroom 54. `--halves` splits each corpus by a hash of each file's name. The bar's weights were fitted on the fit half, and the score half is held out. Where `barConfidence` is 0.5 or more, the line a screen shows a bar from, it is right on 85% of Groove's takes, 49% of GTZAN's, and 81% of Ballroom's, and those are 86%, 67%, and 67% of each.
+**The bar is scored only where the beat is right, and by the marked bar's length.** "Bar right" is on four-beat bars: most of a file's marked bars start on the grid's. A three-beat bar is never right, since a grid holds four: GTZAN has 27 on the beat, and Ballroom 58. `--halves` splits each corpus by a hash of each file's name. The bar's weights were fitted on the fit half, and the score half is held out. Where `barConfidence` is 0.5 or more, the line a screen shows a bar from, it is right on 85% of Groove's takes, 48% of GTZAN's, and 80% of Ballroom's, and those are 87%, 66%, and 69% of each.
 
 | Corpus | Bar right before, fit half | Before, score half | Now, fit half | Now, score half |
 | --- | --- | --- | --- | --- |
 | Groove | 29.5% | 22.4% | 83.9% | 78.3% |
-| GTZAN | 26.9% | 26.8% | 47.0% | 46.7% |
-| Ballroom | 57.0% | 54.8% | 68.9% | 73.8% |
+| GTZAN | 26.9% | 26.8% | 47.5% | 45.8% |
+| Ballroom | 57.0% | 54.8% | 69.1% | 73.0% |
 
-"Before" was the first beat where the music comes in, alone, as the grid first shipped. Every file's beats, tempo, and offset are the same as then. GTZAN's clips are cut from the middle of songs, so where the music comes in says nothing there, and the bar rests on the drums alone. On another app's bars over 62 dance tracks on the beat, the bar agrees on 57, against 55 before, and on all four bars a person checked by hand, against three.
+"Before" was the first beat where the music comes in, alone, as the grid first shipped. GTZAN's clips are cut from the middle of songs, so where the music comes in says nothing there, and the bar rests on the drums alone. On another app's bars over 62 dance tracks on the beat, the bar agrees on 57, against 55 before, and on all four bars a person checked by hand, against three.
 
 ## Measured worse: do not retry blind
 
@@ -195,6 +195,9 @@ For the beat grid, each scored on Groove and Ballroom:
 - **The fit's first round over the whole track.** A tempo 0.15 BPM off walks most of a beat over six minutes, and the fit then follows the wrong onsets, so a long track kept most of the tempo analyzer's error. The corpora's clips are too short to show it.
 - **A first round a quarter of a beat wide.** It reaches a sixteenth note, and drum grooves locked there: 38 of Groove's 375 takes sat a quarter of a beat off, against 23 at 0.15.
 - **The tempo analyzer's phase and tempo as the grid, unfitted.** They are good to two hops on the middle 40 s, and drift by the tempo's error away from there. On a hand-checked track it was also half a beat off. The fit is what reaches a few ms over the whole track.
+- **A line weighted by each onset's strength, with the weakest 40% left out.** This was the grid's own fit before it shared the tempo's. Over the 1,084 files of the corpora's score half, the shared fit's mean F-measure is 0.0064 higher, with a 95% interval of 0.0034 to 0.0094. Files on the beat went from 74.1% to 74.5%, which is within the noise. The choice was made on the other half.
+- **Fewer rounds of the fit.** Six shorter lists were tried, down to one round over the whole track. On the corpora and on steady generated tracks they scored within the noise. On 21 generated tracks of a changing tempo, every one raised the typical drift, from 9 ms to between 12 and 16.
+- **Starting the fit from the tempo's whole-track line.** Only a track over 40 s has one. On 70 generated tracks and 148 corpus files that long, not one grid changed. The first round's search already covers the difference.
 - **A finer spectral flux for the onsets.** A 128-sample hop cost four times the transforms and placed beats no better than the 512-sample envelope, on 42 tracks.
 - **The low band's attack as the beat's time.** It reads about 60 ms late, and its spread is wider than the high band's.
 - **Folding the whole track at the tempo to find its phase**, in place of the tempo analyzer's. On 24 lossless tracks it missed by over 40 ms as often, 9 times to 8, so it buys nothing over the phase the comb already chose.

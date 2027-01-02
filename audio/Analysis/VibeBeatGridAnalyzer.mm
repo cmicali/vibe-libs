@@ -5,6 +5,7 @@
 
 #import "VibeBeatGridAnalyzer.h"
 #import "AudioBPMAnalyzer.h"
+#import "AnalysisLineMath.h"
 #include <vector>
 #include <cmath>
 #include <algorithm>
@@ -46,13 +47,8 @@ static const VibeFitRound kFitRounds[] = {{0.15, 20}, {0.1, 60}, {0.1, 0}, {0.1,
 // After the grid moves half a beat, its tempo already holds.
 static const VibeFitRound kRefitRounds[] = {{0.1, 0}, {0.1, 0}};
 static const double kConfidenceSpan = 0.1;
-// The weakest share of beats, which are breaks and quiet passages, is left out.
-static const double kFitWeakestShare = 0.4;
-// A beat further from the line than this many median misses, plus a floor,
-// is dropped, and the line is fitted again.
-static const double kFitOutlierMedians = 4.0;
+// What VibeFitOnsets allows a beat beyond the median misses.
 static const double kFitOutlierFloorSeconds = 0.002;
-static const int kFitOutlierPasses = 2;
 static const size_t kFitMinimumBeats = 8;
 
 // Beat or offbeat. The low band's attack is read from an eighth of a beat
@@ -155,19 +151,6 @@ static VibeBiquad VibeBiquadPass(bool highPass, double hz, double q, double rate
     return f;
 }
 
-// A line through the beats' onsets: beat k falls at start + k * period.
-struct VibeGridLine {
-    double start;
-    double period;
-};
-
-// One beat's onset: its number, its time, and its strength.
-struct VibeBeatOnset {
-    long k;
-    double time;
-    double weight;
-};
-
 // The attack of a band's energy: the rise of its level in dB from one step
 // to the next, weighted by how loud it is against the track's loudest, so a
 // rise out of near silence counts for little.
@@ -266,46 +249,10 @@ static std::vector<VibeBeatOnset> VibeOnsetsNearLine(const std::vector<float> &e
         }
         double time, weight;
         if (VibeStrongestAttack(env, center - span * line.period, center + span * line.period, &time, &weight)) {
-            onsets.push_back({k, time, weight});
+            onsets.push_back({(double)k, time, weight});
         }
     }
     return onsets;
-}
-
-static double VibeMedian(std::vector<double> values) {
-    if (values.empty()) {
-        return 0;
-    }
-    const size_t mid = values.size() / 2;
-    std::nth_element(values.begin(), values.begin() + mid, values.end());
-    return values[mid];
-}
-
-// The weighted least-squares line through the onsets. False when they are
-// too few or all on one beat.
-static bool VibeWeightedLine(const std::vector<VibeBeatOnset> &onsets, VibeGridLine *line) {
-    if (onsets.size() < kFitMinimumBeats) {
-        return false;
-    }
-    double sw = 0, sk = 0, st = 0;
-    for (const VibeBeatOnset &o : onsets) {
-        sw += o.weight;
-        sk += o.weight * (double)o.k;
-        st += o.weight * o.time;
-    }
-    const double meanK = sk / sw, meanT = st / sw;
-    double skk = 0, skt = 0;
-    for (const VibeBeatOnset &o : onsets) {
-        const double dk = (double)o.k - meanK;
-        skk += o.weight * dk * dk;
-        skt += o.weight * dk * (o.time - meanT);
-    }
-    if (skk <= 0 || skt <= 0) {
-        return false;
-    }
-    line->period = skt / skk;
-    line->start = meanT - line->period * meanK;
-    return true;
 }
 
 // The fit: from a seed line, each round finds every beat's onset near the
@@ -321,42 +268,8 @@ static void VibeFitLine(const std::vector<float> &env, VibeGridLine *line, const
         if (onsets.size() < kFitMinimumBeats) {
             return;
         }
-        std::vector<double> weights;
-        weights.reserve(onsets.size());
-        for (const VibeBeatOnset &o : onsets) {
-            weights.push_back(o.weight);
-        }
-        const size_t cut = (size_t)((double)weights.size() * kFitWeakestShare);
-        std::nth_element(weights.begin(), weights.begin() + cut, weights.end());
-        const double weakest = weights[cut];
-        onsets.erase(std::remove_if(onsets.begin(), onsets.end(),
-                                    [weakest](const VibeBeatOnset &o) { return o.weight < weakest; }),
-                     onsets.end());
-        if (!VibeWeightedLine(onsets, &fitted)) {
+        if (!VibeFitOnsets(onsets, kFitMinimumBeats, kFitOutlierFloorSeconds, &fitted)) {
             return;
-        }
-        for (int pass = 0; pass < kFitOutlierPasses; pass++) {
-            std::vector<double> misses;
-            misses.reserve(onsets.size());
-            for (const VibeBeatOnset &o : onsets) {
-                misses.push_back(std::fabs(o.time - (fitted.start + (double)o.k * fitted.period)));
-            }
-            // VibeMedian reorders its own copy, so misses keeps the onsets'
-            // order.
-            const double limit = kFitOutlierMedians * VibeMedian(misses) + kFitOutlierFloorSeconds;
-            std::vector<VibeBeatOnset> kept;
-            kept.reserve(onsets.size());
-            for (size_t i = 0; i < onsets.size(); i++) {
-                if (misses[i] < limit) {
-                    kept.push_back(onsets[i]);
-                }
-            }
-            VibeGridLine refitted = fitted;
-            if (!VibeWeightedLine(kept, &refitted)) {
-                break;
-            }
-            fitted = refitted;
-            onsets.swap(kept);
         }
     }
     *line = fitted;
@@ -395,9 +308,9 @@ static double VibeLowBandOnBeats(const std::vector<float> &low, const VibeGridLi
 static double VibeShareOnLine(const std::vector<float> &env, const VibeGridLine &line) {
     double hit = 0, all = 0;
     for (const VibeBeatOnset &o : VibeOnsetsNearLine(env, line, kConfidenceSpan)) {
-        all += o.weight;
-        if (std::fabs(o.time - (line.start + (double)o.k * line.period)) <= kConfidenceToleranceSeconds) {
-            hit += o.weight;
+        all += o.strength;
+        if (line.missOf(o) <= kConfidenceToleranceSeconds) {
+            hit += o.strength;
         }
     }
     return all > 0 ? hit / all : 0.0;

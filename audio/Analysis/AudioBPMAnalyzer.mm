@@ -5,6 +5,7 @@
 
 #import "AudioBPMAnalyzer.h"
 #import "AnalysisFramerMath.h"
+#import "AnalysisLineMath.h"
 #import <Accelerate/Accelerate.h>
 #import <os/lock.h>
 #include <vector>
@@ -128,8 +129,8 @@ static const double kWidenReaches[] = {40, 80, INFINITY};
 static const long kWidenGroupBeats = 8;
 // How far from its predicted place a group is looked for, as a share of a beat.
 static const double kWidenSearch = 0.15;
-// The weakest share of groups, which are breaks and quiet passages, is left out.
-static const double kWidenWeakestShare = 0.2;
+// What VibeFitOnsets allows a group beyond the median misses.
+static const double kWidenOutlierFloorSeconds = 0.002;
 // A wider window counts only when this share of its groups lands this near the
 // line. A tempo that drifts or steps misses it, and keeps the narrower answer.
 static const double kWidenToleranceSeconds = 0.01;
@@ -159,8 +160,7 @@ static void VibeFitTempoLine(const std::vector<float> &env, double fps, double r
     const double L = line->lag;
     const long firstBeat = (long)std::ceil((from - line->phase) / L), lastBeat = (long)std::floor((to - line->phase) / L);
     const int steps = (int)std::ceil(kWidenSearch * L * 4); // quarter samples each way
-    struct Group { double beat, offset, strength; };
-    std::vector<Group> groups;
+    std::vector<VibeBeatOnset> groups;
     std::vector<double> sums(2 * steps + 1);
     for (long k = firstBeat; k + kWidenGroupBeats - 1 <= lastBeat; k += kWidenGroupBeats) {
         std::fill(sums.begin(), sums.end(), 0.0);
@@ -193,48 +193,21 @@ static void VibeFitTempoLine(const std::vector<float> &env, double fps, double r
             add(i);
         }
         if (weight > 0) {
-            groups.push_back({k + (kWidenGroupBeats - 1) / 2.0, (moment / weight - steps) * 0.25, sums[best]});
+            const double beat = k + (kWidenGroupBeats - 1) / 2.0;
+            groups.push_back({beat, line->phase + beat * L + (moment / weight - steps) * 0.25, sums[best]});
         }
     }
-    std::sort(groups.begin(), groups.end(), [](const Group &a, const Group &b) { return a.strength > b.strength; });
-    groups.resize((size_t)std::ceil(groups.size() * (1 - kWidenWeakestShare)));
-    if (groups.size() < kWidenMinimumGroups) {
+    VibeGridLine fit;
+    if (!VibeFitOnsets(groups, kWidenMinimumGroups, kWidenOutlierFloorSeconds * fps, &fit)) {
         return;
-    }
-    double a = 0, b = 0;
-    std::vector<double> misses;
-    std::vector<Group> kept = groups;
-    for (int pass = 0; pass < 3; pass++) {
-        double n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
-        for (const Group &g : kept) {
-            n++; sx += g.beat; sy += g.offset; sxx += g.beat * g.beat; sxy += g.beat * g.offset;
-        }
-        const double spread = n * sxx - sx * sx;
-        if (n < kWidenMinimumGroups || spread <= 0) {
-            return;
-        }
-        b = (n * sxy - sx * sy) / spread;
-        a = (sy - b * sx) / n;
-        misses.clear();
-        for (const Group &g : groups) {
-            misses.push_back(std::fabs(g.offset - a - b * g.beat));
-        }
-        std::vector<double> sorted = misses;
-        std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
-        const double limit = 4 * sorted[sorted.size() / 2] + 0.1;
-        kept.clear();
-        for (size_t i = 0; i < groups.size(); i++) {
-            if (misses[i] <= limit) {
-                kept.push_back(groups[i]);
-            }
-        }
     }
     const double tolerance = kWidenToleranceSeconds * fps;
-    const size_t inPhase = std::count_if(misses.begin(), misses.end(), [&](double m) { return m <= tolerance; });
-    if (inPhase < kWidenShareInPhase * misses.size()) {
+    const size_t inPhase = std::count_if(groups.begin(), groups.end(),
+                                         [&](const VibeBeatOnset &g) { return fit.missOf(g) <= tolerance; });
+    if (inPhase < kWidenShareInPhase * groups.size()) {
         return;
     }
-    *line = {L + b, line->phase + a, to - from};
+    *line = {fit.period, fit.start, to - from};
 }
 
 // The line fitted over each wider window in turn, up to the whole track.
