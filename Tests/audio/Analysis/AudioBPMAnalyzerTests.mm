@@ -59,6 +59,37 @@ static float VibeTestAnalyze(const std::vector<float> &audio, const std::vector<
     XCTAssertEqualWithAccuracy(bpm, 128.0f, 1.0f);
 }
 
+// Past the phase comb's 40 s, the whole track sets the tempo. It snaps only to a
+// whole or half BPM its beats keep.
+- (void)testALongTrackReadsToAHundredthAndSnapsOnlyWhereItsBeatsKeep {
+    for (double bpm : {97.37, 124.7, 124.97, 130.03}) {
+        const float found = VibeTestAnalyze(VibeTestClickTrack(bpm, 320.0), {65536});
+        XCTAssertEqualWithAccuracy(found, bpm, 0.008, @"%g", bpm);
+        XCTAssertNotEqual(found, std::round(bpm * 2) / 2, @"%g", bpm);
+    }
+    for (double bpm : {92.5, 126.0, 128.0}) {
+        XCTAssertEqual(VibeTestAnalyze(VibeTestClickTrack(bpm, 320.0), {65536}), (float)bpm);
+    }
+}
+
+// The tempo changes outside the middle 40 s, which keep their own.
+- (void)testAChangingTempoKeepsTheMiddles {
+    std::vector<float> audio = VibeTestClickTrack(120.0, 80.0);
+    for (double bpm : {126.0, 120.0}) {
+        std::vector<float> part = VibeTestClickTrack(bpm, bpm == 126.0 ? 130.0 : 80.0);
+        audio.insert(audio.end(), part.begin(), part.end());
+    }
+    XCTAssertEqualWithAccuracy(VibeTestAnalyze(audio, {65536}), 126.0, 0.05);
+}
+
+- (void)testALongTracksTempoIsIndependentOfBufferSizes {
+    std::vector<float> audio = VibeTestClickTrack(124.7, 200.0);
+    float reference = VibeTestAnalyze(audio, {audio.size()});
+    for (const std::vector<size_t> &chunks : std::vector<std::vector<size_t>>{{1023}, {7, 1500, 63, 4096, 1}, {65536}}) {
+        XCTAssertEqual(VibeTestAnalyze(audio, chunks), reference, @"first chunk size %zu", chunks.front());
+    }
+}
+
 // Sizes below, around and above the 1024-sample analysis frame.
 - (void)testResultIsIndependentOfBufferSizes {
     std::vector<float> audio = VibeTestClickTrack(128.0, 30.0);
