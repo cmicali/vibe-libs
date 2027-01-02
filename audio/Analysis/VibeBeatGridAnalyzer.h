@@ -11,10 +11,10 @@
 //  envelopes one millisecond apart: the attack of the energy from 2 to 8 kHz,
 //  and below 150 Hz. At finish it fits one line through the high band's
 //  attacks, across the whole track. Then it finds the bar's first beat, from
-//  where the music comes in, the kick's pattern across the bar, and where both
-//  bands change, and says how sure it is in barConfidence. A bar below 0.5 is
-//  a guess. Each grid has four beats a bar. A track of 96 bars or more takes
-//  another path to both than a shorter one (AGENTS.md).
+//  where the music comes in, both bands' pattern across the bar, and where they
+//  change, and says how sure it is in barConfidence. A bar below 0.5 is a
+//  guess. Each grid has four beats a bar. A track of 96 bars or more gets its
+//  line another way than a shorter one (AGENTS.md).
 //
 
 #import <Foundation/Foundation.h>

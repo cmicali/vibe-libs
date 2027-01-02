@@ -42,42 +42,37 @@ The summation order and the double accumulators are **accuracy-bearing**. Changi
 
 **`VibeBeatGridAnalyzer` streams like the others, and feeds an `AudioBPMAnalyzer` of its own.** So its tempo is exactly the tempo analyzer's for the same samples. An app that runs both runs the tempo twice, about a tenth of a decode. Beside it, the grid keeps two envelopes a millisecond apart: the energy from 2 to 8 kHz, through a high-pass and a low-pass in series, and below 150 Hz, through a fourth-order low-pass. Each sample runs the filters on its own, in order, so the block sizes never reach a result, though the grid runs behind no framer. The envelopes take two floats a millisecond, about 29 MB an hour, until `finish`.
 
-**`finish` takes one of two paths, by the track's length.** A track under 96 bars has too few sections to read, so it is fitted outward from the middle, and its bar is read from its beats. A longer one is fitted whole, and its bar is read from its sections too. A long track silent in either band takes the short path.
+**`finish` fits the line by the track's length, and then finds every track's bar the same way.** A track under 96 bars is fitted outward from the middle. A longer one is fitted whole. A long track silent in either band is fitted as a short one.
 
-### A track under 96 bars
+### The line of a track under 96 bars
 
 **It fits one line through the high band's attacks at the tempo's beats.** An attack is the rise of the band's level in dB, over a 4 ms average, weighted by its loudness. Each beat's onset is its strongest attack near the line, to a fraction of a millisecond. The weakest 40% are left out, the line is fitted by weighted least squares, and onsets that miss it by more than four median misses and 2 ms are dropped. The first round searches 0.15 of a beat each way, within 20 s of the track's middle, where the tempo analyzer found its phase. The tempo analyzer can be 0.15 BPM off, and over three minutes that is a third of a beat, so a first round over the whole track chases the wrong onsets. Then 60 s, then the whole track, a tenth of a beat each way.
 
 **Then the low band decides beat or offbeat.** A line through a steady hat fits as well as one through the kick. So the grid compares the low band's attacks on its beats with those half a beat on, and moves half a beat when the other side is 1.5 times stronger. The kick's body peaks late, so each beat's window runs from an eighth of a beat before it to a quarter after. **At that margin it rarely fires on the corpora**: with it off, they score the same. It does put a click track with loud offbeat hats back on the kick. A rule over both bands and the tempo analyzer's offbeat cut the half-beat misses left on the corpora, and moved dance tracks onto their open hats, so it was left out (Measured worse).
 
-**A lone bass attack after silence can put a weak fit back on the beat.** The first fit can miss an attack outside its search window. When less than 10% of the high band's attack weight falls within 5 ms of the line, the analyzer checks the entrance. Both bands must start at least 20 dB below their track means for 50 ms. Over the next 50 ms the low band must average at least its track mean and the high band must stay 20 dB down on average. The first crossing of the low band's mean gives a second possible beat at the fitted tempo. The crossing must fall outside the first fit’s search window around the nearest beat. A late bass attack can otherwise pull a good grid off the beat. The bar scorer must put that beat first in its bar. Moving every weak fit to the first bass sound also moved good grids onto pickups.
+### The line of a track of 96 bars or more
 
-**The bar's first beat is the best of four places, by a weighted sum of four cues.** Each place a bar could start scores:
+**The line comes from every strong attack at once.** The short fit starts from the tempo analyzer's phase, and a start on the wrong attacks can pull a long track off by its ends. So `VibeWholeTrackLine` takes the strongest attacks, about 12 a second, from the middle 10 minutes. It scores every period within 1% of the tempo analyzer's, at every phase, and keeps the line that the most attack weight falls on. Then it refits by weighted least squares over a doubling reach, out to the whole track. A period near the best one is off by many beats at the ends, so length makes the right one stand out. A short track has no such length, and there this line is worse (Measured worse). The tempo the analyzer answers stays unchanged.
 
-- **Where the music comes in**: the first beat whose energy reaches a tenth of the median beat's. A beat up to a tenth of a beat before 0 counts, since the grid's attack can sit a few ms before the first sample. Without that, a drum take that starts on its first beat lost it, and Groove's bar was right on 26% of takes.
-- **The low band's attack** at each place of the bar: the kick is strongest on the first beat and weakest on the second.
-- **The high band's attack**: weakest on the first and third beats, and strongest on the fourth, where a snare or a fill leads into the bar.
-- **How much both bands' levels change** from the beat before: a new part starts on the bar's first beat.
+### The bar
 
-Each of the last three is a mean over the track's beats at each place, as a share of its mean over the four, less 1. So a track whose beats all sound alike leaves the choice to the first cue. The 13 weights were fitted as a softmax over the four places on the fit half of Groove, GTZAN, and Ballroom, each corpus counted alike, and are scored on the other half (Measuring). **`barConfidence` is a logistic over the margin between the best place's score and the second's**, fitted on the same half, so a confidence of 0.8 is right about four times in five. A screen shows a bar from 0.5.
-
-### A track of 96 bars or more
-
-**The line comes from every strong attack at once.** The short fit starts from the tempo analyzer's phase, and a start on the wrong attacks can pull a long track off by its ends. So `VibeWholeTrackLine` takes the strongest attacks, about 12 a second, from the middle 10 minutes. It scores every period within 1% of the tempo analyzer's, at every phase, and keeps the line that the most attack weight falls on. Then it refits by weighted least squares over a doubling reach, out to the whole track. A period near the best one is off by many beats at the ends, so length makes the right one stand out. The tempo the analyzer answers stays unchanged.
-
-**One score picks the bar from all 16 sixteenths.** `VibeBarOfTrack` decides beat, offbeat, and bar together, because the line may run through a hat or a sixteenth. Each place scores a weighted sum:
+**One weighted sum scores every place the bar could start, and the best wins.** `VibeFindBar` reads its cues at the bar's 16 sixteenths:
 
 - **Where the level changes**, in each band, over one beat and over one bar on each side. Differences count to the fourth power, so a new part outweighs a fill.
 - **Where the music comes in**, at a faint sound and at a clear one.
-- **The low band's level** at the place and 2, 4, 8, and 12 sixteenths after it, where kicks fall.
+- **Each band's level** at the place and 4, 8, and 12 sixteenths after it. The kick is strongest on the first beat, and the snare and the hats on the second and the fourth. The low band is also read 2 sixteenths after it.
 
-The 11 weights are a softmax over the 16 places, fitted on the tuning half of a dance library (Measuring). `barConfidence` is the best place's share of that softmax.
+**A long track's bar can start on any of the 16, and a short track's only on its line's four beats.** A long track's line can run through a hat or a sixteenth, so one choice settles its beat, its offbeat, and its bar. A short track's line is already on the beat. Let loose on all 16, an earlier fit of the score moved 213 of GTZAN's 998 clips off it.
+
+**The 15 weights are one softmax over both, fitted on five sets that count alike**: the tuning half of a dance library's full tracks, excerpts of other tracks in it, Groove, GTZAN, and Ballroom (Measuring). `barConfidence` is the best place's share of that softmax. Under eight beats, the bar is a guess.
+
+**A track that never changes has no say in where its level changes.** What is left there is rounding, and as a share of itself it outvoted the entrance. So the share is taken of the mean change and a small one, which nearly all music is well over. `testALateFirstKickLeavesANearbyBeatInPlace` catches it.
 
 **TRAP: the weights on the level's changes must stay at 0 or more.** Fitted freely, they go negative for some spans and offset each other. The score is no better, and a track with one clear change loses its bar. `testSectionChangesConfirmTheOpeningKick` catches it.
 
-**A loudest kick and an entrance that agree outvote the level's changes.** Where only the loudest kick disagrees with the changes, the changes win, and they should: they were right on 40 of 46 such tracks, and the kick on 2. Where the kick and the entrance both sit two beats from the changes, the score follows the kick and the entrance. None of 805 tracks did that, so the fit says nothing about it.
+**A loud kick and an entrance that agree outvote the level's changes.** Alone, a loud kick loses to them, and should. On 56 tuning tracks the kick and the entrance sat together two beats from the changes. They were right on 33 and the changes on 20, and the whole score was right on 43.
 
-**The score reads where the music comes in, and a pop is not music.** The entrance is the first millisecond where either band reaches a share of its track mean and the sound goes on. Half of the next 20 ms must stay within 10 dB of that share. A click or a pop is over in a few ms. The score reads the entrance at two shares: a faint sound, 30 dB under the mean, and a clear one, 10 dB under. Without the hold, a pop a second before the music cost 61 of 617 dance tracks their bar and moved the beats of 52. With it, 11 fewer bars are right than with no pop. A pop with a low thump still gets through, because it rings in the low band's filter for about 20 ms. A hold of 50 ms caught it, and lost a faint bass entrance that wavers at the share, with that track's beats. A steady noise before the music still hides a faint entrance. The counts here were taken with the recovery rules the score replaced.
+**The score reads where the music comes in, and a pop is not music.** The entrance is the first millisecond where either band reaches a share of its track mean and the sound goes on. For 30 of the next 100 ms it must stay within 10 dB of that share. A click or a pop is over in a few ms. One with a low thump rings in the low band's filter for about 20, and a hold of 20 ms let it through: a second before a track, it cost 24 of every 100 short tracks their bar. The 30 need not be in a row, since a faint bass entrance wavers at the share. The score reads the entrance at two shares: a faint sound, 30 dB under the mean, and a clear one, 10 dB under. Without the hold, a pop a second before the music cost 61 of 617 dance tracks their bar and moved the beats of 52. With it, 11 fewer bars are right than with no pop. A steady noise before the music still hides a faint entrance. The counts of dance tracks here were taken with the recovery rules the score replaced.
 
 ### What both answer
 
@@ -122,7 +117,7 @@ Four measured rules hold the current floor:
 
 **Decimating for the key analyzer would not make it cheaper**, despite its 3520 Hz ceiling. Even a short FIR runs on every sample. It would cost more than the whole analyzer, which pays for its big FFT only 2.7 times a second.
 
-**The long path costs about what the short one would.** On a 330 s synthesized track at `-Os`, the grid retires 792 million instructions, of which `finish` is 106 million. The path it replaced took 781 and 95. An hour-long one takes 8,280 million, against 8,455. The period search is the largest part of it. The figures below predate it.
+**A long track's line costs about what a short one's would.** On a 330 s synthesized track at `-Os`, the grid retires 792 million instructions, of which `finish` is 106 million. The path it replaced took 781 and 95. An hour-long one takes 8,280 million, against 8,455. The period search is the largest part of it. The figures below predate it.
 
 **The beat grid costs about three times the tempo analyzer**, since it runs one inside it. On a 44.1 kHz FLAC it retires 403 million instructions against the tempo's 135 million, at about 1,800x realtime. A decode with the tempo and key analyzers retires about 30% more instructions with the grid riding it. Its four biquads run in two double lanes, one band in each, which took 41% off the instructions of four scalar ones. What is left is a serial chain: each sample's output feeds the next, so the filters wait on their own latency. A run at a lower rate for the low band, or float lanes, would change the grids, so either needs the corpora again. The bar's cues read the envelopes the grid already keeps, once per beat, so they cost nothing measurable: on the benchmarks, from a FLAC to a 60-minute MP3 mix, the instructions moved by under 0.01% and the time by under 0.3%, which is noise.
 
@@ -156,23 +151,25 @@ These are scored on the corpora the picker was fitted on. Held out, the same fit
 
 | Corpus | Files | On the beat | A quarter off | Half off | Octave or none | F-measure, mean | Bias | Spread, median | Bar right |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Groove | 375 | 80.3% | 6.1% | 8.5% | 5.1% | 0.852 | +16.1 ms | 2.9 ms | 81.1% |
-| GTZAN | 998 | 75.5% | 8.9% | 4.5% | 11.1% | 0.839 | +11.0 ms | 7.8 ms | 46.9% |
-| Ballroom | 698 | 72.8% | 7.2% | 4.4% | 15.6% | 0.870 | −4.2 ms | 7.6 ms | 71.1% |
+| Groove | 375 | 80.3% | 6.1% | 8.5% | 5.1% | 0.852 | +16.1 ms | 2.9 ms | 84.3% |
+| GTZAN | 998 | 75.5% | 8.9% | 4.5% | 11.1% | 0.839 | +11.0 ms | 7.8 ms | 57.0% |
+| Ballroom | 698 | 72.8% | 7.2% | 4.4% | 15.6% | 0.870 | −4.2 ms | 7.6 ms | 80.9% |
 | BRID | 93 | 84.9% | 10.8% | 2.2% | 2.2% | 0.796 | −0.5 ms | 12.0 ms | no bars |
 | Candombe | 35 | 0% | 97.1% | 0% | 2.9% | 0.300 | | | |
 
 **Candombe's performances speed up over several minutes**, and one tempo can't follow them. A grid with an anchor where the tempo bends can, and finding those is later work.
 
-**The bar is scored only where the beat is right, and by the marked bar's length.** "Bar right" is on four-beat bars: most of a file's marked bars start on the grid's. A three-beat bar is never right, since a grid holds four: GTZAN has 25 on the beat, and Ballroom 54. `--halves` splits each corpus by a hash of each file's name. The bar's weights were fitted on the fit half, and the score half is held out. Where `barConfidence` is 0.5 or more, the line a screen shows a bar from, it is right on 85% of Groove's takes, 49% of GTZAN's, and 81% of Ballroom's, and those are 86%, 67%, and 67% of each.
+**The bar is scored only where the beat is right, and by the marked bar's length.** "Bar right" is on four-beat bars: most of a file's marked bars start on the grid's. A three-beat bar is never right, since a grid holds four: GTZAN has 25 on the beat, and Ballroom 54. `--halves` splits each corpus by a hash of each file's name. The bar's weights were fitted on the fit half, and the score half is held out.
 
-| Corpus | Bar right before, fit half | Before, score half | Now, fit half | Now, score half |
+| Corpus | The first beat alone, score half | Four cues, score half | One score, fit half | One score, score half |
 | --- | --- | --- | --- | --- |
-| Groove | 29.5% | 22.4% | 83.9% | 78.3% |
-| GTZAN | 26.9% | 26.8% | 47.0% | 46.7% |
-| Ballroom | 57.0% | 54.8% | 68.9% | 73.8% |
+| Groove | 22.4% | 85.1% | 85.5% | 83.1% |
+| GTZAN | 26.8% | 46.8% | 57.0% | 57.0% |
+| Ballroom | 54.8% | 69.9% | 79.6% | 82.1% |
 
-"Before" was the first beat where the music comes in, alone, as the grid first shipped. Every file's beats, tempo, and offset are the same as then. GTZAN's clips are cut from the middle of songs, so where the music comes in says nothing there, and the bar rests on the drums alone. On another app's bars over 62 dance tracks on the beat, the bar agrees on 57, against 55 before, and on all four bars a person checked by hand, against three.
+"The first beat alone" was the first beat where the music comes in, as the grid first shipped. "Four cues" was a score of the short path's own, by beats. The one score replaced it. GTZAN's clips are cut from the middle of songs, so where the music comes in says nothing there. Where `barConfidence` is 0.5 or more, the bar is right on 85% of Groove's score half, 64% of GTZAN's, and 87% of Ballroom's.
+
+**Excerpts of dance tracks are scored too, on 849 tracks the analyzer had not seen.** Each is 30 to 170 s long, from the track's start or from its middle, and analyzed alone. Half tuned the weights. On the 427 held out, the bar is right at both ends on 77.3%, against 54.3% with the four cues. From the track's start it is 81.2% against 76.6%, and from the middle 73.2% against 31.1%. It fixed 106 and broke 8.
 
 **Tracks of 96 bars or more are scored against a DJ app's grids, on 1,699 full tracks.** The corpora's clips are nearly all shorter, so they say little about the long path. Most of those grids are the other app's own guesses, unchecked by a person, so the score is agreement, not truth. Its MP3 times are offset by the file's encoder header, and the score corrects for that. A hash of the file's name keeps 805 tracks for tuning and 894 held out. A track counts when the bar starts within 25 ms at its first bar and still does at its last beat. Earlier forms of the score were also run on the held-out tracks.
 
@@ -181,14 +178,18 @@ These are scored on the corpora the picker was fitted on. Held out, the same fit
 | Bar start right at the first bar | 85.5% | 87.8% |
 | Right at the first bar and the last beat | 84.9% | 87.4% |
 
-It fixed 37 tracks and broke 15. `barConfidence` under 0.5 was right on 38%, from 0.5 to 0.9 on 82%, and from 0.9 on 92%. It also holds up better on damaged openings. On 400 of the held-out tracks, an 8 s fade-in left 77.0% of bar starts right, against 59.8%. A cut of the first 100 ms left 76.2%, against 70.0%.
+On the whole of the 849 new tracks, the recovery rules were right on 84.3%, this on 87.9%, and the weights shared with short tracks on 87.8%. On the 894, it fixed 37 tracks and broke 15. `barConfidence` under 0.5 was right on 38%, from 0.5 to 0.9 on 82%, and from 0.9 on 92%. It also holds up better on damaged openings. On 400 of the held-out tracks, an 8 s fade-in left 77.0% of bar starts right, against 59.8%. A cut of the first 100 ms left 76.2%, against 70.0%.
 
-**On the corpora the long path changes little.** GTZAN and BRID samples and Ballroom's did not change. Of Groove's 375 takes, 5 more have their bar right and 3 lost it. Of Candombe's 35, none became right. The tables above predate the long path.
+**No set here has full songs of other music.** The long path's choice among 16 sixteenths is tested on dance tracks and on Groove's long takes alone.
 
 ## Measured worse: do not retry blind
 
 For the beat grid, each scored on Groove and Ballroom:
 
+- **The whole track's line for a short one.** On GTZAN's clips it put 129 off the beat and 46 on it, and on Ballroom's 97 and 25. Keeping it only where it holds more of the attacks' weight was no better. On dance excerpts it gained 11 and lost 47.
+- **A shorter limit than 96 bars for the whole track's line.** At 64 bars, dance excerpts gained 3 and lost 1. At 32 they gained 10 and lost 3, and other music of that length loses by it.
+- **One reading of the entrance.** The faint one alone lost 5 points to noise before a full track. The clear one alone lost 10 to a fade-in, and 13 on a short track.
+- **A rule that puts a weak fit on a lone bass attack after silence.** It changed none of 5,200 recordings.
 - **A chain of recovery rules for long tracks.** Eight rules, tried in a fixed order, each moved the beat or the bar under limits of its own. One score over the same cues does better held out, in less code.
 - **A neural beat tracker for the bar of a full track.** On 339 full tracks it agreed with the DJ app's bar on 69.9%, against 87.6% for the grid. On GTZAN's 30-second clips it was far better, 81% against 37%.
 - **A finer period search.** Steps of 4 ms at the track's ends cost three times the steps of 12 ms, and none of the 805 tuning tracks gained or lost its bar.

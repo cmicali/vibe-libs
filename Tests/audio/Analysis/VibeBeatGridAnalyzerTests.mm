@@ -198,37 +198,24 @@ static double VibeTestMiss(double time, double first, double period) {
     XCTAssertLessThan(VibeTestMiss([kicks timeOfBeat:0], drums.first + drums.period(), 2 * drums.period()), 0.002);
 }
 
-// The high band starts a sixteenth late and rings across the kicks.
-static VibeBeatGrid *VibeTestBassEntry(double bpm, double first, double delay) {
+// The first kick is 25 ms late, and the high band starts a sixteenth late and
+// rings across the kicks. Nothing changes through the track, so only that kick
+// says where the bar starts.
+- (void)testALateFirstKickLeavesANearbyBeatInPlace {
     VibeTestDrums drums;
     drums.click = 0;
     drums.seconds = 20;
-    drums.first = first;
-    drums.bpm = bpm;
-    drums.silentUntil = first + delay;
+    drums.first = 0.17;
+    drums.bpm = 110;
+    drums.silentUntil = drums.first + 0.025;
     std::vector<float> audio = drums.render();
-    if (delay > 0) {
-        drums.add(audio, first + delay, drums.kick, 60, 0.08);
-    }
+    drums.add(audio, drums.silentUntil, drums.kick, 60, 0.08);
     for (long i = 0; drums.timeOfBeat(i) < drums.seconds; i++) {
         drums.addNoise(audio, drums.timeOfBeat(i) + drums.period() / 4, 0.5, 0.4);
     }
-    return VibeTestGrids(audio, {4096}).firstObject;
-}
-
-- (void)testAnIsolatedKickStartsTheBarWhenTheHighBandMisses {
-    for (double bpm : {90.0, 130.0}) {
-        VibeBeatGrid *grid = VibeTestBassEntry(bpm, 0.22, 0);
-        XCTAssertNotNil(grid);
-        XCTAssertEqualWithAccuracy([grid timeOfBeat:0], 0.22, 0.005);
-        XCTAssertEqual([grid barBeatOfBeat:0], 0);
-    }
-}
-
-- (void)testALateFirstKickLeavesANearbyBeatInPlace {
-    VibeBeatGrid *grid = VibeTestBassEntry(110, 0.17, 0.025);
+    VibeBeatGrid *grid = VibeTestGrids(audio, {4096}).firstObject;
     XCTAssertNotNil(grid);
-    XCTAssertEqualWithAccuracy([grid timeOfBeat:0], 0.17, 0.012);
+    XCTAssertEqualWithAccuracy([grid timeOfBeat:0], drums.first, 0.012);
     XCTAssertEqual([grid barBeatOfBeat:0], 0);
 }
 
@@ -324,30 +311,6 @@ static VibeBeatGrid *VibeTestBassEntry(double bpm, double first, double delay) {
         XCTAssertEqual([grid barBeatOfBeat:0], 0);
         XCTAssertGreaterThanOrEqual(grid.barConfidence, 0.5);
     }
-}
-
-// The first kick is loud, but it is part of the pickup. Every eight
-// bars the level changes on the real downbeat, two beats later.
-- (void)testSectionChangesAfterAPickupMoveOnlyTheBar {
-    VibeTestDrums drums;
-    drums.seconds = 252;
-    std::vector<float> audio((size_t)(drums.seconds * drums.rate), 0.0f);
-    drums.add(audio, drums.first - drums.period() / 4, 0.1, 5000, 0.004);
-    for (long i = 0; drums.timeOfBeat(i) < drums.seconds; i++) {
-        const double level = ((i + 30) / 32) % 2 ? 1 : 0.1;
-        const double at = drums.timeOfBeat(i);
-        drums.add(audio, at, level * 0.4, 60, 0.08);
-        drums.add(audio, at, level * 0.3, 5000, 0.004);
-        if (i % 4 == 0) {
-            drums.add(audio, at, level * 0.6, 90, 0.05);
-        }
-    }
-    VibeBeatGrid *grid = VibeTestGrids(audio, {4096}).firstObject;
-    XCTAssertNotNil(grid);
-    XCTAssertEqualWithAccuracy(grid.finalTempo, drums.bpm, 0.01);
-    XCTAssertEqualWithAccuracy([grid timeOfBeat:0], drums.first, 0.002);
-    XCTAssertEqualWithAccuracy([grid timeOfBeat:2], drums.timeOfBeat(2), 0.002);
-    XCTAssertEqual([grid barBeatOfBeat:2], 0);
 }
 
 // The fit through the rest of the track puts beat one 15 ms before zero,
@@ -474,6 +437,25 @@ static VibeTestDrums VibeTestBackbeat(long barFrom) {
             XCTAssertEqual([grid barBeatOfBeat:beat], 0, @"%ld beats in, beat %ld", shift, n);
         }
         XCTAssertGreaterThanOrEqual(grid.barConfidence, 0.5, @"%ld beats in", shift);
+    }
+}
+
+// A pop with a low thump, in the silence before a short track and a long one.
+// The thump rings in the low band's filter, but it is not where the music
+// comes in.
+- (void)testAPopWithAThumpBeforeTheMusicLeavesTheBar {
+    for (double seconds : {60.0, 264.0}) {
+        VibeTestDrums drums;
+        drums.seconds = seconds;
+        drums.first = 1.4;
+        std::vector<float> audio = drums.render();
+        drums.add(audio, 0.1, 0.5, 5000, 0.0003);
+        drums.add(audio, 0.1, 0.5, 90, 0.004);
+        VibeBeatGrid *grid = VibeTestGrids(audio, {4096}).firstObject;
+        XCTAssertNotNil(grid);
+        const NSInteger entry = (NSInteger)std::lround([grid beatAtTime:drums.first]);
+        XCTAssertEqualWithAccuracy([grid timeOfBeat:entry], drums.first, 0.002);
+        XCTAssertEqual([grid barBeatOfBeat:entry], 0, @"%.0f s", seconds);
     }
 }
 
