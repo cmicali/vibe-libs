@@ -273,13 +273,13 @@ static VibeBeatGrid *VibeTestBassEntry(double bpm, double first, double delay) {
     XCTAssertEqual([grid barBeatOfBeat:0], 0);
 }
 
-- (void)testOpeningFitRecoversFromASlowerMiddle {
+- (void)testASlowerMiddleLeavesBothEndsOnTheBeat {
     [self checkSlowerMiddleWithStretch:0.003 quietPickup:NO firstKick:0];
 }
 
-// A pop before the music is not where the music comes in. The fit from the
-// opening still starts at the first kick.
-- (void)testAPopBeforeTheMusicLeavesTheOpeningFit {
+// A pop before the music is not where the music comes in. The grid still
+// starts at the first kick.
+- (void)testAPopBeforeTheMusicLeavesTheGrid {
     for (int pop : {1, 2}) {
         [self checkSlowerMiddleWithStretch:0.003 quietPickup:NO firstKick:0 pop:pop];
     }
@@ -287,13 +287,13 @@ static VibeBeatGrid *VibeTestBassEntry(double bpm, double first, double delay) {
 
 // A faint sound precedes the first kick. Every eight bars the level
 // changes at beat one, confirming the timing of that kick.
-- (void)testSectionFitRecoversAfterAQuietPickup {
+- (void)testAQuietPickupLeavesTheGrid {
     [self checkSlowerMiddleWithStretch:0.0025 quietPickup:YES firstKick:0];
 }
 
-// The first two bars are silent. The changes every eight bars
-// still agree with the beat fitted from the first clear attack.
-- (void)testAFitFromALateEntranceRecoversTheTempo {
+// The first two bars are silent. The changes every eight bars still fall on
+// the bar.
+- (void)testALateEntranceLeavesTheGrid {
     [self checkSlowerMiddleWithStretch:0.003 quietPickup:NO firstKick:8];
 }
 
@@ -383,13 +383,13 @@ static VibeBeatGrid *VibeTestBassEntry(double bpm, double first, double delay) {
     }
 }
 
-// The loudest kick falls on beat three. All four section comparisons
-// put the start of the bar two beats later.
+// The music comes in a beat before the bar, and the loudest kick falls two
+// beats before it. The section changes still find the bar.
 - (void)testSectionChangesKeepTheBeatsWhenThePickupHasTheLoudestKick {
     VibeTestDrums drums;
     drums.seconds = 264;
     std::vector<float> audio((size_t)(drums.seconds * drums.rate), 0.0f);
-    for (long i = 0; drums.timeOfBeat(i) < drums.seconds; i++) {
+    for (long i = 1; drums.timeOfBeat(i) < drums.seconds; i++) {
         const double level = ((i + 30) / 32) % 2 ? 1 : 0.1;
         const double at = drums.timeOfBeat(i);
         drums.add(audio, at, level * 0.4, 60, 0.08);
@@ -410,8 +410,7 @@ static VibeBeatGrid *VibeTestBassEntry(double bpm, double first, double delay) {
 // Each hat has a brief bass attack louder than the kick. The kick
 // lasts longer, and the section changes fall on it after a faint pickup.
 - (void)testSustainedKicksOutweighShortOffbeatBassAttacks {
-    // The shorter take needs the bass section check. The longer
-    // one also qualifies for the sustained kick check.
+    // Just over the long path's 96 bars, and well over.
     for (double seconds : {204.0, 264.0}) {
         VibeTestDrums drums;
         drums.seconds = seconds;
@@ -508,8 +507,8 @@ static VibeTestDrums VibeTestBackbeat(long barFrom) {
     XCTAssertLessThan(grid.barConfidence, 0.5);
 }
 
-// A waltz long enough for the section rules, coming in on its bar's second
-// beat, with the level changing every eight bars. No rule makes its bar sure.
+// A waltz long enough for the long path, coming in on its bar's second
+// beat, with the level changing every eight bars. Its bar stays a guess.
 - (void)testALongWaltzStaysAGuess {
     VibeTestDrums drums;
     drums.bpm = 100;
