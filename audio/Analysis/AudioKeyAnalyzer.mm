@@ -157,7 +157,7 @@ static double VibeNoteWeight(double hz, int *note) {
     std::vector<float> _binWeight;  // 0 outside the band and between semitones
 
     // The band's spectrum, summed over the track, each frame scaled to one vote.
-    std::vector<double> _spectrum;
+    std::vector<float> _spectrum;
     double _notes[kOctaves][12];  // by octave from A1, and pitch class from C
     NSUInteger _framesAccumulated;
 }
@@ -197,7 +197,7 @@ static double VibeNoteWeight(double hz, int *note) {
         }
         _bandCount = end - _bandFirst;
         _magnitudes.assign(end, 0.0f);
-        _spectrum.assign(end, 0.0);
+        _spectrum.assign(end, 0.0f);
         _binWeight.assign(end, 0.0f);
         for (NSUInteger k = _bandFirst; k < end; k++) {
             int note;
@@ -271,10 +271,9 @@ static double VibeNoteWeight(double hz, int *note) {
     if (total <= 0 || !std::isfinite(total)) {
         return; // silence, or a corrupt decode — no vote
     }
-    const double vote = 1.0 / total;
-    for (size_t k = _bandFirst; k < _spectrum.size(); k++) {
-        _spectrum[k] += _magnitudes[k] * vote;
-    }
+    const float vote = 1.0f / total;
+    float *sum = _spectrum.data() + _bandFirst;
+    vDSP_vsma(_magnitudes.data() + _bandFirst, 1, &vote, sum, 1, sum, 1, _bandCount);
     _framesAccumulated++;
 }
 
